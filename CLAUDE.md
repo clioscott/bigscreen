@@ -17,7 +17,7 @@ happens on a separate server; the Pi only renders. Research and history: `RESEAR
 - The server's `~/bigscreen` is a deploy checkout of GitHub `main` (it no longer accepts pushes); the Pi's
   `~/bigscreen` pulls from the server's. This Windows folder is a clone with remote `origin` = GitHub.
 - **Runtime state: `~/bigscreen-state/` on the server** (not in git): `config.json` (the single config),
-  `config-backups/`, `status.json`, `data/` (synced to the Pi), `secrets/` (Google token), `cache/`.
+  `config-backups/`, `status.json`, `data/` (synced to the Pi), `secrets/` (Google token, `spacetrack.json`: the Space-Track login the satellite job reads, see `hub/spacetrack.py`), `cache/`.
 - Pi reads data from `/dev/shm/bigscreen` (tmpfs), rsynced by `hub/sync.py` after every successful job (skipped
   when no file in `data/` changed since the last good push; at least every `RESYNC_SEC`). The Pi's loader keeps
   the parsed object when a file is rewritten with the same bytes, so modules only reprocess real changes.
