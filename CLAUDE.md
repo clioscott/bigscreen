@@ -405,7 +405,7 @@ in `wx_icons.py`: 13, 17 and 32 px, small clouds and the moon by hand).
   real overnight low from the night periods, sunrise/sunset, the local zone whatever ECCC calls it). v1's parser
   (`ec_weather.py`) still feeds the older `weather` / `weather_full` screens and is left as it was.
 - The page is rendered once a minute (or when the data changes) and blitted; text is never cut: a long condition drops
-  to a smaller face, then wraps.
+  to a smaller face, then wraps (up to three lines). A forecast older than 3 h says so.
 
 ## Rules
 

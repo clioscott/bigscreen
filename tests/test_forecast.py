@@ -90,6 +90,23 @@ def test_build_after_dark_gusts_and_calm():
     assert d["now"]["wind"] == "Calm" and d["now"]["night"]
     assert d["rows"][4] == ("SUNRISE", "8:42 AM") and ("GUSTS", "30 km/h") in d["rows"] and d["rows"][-1] == ("SUNSET", "5:18 PM")
     assert mod.build(_wx(px), T0 + mod.STALE_SEC + 1)["stale"]
+    # the job stamps _fetched_utc on every run: an old forecast it couldn't refresh is still old
+    assert mod.build({**_wx(px), "_citypage_fetched": T0, "_fetched_utc": T0 + 9 * 3600}, T0 + 9 * 3600)["stale"]
+
+
+def test_night_words_and_a_missing_observation():
+    px = ec_forecast.parse(_xml([_period("Saturday night", "low", 5, 32)] + PERIODS[2:], HOURS))
+    d = mod.build({**_wx(px, weather_text="N/A", icon_code=0), "_fetched_utc": T0 + 7 * 3600}, T0 + 7 * 3600 + 60)
+    assert (d["days"][0]["kind"], d["days"][0]["night"], d["days"][0]["word"]) == ("pcloudy", True, "CLOUDS")
+    assert d["now"]["text"] == "Rain at times heavy" and d["now"]["kind"] == "heavy"     # the first hour still ahead, not a sun
+    assert mod.build(_wx({}, weather_text="N/A", icon_code=0), T0)["now"]["kind"] == "cloudy"
+
+
+def test_long_conditions_are_never_cut():
+    for text in ("Light Freezing Drizzle and Snow Grains", "Periods of rain or snow mixed with ice pellets",
+                 "Thunderstorm with light rainshowers and blowing dust"):
+        assert len(mod.wrap("s", text, 108)) <= 3 and " ".join(mod.wrap("s", text, 108)) == text      # full: 108 px
+        assert len(mod.wrap("s", text, 135)) <= 3 and " ".join(mod.wrap("s", text, 135)) == text      # one side
 
 
 def test_renders_every_size_and_long_conditions():
@@ -122,6 +139,10 @@ def test_panel_draws_once_a_minute_and_at_its_zone(monkeypatch):
     assert len(calls) == 1 and c.buf[41:175, 225:].any() and not c.buf[:41].any() and not c.buf[:, :225].any()
     p.draw(c, (0, 0, 448, 175), {"panel": "forecast_tall"}, None)
     assert len(calls) == 2 and c.buf[:41].any()
+    for _ in range(3):                                          # both sides at once: one picture each, not one per frame
+        p.draw(c, (0, 41, 224, 134), {"panel": "forecast"}, None)
+        p.draw(c, (225, 41, 223, 134), {"panel": "forecast"}, None)
+    assert len(calls) == 3
 
 
 def test_icons_build_at_every_size():
