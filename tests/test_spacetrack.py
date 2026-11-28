@@ -422,6 +422,10 @@ def test_the_active_list_is_asked_for_once_a_week_whatever_comes_of_it(st, monke
         def raise_for_status(self):
             pass
 
+        def iter_content(self, n):
+            raw = self.text.encode()
+            return (raw[i:i + n] for i in range(0, len(raw), n))
+
     monkeypatch.setattr(gcat.requests, "get", lambda url, **k: asked.append(url) or R())
     assert gcat.active() is None
     gcat.refresh()
@@ -445,6 +449,24 @@ def test_the_active_list_is_asked_for_once_a_week_whatever_comes_of_it(st, monke
     monkeypatch.setattr(gcat.requests, "get", lambda url, **k: asked.append(url) or R())
     gcat.refresh()
     assert len(asked) == 3 and 58003 in gcat.active()
+    R.text = _gcat_text((58003, "Aqua"), (58002, "Molniya 1-56"))   # (the list, but trickling in: given up on)
+    os.utime(st / "cache" / "gcat" / "asked", (old, old))
+    monkeypatch.setattr(gcat, "DEADLINE", -1)
+    gcat.refresh()
+    assert len(asked) == 4 and 58002 not in gcat.active()
+    # a list that's got very old isn't used (it would hide everything launched since), and the job says so
+    assert gcat.active(time.time() + gcat.MAX_AGE) is None and gcat.age() > gcat.TTL
+    monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
+    monkeypatch.setattr(sats, "write_home", lambda cfg: None)
+    monkeypatch.setattr(sats, "write", lambda k, tles, now, extra=0, **kw: (len(tles), 0))
+    monkeypatch.setattr(sats.paths, "DATA_DIR", st / "data")
+    monkeypatch.setattr(gcat, "refresh", lambda now=None: None)
+    cfg = {"modules": {"sats_overhead": {"map": {"sats": {"others": {"on": True}}}}}}
+    assert sats.run(cfg)["active"].startswith("GCAT's list, 7 d") and "degraded" not in sats.run(cfg)
+    os.utime(gcat.active_file(), (time.time() - gcat.OLD - 86400,) * 2)
+    assert "22 days old" in sats.run(cfg)["degraded"]
+    gcat.active_file().unlink()
+    assert "no list of the working satellites" in sats.run(cfg)["degraded"]
 
 
 def test_other_satellites_are_only_the_ones_still_working_or_just_launched(st, monkeypatch):

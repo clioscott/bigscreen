@@ -6,8 +6,9 @@ active list is the payloads that are, or may be, still in use (its author's judg
 often: a guess for the ones that never manoeuvre). Satellites Overhead's "other satellites" layer is cut to it
 (hub/jobs/sats.py).
 
-One plain file, asked for once a week (it changes slowly; one try a week whatever comes of it) →
-cache/gcat/active.tsv. Without it nothing is cut."""
+One plain file, asked for once a week (it changes slowly; one try a week whatever comes of it, given DEADLINE s
+and no more: the satellites job has other things to do) → cache/gcat/active.tsv. Without it nothing is cut; nor
+with one older than MAX_AGE, which would be hiding every satellite launched since (the job says how old it is)."""
 
 from __future__ import annotations
 
@@ -20,7 +21,10 @@ from hub import paths
 URL = "https://planet4589.org/space/gcat/tsv/derived/active.tsv"
 UA = {"User-Agent": "BigScreen/2 (home LED wall; satellites overhead)"}
 TTL = 7 * 86400                  # s between fetches, and between tries
-TIMEOUT = (10, 60)
+TIMEOUT = (10, 15)               # s to connect, s between pieces of the answer
+DEADLINE = 30                    # s for the whole download
+MAX_AGE = 60 * 86400             # a list older than this isn't used
+OLD = 21 * 86400                 # ... and past this the job says it's getting old
 MIN_ROWS = 3000                  # fewer than this isn't the list
 ZOMBIE = "Z"                     # its TF column: still transmitting, long out of use (a 1965 weather satellite)
 
@@ -74,23 +78,41 @@ def refresh(now=None):
         return
     try:
         (cache_dir() / "asked").touch()
-        r = requests.get(URL, headers=UA, timeout=TIMEOUT)
+        until = time.monotonic() + DEADLINE
+        r = requests.get(URL, headers=UA, timeout=TIMEOUT, stream=True)
         r.raise_for_status()
-        if len(parse(r.text)) < MIN_ROWS:
+        parts = []
+        for piece in r.iter_content(1 << 16):               # (one that trickles in is given up on)
+            if time.monotonic() > until:
+                return
+            parts.append(piece)
+        text = b"".join(parts).decode("utf-8", "replace")
+        if len(parse(text)) < MIN_ROWS:
             return
         tmp = active_file().with_suffix(".tmp")
-        tmp.write_text(r.text, encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8")
         tmp.replace(active_file())
     except Exception:
         pass
 
 
-def active():
-    """The catalogue numbers of the active satellites (a set), from the list as last fetched; None without one."""
+def age(now=None):
+    """How old (s) the list here is; None without one."""
+    try:
+        return max(0.0, (time.time() if now is None else now) - active_file().stat().st_mtime)
+    except OSError:
+        return None
+
+
+def active(now=None):
+    """The catalogue numbers of the active satellites (a set), from the list as last fetched; None without one, or
+    with one older than MAX_AGE."""
     p = active_file()
     try:
         mt = p.stat().st_mtime
     except OSError:
+        return None
+    if (time.time() if now is None else now) - mt > MAX_AGE:
         return None
     hit = _parsed.get("active")
     if hit is None or hit[0] != mt:

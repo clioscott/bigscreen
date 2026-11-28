@@ -436,8 +436,6 @@ def write_home(cfg):
 
 def run(cfg):
     write_home(cfg)
-    if any(LAYERS[k].get("active") for k in wanted(cfg)):
-        gcat.refresh()                                      # (which satellites still work: weekly)
     got = spacetrack.catalog()                              # (fetched when it's due, whatever's switched on: the
     #                                                         ISS job reads the same one)
     keys = wanted(cfg)
@@ -471,11 +469,22 @@ def run(cfg):
         maps = spacemap.run(cfg)
     except Exception as e:
         maps = f"failed: {str(e)[:160]}"
+    cut = any(LAYERS[k].get("active") for k in keys)
+    if cut:                                                 # (which satellites still work: weekly, once the layers
+        gcat.refresh()                                      #  are written, for the next run's)
     got = spacetrack.catalog()                              # (as it is now: a layer may have been the one to fetch)
     late = {"elements": f"Space-Track's, {got[1] / 3600:.0f} h old" if got else "none"}
     if not got or spacetrack.down() or not spacetrack.configured():     # (the Overview's "degraded": hub/scheduler.py)
         late["degraded"] = (no_catalog() if not got or not spacetrack.configured() else
                             f"Space-Track isn't answering ({spacetrack.why_down()}): elements {got[1] / 3600:.0f} h old")
+    if cut:
+        a = gcat.age()
+        late["active"] = "no list of the working satellites yet" if a is None else f"GCAT's list, {a / 86400:.0f} d old"
+        if a is None or a > gcat.OLD:                       # (an old list hides the satellites launched since)
+            late["degraded"] = "; ".join(x for x in (late.get("degraded"), (
+                "no list of the working satellites (GCAT): every satellite is shown" if a is None else
+                f"the list of working satellites (GCAT) is {a / 86400:.0f} days old"
+                + (": not used, every satellite is shown" if a > gcat.MAX_AGE else ""))) if x)
     if not keys:                                            # (the catalogue's state all the same: the ISS job's too)
         return {"ok": True, "skipped": "no satellite layers switched on", **late, "basemaps": maps}
     return {"ok": not errs or bool(out), **out, **late, **({"failed": errs} if errs else {}), "basemaps": maps,
