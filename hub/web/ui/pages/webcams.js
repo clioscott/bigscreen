@@ -1763,6 +1763,10 @@ const WebcamEditor = {
               <Toggle :modelValue="cam.skip_plain ?? !!cam.space" @update:modelValue="v => cam.skip_plain = v" title="Skip a stand-in picture"/>
               <span>Skip it when the picture is frozen or one plain colour</span>
               <span class="faint" style="font-size:12px">a "loss of signal" card instead of the video (NASA's ISS stream has one); passed over like a black picture</span></div>
+            <div class="wc-rot"><Icon name="MonitorOff" :size="15"/>
+              <Toggle :modelValue="!!cam.skip_card" @update:modelValue="v => cam.skip_card = v" title="Skip a please-wait card"/>
+              <span>Skip it when the picture is a "please wait" card</span>
+              <span class="faint" style="font-size:12px">white lettering on a deep blue ground, even one that moves (Cross Shinjuku Vision's "Please wait until the streaming starts"); passed over like a black picture</span></div>
             <div class="faint" style="font-size:12px" v-if="used.length">Also its own rotation entry ({{ used.map(u => u.side).join(', ') }}):
               <a href="#/webcams">combine it into the list</a> on the Webcams page.</div>
             <div class="faint" style="font-size:12px" v-if="cam.space">The map can also be its own entry in the rotation: the <a href="#/iss-map">Space Map</a>.</div>

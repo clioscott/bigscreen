@@ -1451,3 +1451,53 @@ def test_a_full_width_only_webcam_plays_full_width_but_never_on_one_side(monkeyp
     assert p.draw(Canvas(224, 130), zone, entry, True) is None
     clock[0] += 5
     assert p.draw(Canvas(224, 130), zone, entry, False) == "skip" and not drawn
+
+
+def _wait_card(w=448, h=148, seed=0):
+    """A "please wait until the streaming starts" card as the wall gets it: white lettering (soft-edged) on a deep
+    blue ground of drifting dots (Cross Shinjuku Vision's, which never freezes and is never one plain colour)."""
+    rng = np.random.default_rng(seed)
+    card = np.empty((h, w, 3), np.uint8)
+    card[:] = (2, 26, 47)
+    dots = rng.random((h, w)) < 0.15                                       # the moving part: brighter dots
+    card[dots] = np.stack([rng.integers(0, 6, dots.sum()), rng.integers(40, 90, dots.sum()),
+                           rng.integers(70, 140, dots.sum())], axis=1)
+    for y0, y1 in ((h * 30 // 100, h * 42 // 100), (h * 52 // 100, h * 58 // 100), (h * 64 // 100, h * 71 // 100)):
+        card[y0:y1, w // 5: w * 4 // 5] = (150, 180, 215)                  # the lettering's soft edge
+        card[y0 + 1:y1 - 1, w // 5 + 1: w * 4 // 5 - 1] = 255
+    return card
+
+
+def test_a_please_wait_card_counts_as_down_for_webcams_that_ask():
+    card = _wait_card()
+    assert wm.is_text_card(card) and wm.is_text_card(_wait_card(seed=1))  # whatever the dots are doing
+    assert wm.is_text_card(card[:, :224]) and wm.is_text_card(card[:, 224:])   # each side's crop of it
+    assert wm.is_text_card((card * 0.6).astype(np.uint8))                 # a webcam with its brightness turned down
+    assert not wm.is_frozen(card[::4, ::4].astype(np.int16), _wait_card(seed=1)[::4, ::4].astype(np.int16))
+    assert not wm.is_flat(card) and not wm.is_black(card)                 # (why the other checks let it through)
+    rng = np.random.default_rng(7)
+    street = rng.integers(0, 255, (148, 448, 3), np.uint8)                # a lit street: every colour
+    sky = np.empty((148, 448, 3), np.uint8)
+    sky[:] = (70, 120, 200)                                                # blue sky and white cloud: red in the blue
+    sky[40:70, 100:300] = 250
+    dusk = np.empty((148, 448, 3), np.uint8)
+    dusk[:] = (14, 22, 52)                                                 # blue hour: dark blue, a few warm lights,
+    dusk[100:104, ::9] = (255, 190, 90)                                    # white ones
+    dusk[90:96, 200:260] = 240
+    night = np.zeros((148, 448, 3), np.uint8)
+    night[60:80, ::7] = (255, 255, 255)
+    for real in (street, sky, dusk, night, card[:30]):                    # (the card's ground alone, no lettering:
+        assert not wm.is_text_card(real)                                  # not enough to go on)
+    assert wm.skips_card({"skip_card": True}) and not wm.skips_card({}) and not wm.skips_card({"space": "iss"})
+    assert wm.stream_query({"source": {"type": "youtube", "url": "u"}, "skip_card": True}, "full", 448, 148).get("card") == 1
+    assert "card" not in wm.stream_query({"source": {"type": "youtube", "url": "u"}}, "full", 448, 148)
+    st = wm.Stream.__new__(wm.Stream)
+    st.skip_plain, st.black_since = False, None
+    assert st.blank(card) is False                                        # only for webcams that ask
+    st.skip_card = True
+    assert st.blank(card) is True and st.blank(street) is False
+    st.check_blank(card, 10.0)
+    st.check_blank(_wait_card(seed=2), 11.0)
+    assert st.black_since == 10.0 and st.blank_on_screen(10.0 + wm.BLACK_SEC) and st.down(10.0 + wm.BLACK_SEC)
+    st.check_blank(street, 20.0)                                          # the stream started: back to the video
+    assert st.black_since is None

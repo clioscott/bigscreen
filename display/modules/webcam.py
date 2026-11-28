@@ -118,6 +118,40 @@ def skips_plain(cam: dict) -> bool:
     return bool((cam or {}).get("skip_plain", bool((cam or {}).get("space"))))
 
 
+CARD_TEXT = (0.01, 0.35)     # a holding card's lettering: this share of the picture (some, and never most of it)
+CARD_GROUND = 0.6            # ... its ground: at least this share
+CARD_OTHER = 0.02            # ... and anything lit that is neither: less than this
+
+
+def _card_parts(frame):
+    """(ground, text, edge, other, the ground's median colour): the shares of every 4th pixel that are a deep blue
+    ground (hardly any red: no camera's sky, dusk or night has that), near-white lettering, the lettering's soft
+    edges (between the two: red ≤ green ≤ blue), or lit and none of those."""
+    sub = frame[::4, ::4].reshape(-1, 3).astype(np.int16)
+    r, g, b = sub[:, 0], sub[:, 1], sub[:, 2]
+    mx, mn = sub.max(axis=1), sub.min(axis=1)
+    ground = (b >= r + 8) & (b >= g - 4) & (r * 3 <= b + 24)
+    text = (mx - mn <= 40) & (mx >= 110) & ~ground
+    edge = (r <= g + 6) & (g <= b + 6) & ~ground & ~text
+    other = (mx > 50) & ~ground & ~text & ~edge
+    med = np.median(sub[ground], axis=0) if ground.any() else np.zeros(3)
+    return float(ground.mean()), float(text.mean()), float(edge.mean()), float(other.mean()), med
+
+
+def is_text_card(frame) -> bool:
+    """A "please wait until the streaming starts" card standing in for the video: white lettering on a deep blue
+    ground and nothing else, though the ground may move (Cross Shinjuku Vision's drifting dots, which is_frozen and
+    is_flat both let through). Only for webcams that ask (``skip_card``): the picture is cropped differently for each
+    shape, so this goes by colour, not by where the lettering sits."""
+    ground, text, edge, other, med = _card_parts(frame)
+    return (ground >= CARD_GROUND and CARD_TEXT[0] <= text <= CARD_TEXT[1] and edge <= text and other < CARD_OTHER
+            and med[2] >= 20 and med[0] * 4 <= med[2])
+
+
+def skips_card(cam: dict) -> bool:
+    return bool((cam or {}).get("skip_card"))
+
+
 def _minutes(v):
     """"HH:MM" -> minutes after midnight, or None."""
     try:
@@ -219,6 +253,8 @@ def stream_query(cam: dict, shape: str, w: int, h: int) -> dict:
         q["id"] = int(src.get("id") or 0)
     if skips_plain(cam):
         q["flat"] = 1                                  # a plain screen (a "loss of signal" slate) counts as down
+    if skips_card(cam):
+        q["card"] = 1                                  # ... and so does a "please wait" card (is_text_card)
     try:
         if src.get("refresh_sec"):
             q["refresh"] = int(float(src["refresh_sec"]))
@@ -244,6 +280,7 @@ class Stream:
     dry_runs = 0                               # times playback ran out of frames (a freeze while it refills)
     skipped = 0                                # frames passed over (two due in one draw: the draws fell behind)
     shown = 0
+    skip_card = False                          # a "please wait" card counts as black (skips_card)
 
     def __init__(self, hub_url: str, query: dict):
         self.hub = urlparse(hub_url)
@@ -265,6 +302,7 @@ class Stream:
         self._buffer_since = time.time()       # when it last began buffering (the panel gives up on one that never fills)
         self.black_since = None                # when the picture went black, or plain (None: it isn't)
         self.skip_plain = bool(self.query.get("flat"))   # a plain screen counts as black (skips_plain)
+        self.skip_card = bool(self.query.get("card"))
         self._black_checked = 0.0
         self.last_use = time.time()
         self.alive = True
@@ -340,9 +378,10 @@ class Stream:
         return self.black_since is not None and now - self.black_since >= hold
 
     def blank(self, frame) -> bool:
-        """Down while still sending: black, or for a webcam that asks (skip_plain) a plain screen or a frozen picture.
-        Checked once a second; BLACK_SEC of it and the webcam is passed over (or left, mid-turn)."""
-        if is_black(frame):
+        """Down while still sending: black, or for a webcam that asks a plain screen or a frozen picture (skip_plain)
+        or a "please wait" card (skip_card). Checked once a second; BLACK_SEC of it and the webcam is passed over (or
+        left, mid-turn)."""
+        if is_black(frame) or (self.skip_card and is_text_card(frame)):
             return True
         if not self.skip_plain:
             return False
