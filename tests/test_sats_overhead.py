@@ -468,7 +468,7 @@ def test_orbit_lines_cross_the_map_for_satellites_on_it_coming_onto_it_or_just_g
     v = _lines_view()
     row = int(round(float(v.y(HOME[0]))))
     ms = {"sats": {"starlink": {"on": True, "mark": "dot", "colour": "#ffffff", "brightness": 1.0, "tracks": 50,
-                                "trail": 10}}, "overhead": {"radius_km": 200}}
+                                "trail": 10}}, "overhead": {"radius_km": 200, "paths": "lines"}}
     obs = (HOME[0], HOME[1], 10.0, 0.3)
 
     def lit(t, mapset=ms):
@@ -494,7 +494,7 @@ def test_orbit_lines_cross_the_map_for_satellites_on_it_coming_onto_it_or_just_g
     assert 0.3 * solid < gone.min() and gone.max() < 0.7 * solid
     assert not lit(tx[0] + mapsats.LINE_OUT + 5).any()
 
-    off = lit((te[0] + tx[0]) / 2, {**ms, "overhead": {"radius_km": 200, "lines": False}})   # switched off: the
+    off = lit((te[0] + tx[0]) / 2, {**ms, "overhead": {"radius_km": 200, "paths": "none"}})   # switched off: the
     assert np.delete(off, [row - 1, row, row + 1], axis=0).any() or off[row].max(axis=1).min() < solid - 2  # old ones
 
 
@@ -502,7 +502,7 @@ def test_orbit_lines_are_drawn_again_only_when_one_changes(tmp_path):
     crossing = [(HOME[0], HOME[1] - 40 + 4 * s) for s in range(40)]
     _moving(tmp_path, [crossing])
     v = _lines_view()
-    ms = {"sats": {"starlink": {"on": True, "mark": "dot"}}}
+    ms = {"sats": {"starlink": {"on": True, "mark": "dot"}}, "overhead": {"paths": "lines"}}
     obs = (HOME[0], HOME[1], 10.0, 0.3)
     draw = lambda t: mapsats.draw(np.zeros((175, 448, 3), np.uint8), v, v.left(), t, ms, str(tmp_path), None, (0, 0),
                                   [], [], {}, (0, 0, 0), [], observer=obs)
@@ -524,7 +524,7 @@ def test_a_satellite_that_comes_back_has_no_line_while_its_away(tmp_path):
     _segs, tin, tout = mapsats.line_times(v, v.left(), f, np.array([0]), 0, 39)
     first, second = tout.min(), tin.max()                      # (off the map from the one to the other)
     assert second - first > 2 * (mapsats.LINE_IN + mapsats.LINE_OUT)
-    ms = {"sats": {"starlink": {"on": True, "mark": "dot"}}}
+    ms = {"sats": {"starlink": {"on": True, "mark": "dot"}}, "overhead": {"paths": "lines"}}
 
     def lit(t):
         img = np.zeros((175, 448, 3), np.uint8)
@@ -538,7 +538,7 @@ def test_a_satellite_that_comes_back_has_no_line_while_its_away(tmp_path):
 def test_only_the_last_few_views_keep_their_lines(tmp_path):
     _moving(tmp_path, [[(HOME[0], HOME[1] - 40 + 4 * s) for s in range(40)]])
     _lines_view()
-    ms = {"sats": {"starlink": {"on": True, "mark": "dot"}}}
+    ms = {"sats": {"starlink": {"on": True, "mark": "dot"}}, "overhead": {"paths": "lines"}}
     for km in range(200, 260):                                 # (a zoom slider dragged through sixty values)
         v = _view(448, 175, issmap.overhead_of({"overhead": {"radius_km": km}}))
         mapsats.draw(np.zeros((175, 448, 3), np.uint8), v, v.left(), T0 + 301, ms, str(tmp_path), None, (0, 0), [],
@@ -550,6 +550,7 @@ def test_only_the_last_few_views_keep_their_lines(tmp_path):
 def test_the_hub_keeps_positions_back_for_the_orbit_lines_of_satellites_overhead():
     from hub.jobs import sats
     on = {"sats": {"starlink": {"on": True}, "gps": {"on": True}, "goes": {"on": True}, "oneweb": {"on": False}}}
+    on["overhead"] = {"paths": "lines"}
     cfg = {"modules": {"sats_overhead": {"map": on}, "iss_map": {"map": {"sats": {"iridium": {"on": True}}}}}}
     assert sats.line_back(cfg, "starlink") >= mapsats.LINE_SPAN["leo"] + 30
     assert sats.line_back(cfg, "gps") >= mapsats.LINE_SPAN["meo"] + 120
@@ -557,10 +558,99 @@ def test_the_hub_keeps_positions_back_for_the_orbit_lines_of_satellites_overhead
     assert sats.line_back(cfg, "iridium") == 0                                          # (the Space Map has none)
     on["sats"]["starlink"].update(tracks=50, trail=30)         # (set before the lines came: nothing draws them,
     assert not sats.tracks_wanted(cfg, "starlink") and sats.trail_back(cfg, "starlink") == 0   # so nothing's kept)
-    cfg["modules"]["sats_overhead"]["map"]["overhead"] = {"lines": False}
-    assert sats.line_back(cfg, "starlink") == 0
-    assert sats.tracks_wanted(cfg, "starlink") and sats.trail_back(cfg, "starlink") == 30 * 60 + 60
+    cfg["modules"]["sats_overhead"]["map"]["overhead"] = {"paths": "trails"}    # (its tails need nothing kept:
+    assert sats.line_back(cfg, "starlink") == 0                                 # the positions go back far enough)
+    assert not sats.tracks_wanted(cfg, "starlink") and sats.trail_back(cfg, "starlink") == 0
+    for off in ({"lines": False}, {"paths": "none"}):                           # (none: the Space Map's kind again)
+        cfg["modules"]["sats_overhead"]["map"]["overhead"] = off
+        assert sats.line_back(cfg, "starlink") == 0
+        assert sats.tracks_wanted(cfg, "starlink") and sats.trail_back(cfg, "starlink") == 30 * 60 + 60
     from hub import config
     config._validate_sats_overhead({"map": {"overhead": {"lines": False}}})
+    for p in issmap.OVERHEAD_PATHS:
+        config._validate_sats_overhead({"map": {"overhead": {"paths": p}}})
+    with pytest.raises(Exception):
+        config._validate_sats_overhead({"map": {"overhead": {"paths": "tails"}}})
+    assert [issmap.overhead_paths(m) for m in ({}, {"overhead": {"lines": False}}, {"overhead": {"paths": "lines"}},
+                                               {"overhead": {"paths": "trails", "lines": False}})] == [
+        "trails", "none", "lines", "trails"]
     with pytest.raises(Exception):
         config._validate_sats_overhead({"map": {"overhead": {"lines": "yes"}}})
+
+
+def _tails_view():
+    mapsats._near.clear()
+    mapsats._tails.clear()
+    mapsats._lines.clear()
+    return _view(448, 175, issmap.overhead_of({"overhead": {"radius_km": 200}}))
+
+
+def test_a_tail_fades_out_behind_each_satellite_on_the_map_and_nothing_runs_ahead_of_it(tmp_path):
+    """Satellites Overhead's trails (the default): behind a satellite, the way it came over the last TAIL_S,
+    brightest at the satellite and fading to nothing; nothing in front of it; nothing for one that isn't here yet;
+    one that has just left keeps the faint end of its tail until that's gone too."""
+    crossing = [(HOME[0], HOME[1] - 40 + 4 * s) for s in range(40)]     # (east along home's row, over home at
+    elsewhere = [(HOME[0] - 30, HOME[1] + s) for s in range(40)]         # step 10: 300 s)
+    _moving(tmp_path, [crossing, elsewhere])
+    v = _tails_view()
+    row = int(round(float(v.y(HOME[0]))))
+    ms = {"sats": {"starlink": {"on": True, "mark": "dot", "colour": "#ffffff", "brightness": 1.0, "tracks": 50,
+                                "trail": 10}}, "overhead": {"radius_km": 200}}
+    obs = (HOME[0], HOME[1], 10.0, 0.3)
+
+    def lit(t):
+        img = np.zeros((175, 448, 3), np.uint8)
+        mapsats.draw(img, v, v.left(), t, ms, str(tmp_path), None, (0, 0), [], [], {}, (0, 0, 0), [], observer=obs)
+        assert not np.delete(img, [row - 1, row, row + 1], axis=0).any()        # (only along its row: no tracks)
+        return img[row - 1:row + 2].max(axis=(0, 2)).astype(int)
+
+    f = mapsats.load("starlink", str(tmp_path))
+    _segs, tin, tout = mapsats.line_times(v, v.left(), f, np.array([0]), 0, 39, open_ends=False)
+    te, tx = tin.min(), tout.max()
+    assert not lit(te - 20).any()                              # not here yet: nothing ahead of it
+    r = lit(T0 + 300)                                          # over home
+    x = int(round(float(v.wx(HOME[1]) - v.left())))
+    assert r[x] == 255 and not r[x + 3:].any()                 # the satellite; nothing in front of it
+    behind = r[:x - 2]
+    assert behind[-1] > 0.6 * 255 * mapsats.TAIL_DIM and (np.diff(behind[behind > 0]) >= -1).all()   # fading back
+    assert 0 < behind[len(behind) // 2] < behind[-1]
+    gone = lit(tx + 20)                                        # just left: what's left of its tail, already faint
+    assert 0 < gone.max() < 0.75 * 255 * mapsats.TAIL_DIM and gone[-40:].max() == gone.max()
+    assert not lit(tx + mapsats.TAIL_S + 5).any()              # and then that's gone too
+    assert mapsats.tail_alpha(100.0, [100.0, 70.0, 40.0, 10.0, 101.0]).tolist() == [1.0, 0.5, 0.0, 0.0, 0.0]
+
+
+def test_tails_are_worked_out_once_a_step_and_only_brightness_each_frame(tmp_path):
+    _moving(tmp_path, [[(HOME[0], HOME[1] - 40 + 4 * s) for s in range(40)]])
+    v = _tails_view()
+    ms = {"sats": {"starlink": {"on": True, "mark": "dot"}}}
+    draw = lambda t: mapsats.draw(np.zeros((175, 448, 3), np.uint8), v, v.left(), t, ms, str(tmp_path), None, (0, 0),
+                                  [], [], {}, (0, 0, 0), [], observer=(HOME[0], HOME[1], 10.0, 0.3))
+    draw(T0 + 301)
+    geo = mapsats._tails[("starlink", v.key)][2]
+    draw(T0 + 310)
+    assert mapsats._tails[("starlink", v.key)][2] is geo       # (the same step: the same pixels)
+    draw(T0 + 331)
+    assert mapsats._tails[("starlink", v.key)][2] is not geo
+
+
+def test_each_object_of_a_mixed_layer_shows_its_own_owners_flag(tmp_path):
+    """Other satellites, rocket bodies, debris: whoever owns each one (the layer's .json has a flag code apiece)."""
+    from display.modules.flags import flag_char
+    d = tmp_path / "issmap"
+    d.mkdir()
+    pts = [(HOME[0], HOME[1] - 0.5), (HOME[0], HOME[1] + 0.5), (HOME[0] + 0.5, HOME[1])]
+    la = np.array([[p[0] * 100 for p in pts]] * 2, "<i2")
+    lo = np.array([[p[1] * 100 for p in pts]] * 2, "<i2")
+    (d / "sats_others.bin").write_bytes(struct.pack("<4sIHIdf", b"SAT2", 3, 2, 0, float(T0 - 100), 600.0)
+                                        + la.tobytes() + lo.tobytes())
+    (d / "sats_others.json").write_text(json.dumps({"names": ["MOLNIYA 1-56", "AQUA", "OBJECT J"],
+                                                    "flags": ["ru", "us", ""]}))
+    mapsats._files.clear()
+    v = _tails_view()
+    items = []
+    mapsats.draw(np.zeros((175, 448, 3), np.uint8), v, v.left(), T0, {"sats": {"others": {"on": True}}}, str(tmp_path),
+                 None, (0, 0), [], items, {"name": True, "flag": True}, (200, 200, 200), [],
+                 observer=(HOME[0], HOME[1], 10.0, 0.3))
+    assert sorted(i["text"] for i in items) == sorted([flag_char("ru") + "MOLNIYA 1-56", flag_char("us") + "AQUA",
+                                                       "OBJECT J"])

@@ -442,8 +442,9 @@ TOP_MIN = 66.0                # an automatic view reaches at least this far nort
 
 
 OVERHEAD_DEFAULTS = {"min_el": 10, "layer": "starlink", "ring": True, "home": True, "outside": 0.3, "margin": 1.08,
-                     "radius_km": 0, "ring_km": 0, "lines": True}
+                     "radius_km": 0, "ring_km": 0, "lines": True, "paths": "trails"}
 OVERHEAD_KM = (10, 8000)      # radius_km's range (0: fit the horizon ring)
+OVERHEAD_PATHS = ("trails", "lines", "none")
 
 
 def overhead_of(mapset) -> dict:
@@ -452,9 +453,20 @@ def overhead_of(mapset) -> dict:
     past the horizon are, 0-1), radius_km (the zoom: km from home to the zone's nearer edges, top and bottom on the
     wall; 0 fits the ring), margin (with radius_km 0: room round the ring), ring_km (the ring's radius on the ground;
     0: the horizon of ``layer`` at ``min_el``. Only the ring and the fit: what counts as seen stays the horizon),
-    lines (orbit lines: the way across the map of every satellite on it, about to be or just gone: mapsats)."""
+    paths (how the satellites' ways show, display/modules/mapsats.py: "trails", a tail fading out behind each one on
+    the map; "lines", its whole way across from edge to edge; "none". ``lines`` is the setting it replaces: false
+    there, with no ``paths``, still means none)."""
     got = (mapset or {}).get("overhead")
     return {**OVERHEAD_DEFAULTS, **(got if isinstance(got, dict) else {})}
+
+
+def overhead_paths(mapset) -> str:
+    """"trails" | "lines" | "none" for Satellites Overhead's map settings."""
+    got = (mapset or {}).get("overhead")
+    got = got if isinstance(got, dict) else {}
+    if got.get("paths") in OVERHEAD_PATHS:
+        return got["paths"]
+    return "none" if got.get("lines") is False else OVERHEAD_DEFAULTS["paths"]
 
 
 def overhead_alt(ov) -> float:

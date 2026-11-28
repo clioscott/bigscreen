@@ -212,7 +212,11 @@ const makePage = (O) => ({
     // --- sky (Satellites Overhead: map.overhead, and home)
     const sky = computed(() => ({ ...(cat.value?.overhead_defaults || {}), ...(map.value.overhead || {}) }));
     const setSky = (k, v) => { map.value.overhead = { ...(map.value.overhead || {}), [k]: v }; };
-    const ovLines = computed(() => O.overhead && sky.value.lines !== false);   // (orbit lines replace tracks and trails)
+    // Satellites Overhead's own trails or orbit lines (map.overhead.paths) replace the per-layer tracks and trails
+    const ovPaths = computed(() => { const o = map.value.overhead || {}; return !O.overhead ? "" : o.paths || (o.lines === false ? "none" : "trails"); });
+    const setPaths = (v) => { map.value.overhead = { ...(map.value.overhead || {}), paths: v, lines: v !== "none" }; };
+    const ovLines = computed(() => ovPaths.value === "trails" || ovPaths.value === "lines");
+    const shownLayers = computed(() => (cat.value?.layers || []).filter((l) => O.overhead || !l.overhead));
     // the zoom: radius_km (home to the top and bottom edges; 0 fits the ring), on a slider that's even in ratio
     const kmRange = computed(() => cat.value?.overhead_km || [10, 8000]);
     const zToKm = (z) => { const [lo, hi] = kmRange.value; const km = lo * Math.pow(hi / lo, z / 1000);
@@ -251,7 +255,7 @@ const makePage = (O) => ({
     const units = computed(() => ({ ...(cat.value?.unit_defaults || {}), ...(map.value.units || {}) }));
     const setUnit = (k, v) => { map.value.units = { ...(map.value.units || {}), [k]: v }; };
     const pct = (v) => Math.round(v * 100) + "%";
-    return { O, tabs, sky, setSky, ovLines, kmRange, zToKm, kmToZ, fmtKm, setZoom, setRing, zoomBy, setOf, ownHome, home, setHome, useOwnHome, cam, map, cat, tab, zone, found, play, SHAPES, ENTRY, TABS, POS_NAMES, LAYER_ITEMS, LINK_LABEL, KIND_NAMES, PIECES, SECTIONS, CAPTION_CORNERS, FONTS,
+    return { O, tabs, sky, setSky, ovLines, ovPaths, setPaths, shownLayers, kmRange, zToKm, kmToZ, fmtKm, setZoom, setRing, zoomBy, setOf, ownHome, home, setHome, useOwnHome, cam, map, cat, tab, zone, found, play, SHAPES, ENTRY, TABS, POS_NAMES, LAYER_ITEMS, LINK_LABEL, KIND_NAMES, PIECES, SECTIONS, CAPTION_CORNERS, FONTS,
       panels, sel, selPanel, P, inPos, sparkable, toggleSpark, video, setVideo, addPanel, setP, movePanel, removePanel, dupPanel, fieldQ, fieldLabel, toggleField, moveField, groupFields, hasCrew, panelName,
       link, setLink, lab, setLab, issFlag, FLAG_AT, sat, setSat, ex, setEx, setTop, names, setName, nameQ, objects, view, setView, ov, twoRows, oneRow, units, setUnit, pct };
   },
@@ -396,8 +400,9 @@ const makePage = (O) => ({
         <div class="card"><div class="card-head"><Icon name="Satellite" :size="16"/><h3>Satellite layers</h3></div>
           <div class="card-body stack">
             <div class="faint" style="font-size:12.5px">From Space-Track's current orbits (fetched every 6 hours), worked out on the hub every 10 minutes (switching one on fetches it on the next run). Thousands of satellites draw best as faint single pixels.<template v-if="!ovLines"> Orbit tracks: that many satellites' whole orbits, faint and still, with the satellites riding along them (spread through the layer, or the nearest ones when "Within" is set); calmer than the laser-link trellis. Trails: only the satellites on the map, each trailing the way it went over that many minutes, fading out towards the end (set Orbit tracks to 0 for trails alone).</template></div>
-            <label class="isx-chk" v-if="O.overhead" title="Nothing to set: a line for every satellite on the map, about to come onto it (fading in) or just gone (fading out)"><input type="checkbox" :checked="sky.lines !== false" @change="setSky('lines', $event.target.checked)">Orbit lines: each satellite's path across the map, with the satellite riding along it</label>
-            <div v-for="L in cat.layers" :key="L.key" class="isx-row" :class="{off: !sat(L.key).on}">
+            <Field v-if="O.overhead" label="Paths" hint="Trails: a tail behind each satellite on the map, fading out (one that has just left keeps what's left of its tail for a few seconds). Orbit lines: each one's whole path across the map, fading in before it arrives. Nothing else to set">
+              <Seg :modelValue="ovPaths" @update:modelValue="setPaths" :options="[{value:'trails', label:'Trails'}, {value:'lines', label:'Orbit lines'}, {value:'none', label:'None'}]"/></Field>
+            <div v-for="L in shownLayers" :key="L.key" class="isx-row" :class="{off: !sat(L.key).on}">
               <Toggle :modelValue="!!sat(L.key).on" @update:modelValue="v => setSat(L.key, 'on', v)"/>
               <Icon name="Satellite" :size="15"/>
               <div class="isx-txt"><b>{{ L.label }} <span class="faint" v-if="L.count != null">· {{ L.count.toLocaleString() }}</span></b><span class="faint">{{ L.note }}</span></div>
