@@ -212,6 +212,7 @@ const makePage = (O) => ({
     // --- sky (Satellites Overhead: map.overhead, and home)
     const sky = computed(() => ({ ...(cat.value?.overhead_defaults || {}), ...(map.value.overhead || {}) }));
     const setSky = (k, v) => { map.value.overhead = { ...(map.value.overhead || {}), [k]: v }; };
+    const ovLines = computed(() => O.overhead && sky.value.lines !== false);   // (orbit lines replace tracks and trails)
     // the zoom: radius_km (home to the top and bottom edges; 0 fits the ring), on a slider that's even in ratio
     const kmRange = computed(() => cat.value?.overhead_km || [10, 8000]);
     const zToKm = (z) => { const [lo, hi] = kmRange.value; const km = lo * Math.pow(hi / lo, z / 1000);
@@ -250,7 +251,7 @@ const makePage = (O) => ({
     const units = computed(() => ({ ...(cat.value?.unit_defaults || {}), ...(map.value.units || {}) }));
     const setUnit = (k, v) => { map.value.units = { ...(map.value.units || {}), [k]: v }; };
     const pct = (v) => Math.round(v * 100) + "%";
-    return { O, tabs, sky, setSky, kmRange, zToKm, kmToZ, fmtKm, setZoom, setRing, zoomBy, setOf, ownHome, home, setHome, useOwnHome, cam, map, cat, tab, zone, found, play, SHAPES, ENTRY, TABS, POS_NAMES, LAYER_ITEMS, LINK_LABEL, KIND_NAMES, PIECES, SECTIONS, CAPTION_CORNERS, FONTS,
+    return { O, tabs, sky, setSky, ovLines, kmRange, zToKm, kmToZ, fmtKm, setZoom, setRing, zoomBy, setOf, ownHome, home, setHome, useOwnHome, cam, map, cat, tab, zone, found, play, SHAPES, ENTRY, TABS, POS_NAMES, LAYER_ITEMS, LINK_LABEL, KIND_NAMES, PIECES, SECTIONS, CAPTION_CORNERS, FONTS,
       panels, sel, selPanel, P, inPos, sparkable, toggleSpark, video, setVideo, addPanel, setP, movePanel, removePanel, dupPanel, fieldQ, fieldLabel, toggleField, moveField, groupFields, hasCrew, panelName,
       link, setLink, lab, setLab, issFlag, FLAG_AT, sat, setSat, ex, setEx, setTop, names, setName, nameQ, objects, view, setView, ov, twoRows, oneRow, units, setUnit, pct };
   },
@@ -394,7 +395,8 @@ const makePage = (O) => ({
         <template v-else-if="tab === 'sats'">
         <div class="card"><div class="card-head"><Icon name="Satellite" :size="16"/><h3>Satellite layers</h3></div>
           <div class="card-body stack">
-            <div class="faint" style="font-size:12.5px">From CelesTrak's current orbits, worked out on the hub every 10 minutes (switching one on fetches it on the next run). Thousands of satellites draw best as faint single pixels. Orbit tracks: that many satellites' whole orbits, faint and still, with the satellites riding along them (spread through the layer, or the nearest ones when "Within" is set); calmer than the laser-link trellis. Trails: only the satellites on the map, each trailing the way it went over that many minutes, fading out towards the end (set Orbit tracks to 0 for trails alone).</div>
+            <div class="faint" style="font-size:12.5px">From CelesTrak's current orbits, worked out on the hub every 10 minutes (switching one on fetches it on the next run). Thousands of satellites draw best as faint single pixels.<template v-if="!ovLines"> Orbit tracks: that many satellites' whole orbits, faint and still, with the satellites riding along them (spread through the layer, or the nearest ones when "Within" is set); calmer than the laser-link trellis. Trails: only the satellites on the map, each trailing the way it went over that many minutes, fading out towards the end (set Orbit tracks to 0 for trails alone).</template></div>
+            <label class="isx-chk" v-if="O.overhead" title="Nothing to set: a line for every satellite on the map, about to come onto it (fading in) or just gone (fading out)"><input type="checkbox" :checked="sky.lines !== false" @change="setSky('lines', $event.target.checked)">Orbit lines: each satellite's path across the map, with the satellite riding along it</label>
             <div v-for="L in cat.layers" :key="L.key" class="isx-row" :class="{off: !sat(L.key).on}">
               <Toggle :modelValue="!!sat(L.key).on" @update:modelValue="v => setSat(L.key, 'on', v)"/>
               <Icon name="Satellite" :size="15"/>
@@ -403,10 +405,10 @@ const makePage = (O) => ({
                 <Seg :modelValue="sat(L.key).mark" @update:modelValue="v => setSat(L.key, 'mark', v)" :options="[{value:'auto', label:'Auto'}, {value:'icon', label:'Icons'}, {value:'dot', label:'Pixels'}]"/>
                 <ColorPick :modelValue="sat(L.key).colour" @update:modelValue="v => setSat(L.key, 'colour', v)"/>
                 <span class="faint">Brightness</span><Slider :modelValue="sat(L.key).brightness" @update:modelValue="v => setSat(L.key, 'brightness', v)" :min="0.1" :max="1" :step="0.05" :format="pct"/>
-                <template v-if="L.orbit !== 'geo'"><span class="faint">Orbit tracks</span><Stepper :modelValue="sat(L.key).tracks || 0" @update:modelValue="v => setSat(L.key, 'tracks', v)" :min="0" :max="500" :step="10" unit=""/></template>
-                <template v-if="L.orbit !== 'geo'"><span class="faint" title="Each satellite that's been on the map trails where it went in that time: bright, then fading out towards the end, so one that has crossed the map leaves its trail a while after it's gone. 0: none. Saving fetches the history it needs; until then the preview's trails are short.">Trails</span><Stepper :modelValue="sat(L.key).trail || 0" @update:modelValue="v => setSat(L.key, 'trail', v)" :min="0" :max="30" :step="1" unit=" min"/></template>
+                <template v-if="L.orbit !== 'geo' && !ovLines"><span class="faint">Orbit tracks</span><Stepper :modelValue="sat(L.key).tracks || 0" @update:modelValue="v => setSat(L.key, 'tracks', v)" :min="0" :max="500" :step="10" unit=""/></template>
+                <template v-if="L.orbit !== 'geo' && !ovLines"><span class="faint" title="Each satellite that's been on the map trails where it went in that time: bright, then fading out towards the end, so one that has crossed the map leaves its trail a while after it's gone. 0: none. Saving fetches the history it needs; until then the preview's trails are short.">Trails</span><Stepper :modelValue="sat(L.key).trail || 0" @update:modelValue="v => setSat(L.key, 'trail', v)" :min="0" :max="30" :step="1" unit=" min"/></template>
                 <label class="isx-chk" v-if="L.mesh || LINK_LABEL[L.key]"><input type="checkbox" :checked="sat(L.key).links" @change="setSat(L.key, 'links', $event.target.checked)">{{ LINK_LABEL[L.key] || 'Laser links (trellis)' }}</label>
-                <template v-if="(L.mesh && sat(L.key).links) || sat(L.key).tracks"><span class="faint">Within</span><Stepper :modelValue="sat(L.key).near_km" @update:modelValue="v => setSat(L.key, 'near_km', v)" :min="0" :max="20000" :step="500" unit=" km"/><span class="faint">{{ O.overhead ? 'of home (0: everywhere above the horizon)' : 'of the ISS (0: everywhere)' }}</span></template>
+                <template v-if="(L.mesh && sat(L.key).links) || (sat(L.key).tracks && !ovLines)"><span class="faint">Within</span><Stepper :modelValue="sat(L.key).near_km" @update:modelValue="v => setSat(L.key, 'near_km', v)" :min="0" :max="20000" :step="500" unit=" km"/><span class="faint">{{ O.overhead ? 'of home (0: everywhere above the horizon)' : 'of the ISS (0: everywhere)' }}</span></template>
                 <Seg v-if="sat(L.key).links" :modelValue="sat(L.key).speed" @update:modelValue="v => setSat(L.key, 'speed', v)" :options="[{value:'slow', label:'Slow'}, {value:'normal', label:'Normal'}, {value:'fast', label:'Fast'}]"/>
                 <label class="isx-chk"><input type="checkbox" :checked="sat(L.key).label" @change="setSat(L.key, 'label', $event.target.checked)">Names</label>
               </div></div>

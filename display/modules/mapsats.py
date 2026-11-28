@@ -12,7 +12,12 @@ tracks to draw: 0 none; spread evenly through the layer, or the nearest when nea
 satellite that's been on the map in that time trails where it went, bright, then fading out towards the trail's
 end; 0 none), near_km (the
 trellis and tracks only within this of the ISS; 0: everywhere), brightness (0.1-1: thousands of pixels can drown the map), speed (the data along
-the links)."""
+the links).
+
+Satellites Overhead draws orbit lines instead of tracks and trails (``map.overhead.lines``, on unless switched off;
+nothing to set): the way across the map of every satellite that's on it (solid), about to come onto it (fading in
+over LINE_IN) or just gone off it (fading out over LINE_OUT), from the hub's positions either side of now. Each
+satellite rides its own line from one edge to the other."""
 
 from __future__ import annotations
 
@@ -34,6 +39,12 @@ TRAIL_EVERY = 5.0             # s: the trails are drawn again this often (the ne
 TRAILS_MAX = 300              # satellites with a trail per layer at most
 TRACKS_MAX = 500              # orbit tracks per layer at most
 TRACK_DIM = 0.3               # how bright the tracks are against the layer's colour
+LINE_IN = 30.0                # s: an orbit line fades in over this long before its satellite comes onto the map
+LINE_OUT = 45.0               # ... and out over this long after it has left
+LINE_SPAN = {"leo": 300.0, "meo": 1800.0}   # s either side of now a line is drawn from (hub/jobs/sats.py keeps them)
+LINE_DIM = 0.55               # an orbit line's brightness against the layer's colour (under its satellite)
+LINES_MAX = 200               # orbit lines per layer at most (zoomed out to the whole sky there'd be thousands)
+LINE_KM_S = 8.0               # (no satellite's ground track is faster: how far off the map one can be a step away)
 TRK = struct.Struct("<4sIHddf")
 MARKS = ("auto", "icon", "dot")
 ICON_MAX = 80                 # auto: icons up to this many satellites on the map, pixels past it
@@ -251,6 +262,130 @@ def _trails_onto(img, v, left, key, f, t, minutes, rgb, now, wx, wy, dim, looks=
                          (TRAIL_DIM * dim[s]).astype(np.float32))
 
 
+_near: dict = {}
+_lines: dict = {}
+VIEWS_KEPT = 6                # a layer's lines are kept for this many views (the wall's zones; a zoom slider in the
+#                               control panel tries hundreds, each a few hundred kB)
+
+
+def _forget(cache, key, vkey):
+    """Drop a layer's entries for all but the last VIEWS_KEPT views (this one among them)."""
+    old = [k for k in cache if k[0] == key and k[1] != vkey]
+    for k in old[:max(0, len(old) - (VIEWS_KEPT - 1))]:
+        del cache[k]
+
+
+def _near_map_at(v, left, key, f, i, pad):
+    """Which of a layer's satellites were on the map or within pad px of it at position step i: the only ones whose
+    way to the next step (or from the last) can cross it. Cached per layer and view, a step at a time."""
+    h, la, lo = f[0], f[1], f[2]
+    ck = (h["t0"], h["step"], h["n"], left, pad)
+    c = _near.get((key, v.key))
+    if c is None or c[0] != ck:
+        c = _near[(key, v.key)] = (ck, {})
+    m = c[1].get(i)
+    if m is None:
+        a, o = la[i], lo[i]
+        y = v.y(a / 100.0)
+        sx = (v.wx(o / 100.0) - left + pad) % v.W          # (from pad px left of the map)
+        m = c[1][i] = (a != 32767) & (o != 32767) & (y >= -pad) & (y < v.h + pad) & (sx < v.w + 2 * pad)
+    return m
+
+
+def line_times(v, left, f, sel, a0, b1):
+    """The ways of satellites ``sel`` across the map between position steps a0 and b1: (x0, y0, x1, y1, which of sel)
+    for every stretch on the map, in map px (cut at its edges), and when each stretch starts and ends (-inf / inf:
+    already on the map at a0 / still on it at b1). One that never crosses has no stretch; one that crosses twice
+    has stretches a while apart, and is off the map in between."""
+    h, la, lo = f[0], f[1], f[2]
+    a, o = la[a0:b1 + 1][:, sel], lo[a0:b1 + 1][:, sel]
+    good = (a != 32767) & (o != 32767)
+    y = v.y(a / 100.0)
+    x = (v.wx(o / 100.0) - left - v.w / 2 + v.W / 2) % v.W - v.W / 2 + v.w / 2     # (map px, the short way to it)
+    xa, ya = x[:-1], y[:-1]
+    dx = (x[1:] - xa + v.W / 2) % v.W - v.W / 2
+    dy = y[1:] - ya
+    t0, t1 = np.zeros(xa.shape), np.ones(xa.shape)
+    ok = good[:-1] & good[1:] & ((dx != 0) | (dy != 0))     # (one that isn't moving has no way across)
+    with np.errstate(divide="ignore", invalid="ignore"):   # (Liang-Barsky against the map, all at once)
+        for p_, q in ((-dx, xa + 0.5), (dx, v.w - 0.5 - xa), (-dy, ya + 0.5), (dy, v.h - 0.5 - ya)):
+            r = q / p_
+            ok &= ~((p_ == 0) & (q < 0))
+            t0 = np.where(p_ < 0, np.maximum(t0, r), t0)
+            t1 = np.where(p_ > 0, np.minimum(t1, r), t1)
+    ok &= t0 < t1
+    T = (h["t0"] + (a0 + np.arange(xa.shape[0])) * h["step"])[:, None]
+    tin, tout = T + t0 * h["step"], T + t1 * h["step"]
+    tin[0] = np.where(t0[0] <= 0, -np.inf, tin[0])          # (on the map at either end of what there is: for all
+    tout[-1] = np.where(t1[-1] >= 1, np.inf, tout[-1])      # we know, it has been or stays)
+    j, s = np.nonzero(ok)
+    return (xa[j, s] + dx[j, s] * t0[j, s], ya[j, s] + dy[j, s] * t0[j, s],
+            xa[j, s] + dx[j, s] * t1[j, s], ya[j, s] + dy[j, s] * t1[j, s], s), tin[j, s], tout[j, s]
+
+
+def line_alpha(t, te, tx):
+    """How solid (0-1) an orbit line is at t for a satellite that comes onto the map at te and leaves it at tx:
+    fading in over the LINE_IN before, solid while it's on, fading out over the LINE_OUT after. In sixteenths, so a
+    line is only drawn again when it shows."""
+    q = np.where(t < te, 1.0 - (te - t) / LINE_IN, np.where(t > tx, 1.0 - (t - tx) / LINE_OUT, 1.0))
+    return np.round(np.clip(np.nan_to_num(q, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0) * 16.0) / 16.0
+
+
+def _lines_onto(img, v, left, key, f, t, span, rgb, dim):  # dim(sel): how bright each of those satellites is
+    """Satellites Overhead's orbit lines (see the top): for every satellite of the layer whose way takes it across
+    the map within ``span`` s of now, that way from edge to edge. Which satellites: from masks kept a step at a time;
+    their ways: worked out when the steps or the satellites change; the lines: drawn again only when one's
+    brightness changes a sixteenth (while fading), else laid over the map from the last drawing."""
+    from display.modules import issmap
+    h = f[0]
+    step = float(h["step"])
+    a0 = max(0, int(np.floor((t - span - h["t0"]) / step)))
+    b1 = min(h["steps"] - 1, int(np.ceil((t + span - h["t0"]) / step)))
+    if b1 - a0 < 1 or not h["n"]:
+        return
+    pad = float(np.ceil(LINE_KM_S * step / max(1e-6, float(getattr(v, "km_per_px", 1.0)))) + 2)
+    gk = (left, h["t0"], h["n"], a0, b1, pad)
+    hit = _lines.get((key, v.key))
+    if hit is None or hit[0] != gk:                           # (once a step: who, and their ways across)
+        near = np.zeros(h["n"], bool)
+        for i in range(a0, b1 + 1):
+            near |= _near_map_at(v, left, key, f, i, pad)
+        c = _near.get((key, v.key))
+        if c is not None:                                     # (steps that have left the window)
+            for i in [i for i in c[1] if i < a0 or i > b1]:
+                del c[1][i]
+        sel = np.flatnonzero(near)
+        segs, tin, tout = line_times(v, left, f, sel, a0, b1)
+        hit = _lines[(key, v.key)] = [gk, segs, tin, tout, None, None, sel]
+        _forget(_lines, key, v.key)
+        _forget(_near, key, v.key)
+    _gk, segs, tin, tout, ak, lit, sel = hit
+    if not segs[0].size:                                      # (none of them crosses it)
+        return
+    al = np.zeros(sel.size)                                  # (each satellite's line: as solid as its stretch
+    np.maximum.at(al, segs[4], line_alpha(t, tin, tout))      # nearest in time, so one that comes back later
+    al *= dim(sel)                                            # isn't lit all the while it's away)
+    if np.count_nonzero(al) > LINES_MAX:                      # (the solid ones first)
+        al[np.argsort(-al, kind="stable")[LINES_MAX:]] = 0.0
+    k = al.astype(np.float32).tobytes()
+    if ak != k:
+        A = np.zeros((v.h, v.w), np.float32)
+        x0, y0, x1, y1, s = segs
+        m = al[s] > 0
+        if m.any():
+            xs, ys, idx = issmap._samples(x0[m], y0[m], x1[m], y1[m])
+            xi, yi = np.rint(xs).astype(np.int64), np.rint(ys).astype(np.int64)
+            inside = (xi >= 0) & (xi < v.w) & (yi >= 0) & (yi < v.h)
+            np.maximum.at(A, (yi[inside], xi[inside]), al[s][m][idx][inside].astype(np.float32))
+        yy, xx = np.nonzero(A)                                # (the pixels lit and how much: all a frame needs)
+        lit = hit[5] = (yy, xx, (A[yy, xx] * LINE_DIM)[:, None])
+        hit[4] = k
+    yy, xx, a = lit
+    if yy.size:
+        px = img[yy, xx].astype(np.float32)
+        img[yy, xx] = (px + (np.asarray(rgb, np.float32) - px) * a + 0.5).astype(img.dtype)
+
+
 _picks: dict = {}
 
 
@@ -341,6 +476,7 @@ def draw(img, v, left, t, mapset, data_dir, iss_pos, iss_xy, paths, label_items,
     from display.modules.flags import flag_char, logo_char
     from display.modules.maplabels import name_for
     counts = {}
+    lines = bool(observer) and bool(issmap.overhead_of(mapset).get("lines", True))
     budget = NAMES_MAX                                       # (satellite names across every layer, for the Pi)
     for key, L in LAYERS.items():
         st = settings(mapset, key)
@@ -380,6 +516,11 @@ def draw(img, v, left, t, mapset, data_dir, iss_pos, iss_xy, paths, label_items,
         except (TypeError, ValueError):
             n_tracks = 0
         tsel = np.zeros(0, np.int64)
+        if lines:                                              # (Satellites Overhead: orbit lines, not these)
+            n_tracks = 0
+            if L["orbit"] in LINE_SPAN:
+                _lines_onto(img, v, left, key, f, t, LINE_SPAN[L["orbit"]], rgb,     # (as bright as its satellite:
+                            lambda s: np.where(seen[s], bright, bright * outside))  # past the horizon, dimmer)
         if n_tracks and L["orbit"] != "geo":
             tr = load_tracks(key, data_dir)
             if tr and tr[0]["n"] == f[0]["n"]:
@@ -392,7 +533,7 @@ def draw(img, v, left, t, mapset, data_dir, iss_pos, iss_xy, paths, label_items,
             trail = max(0.0, min(TRAIL_MAX, float(st.get("trail") or 0)))
         except (TypeError, ValueError):
             trail = 0.0
-        if trail and L["orbit"] != "geo":
+        if trail and L["orbit"] != "geo" and not lines:
             dim = np.full(f[0]["n"], bright, np.float32)        # (as bright as the layer; past home's horizon, as
             if seen is not None:                               # its satellites are)
                 dim[~seen] *= outside

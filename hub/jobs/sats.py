@@ -221,14 +221,38 @@ def write_tracks(key, tles, now):
     return steps
 
 
+def overhead_lines(cfg) -> bool:
+    """Whether Satellites Overhead draws orbit lines (map.overhead.lines, on unless switched off): then it draws no
+    tracks or trails, whatever its layers say."""
+    so = ((cfg or {}).get("modules") or {}).get("sats_overhead")
+    mp = so.get("map") if isinstance(so, dict) and isinstance(so.get("map"), dict) else {}
+    ov = mp.get("overhead") if isinstance(mp.get("overhead"), dict) else {}
+    return isinstance(so, dict) and ov.get("lines", True) is not False
+
+
 def tracks_wanted(cfg, key):
     """Whether either map draws this layer's orbit tracks."""
     mods = (cfg or {}).get("modules") or {}
-    for m in ("iss_map", "sats_overhead"):
+    for m in ("iss_map",) if overhead_lines(cfg) else ("iss_map", "sats_overhead"):
         st = ((((mods.get(m) or {}).get("map") or {}).get("sats") or {}).get(key))
         if isinstance(st, dict) and st.get("on") and st.get("tracks"):
             return True
     return False
+
+
+LINE_BACK = {"leo": 300 + 60, "meo": 1800 + 120}   # s (display/modules/mapsats.py LINE_SPAN, plus a step or two)
+
+
+def line_back(cfg, key) -> int:
+    """How much further back (s) this layer's positions go for Satellites Overhead's orbit lines (map.overhead.lines,
+    on unless switched off: each satellite's way across the map from before it came onto it); 0 without."""
+    so = ((cfg or {}).get("modules") or {}).get("sats_overhead")
+    if not isinstance(so, dict):
+        return 0
+    st = ((so.get("map") if isinstance(so.get("map"), dict) else {}).get("sats") or {}).get(key)
+    if not (isinstance(st, dict) and st.get("on")) or not overhead_lines(cfg):
+        return 0
+    return LINE_BACK.get(LAYERS[key]["orbit"], 0)
 
 
 def trail_back(cfg, key) -> int:
@@ -238,7 +262,7 @@ def trail_back(cfg, key) -> int:
         return 0
     mods = (cfg or {}).get("modules") or {}
     m = 0
-    for name in ("iss_map", "sats_overhead"):
+    for name in ("iss_map",) if overhead_lines(cfg) else ("iss_map", "sats_overhead"):
         st = ((((mods.get(name) or {}).get("map") or {}).get("sats") or {}).get(key))
         if isinstance(st, dict) and st.get("on"):
             try:
@@ -312,7 +336,7 @@ def run(cfg):
     for k in keys:
         try:
             tles = elements(k)
-            n, m = write(k, tles, now, trail_back(cfg, k))
+            n, m = write(k, tles, now, max(trail_back(cfg, k), line_back(cfg, k)))
             out[k] = f"{n} sats" + (f", {m} links" if m else "")
             if tracks_wanted(cfg, k):
                 write_tracks(k, tles[:MAX_SATS], now)
