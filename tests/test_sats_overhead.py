@@ -654,3 +654,40 @@ def test_each_object_of_a_mixed_layer_shows_its_own_owners_flag(tmp_path):
                  observer=(HOME[0], HOME[1], 10.0, 0.3))
     assert sorted(i["text"] for i in items) == sorted([flag_char("ru") + "MOLNIYA 1-56", flag_char("us") + "AQUA",
                                                        "OBJECT J"])
+
+
+def test_with_too_many_tails_the_satellites_last_on_the_map_keep_theirs(tmp_path, monkeypatch):
+    monkeypatch.setattr(mapsats, "TAILS_MAX", 2)
+    off = [(HOME[0] + 2.4, HOME[1] - 40 + 4 * s) for s in range(40)]            # (a row above the map: never on it,
+    rows = [off, off] + [[(HOME[0] + dy, HOME[1] - 40 + 4 * s) for s in range(40)]   # but near enough to be looked at)
+                         for dy in (0.6, 0.0, -0.6)]
+    _moving(tmp_path, rows)
+    v = _tails_view()
+    img = np.zeros((175, 448, 3), np.uint8)
+    mapsats.draw(img, v, v.left(), T0 + 301, {"sats": {"starlink": {"on": True, "mark": "dot"}}}, str(tmp_path), None,
+                 (0, 0), [], [], {}, (0, 0, 0), [], observer=(HOME[0], HOME[1], 10.0, 0.3))
+    x = int(round(float(v.wx(HOME[1]) - v.left()))) - 30       # (behind them)
+    tailed = sum(bool(img[int(round(float(v.y(HOME[0] + dy)))), x - 3:x + 3].any()) for dy in (0.6, 0.0, -0.6))
+    assert tailed == 2                                         # two of the three on the map, not the two off it
+
+
+def test_names_wait_for_the_positions_they_belong_to(tmp_path):
+    """The positions and their names land on the Pi one file after the other: names from before (other objects, in a
+    layer cut to the ones near home) aren't put on the new positions."""
+    d = tmp_path / "issmap"
+    d.mkdir()
+    la = np.array([[HOME[0] * 100] * 2] * 2, "<i2")
+    lo = np.array([[HOME[1] * 100] * 2] * 2, "<i2")
+    (d / "sats_others.bin").write_bytes(struct.pack("<4sIHIdf", b"SAT2", 2, 2, 0, float(T0), 600.0)
+                                        + la.tobytes() + lo.tobytes())
+    (d / "sats_others.json").write_text(json.dumps({"t0": float(T0 - 600), "names": ["OLD A", "OLD B"], "flags": ["us", "ru"]}))
+    mapsats._files.clear()
+    f = mapsats.load("others", str(tmp_path))
+    assert f[4] == [] and f[0]["flags"] is None and mapsats._files["others"][1] is None     # (looked at again)
+    (d / "sats_others.json").write_text(json.dumps({"t0": float(T0), "names": ["NEW A", "NEW B"], "flags": ["cn", ""]}))
+    mapsats._files.clear()
+    f = mapsats.load("others", str(tmp_path))
+    assert f[4] == ["NEW A", "NEW B"] and f[0]["flags"] == ["cn", ""]
+    (d / "sats_others.json").write_text(json.dumps({"names": ["A", "B"]}))     # (a file from before this: as it was)
+    mapsats._files.clear()
+    assert mapsats.load("others", str(tmp_path))[4] == ["A", "B"]

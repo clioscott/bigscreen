@@ -338,7 +338,15 @@ def test_who_owns_what_is_asked_for_in_the_same_visit_once_a_day(st, monkeypatch
     os.utime(spacetrack.satcat_file(), (time.time() - spacetrack.SATCAT_TTL - 60,) * 2)
     _Session.pages["class/satcat"] = (500, "oops")
     _next_run()
+    assert spacetrack.catalog()[1] == 0 and not spacetrack.down() and sum("satcat" in u for u in _Session.calls) == 1
+    os.utime(st / "cache" / "spacetrack" / "satcat.asked", (time.time() - spacetrack.SATCAT_TTL - 60,) * 2)
+    os.utime(spacetrack.catalog_file(), (old, old))            # (a day since it was last asked for: once more)
+    _next_run()
     assert spacetrack.catalog()[1] == 0 and not spacetrack.down() and sum("satcat" in u for u in _Session.calls) == 2
+    os.utime(spacetrack.catalog_file(), (old, old))            # (it failed: not again with the next catalogue)
+    _next_run()
+    spacetrack.catalog()
+    assert sum("satcat" in u for u in _Session.calls) == 2 and _logins() == 5
     assert spacetrack.owners()[58002] == ("CIS", "PAYLOAD")    # (the one it had)
 
 
@@ -379,3 +387,12 @@ def test_only_the_objects_that_come_near_home_are_written_for_the_pi(st, monkeyp
     meta = json.loads((st / "data" / "issmap" / "sats_others.json").read_text())
     assert n == 2 and meta["names"] == ["NEAR", "PASSING"] and meta["flags"] == ["us", "cn"] and meta["count"] == 2
     assert sats.overhead_home({"modules": {"sats_overhead": {"home": [10.5, 20.5]}}}) == (10.5, 20.5)
+    zoom = lambda km: {"modules": {"sats_overhead": {"home": [45.0, -100.0], "map": {"overhead": {"radius_km": km}}}}}
+    assert sats.near_km(zoom(200)) == sats.NEAR_KM             # zoomed in: the horizon and some
+    assert sats.NEAR_KM < sats.near_km(zoom(1500)) < sats.near_km(zoom(0)) <= 20000    # further out: the map's corners
+    monkeypatch.setattr(sats, "write_tracks", lambda *a: pytest.fail("whole orbits for a layer cut to near home"))
+    monkeypatch.setattr(sats, "write_home", lambda cfg: None)
+    monkeypatch.setattr(sats, "elements", lambda k: tles)
+    cfg = {"modules": {"sats_overhead": {"home": [49.0, -123.0], "map": {
+        "overhead": {"paths": "none"}, "sats": {"others": {"on": True, "tracks": 50}}}}}}
+    assert sats.run(cfg)["others"] == "2 near home of 4"

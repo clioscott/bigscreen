@@ -106,7 +106,11 @@ def load(key, data_dir):
                 meta = json.load(f)
             names = meta.get("names") or []
             flags = meta.get("flags") if isinstance(meta.get("flags"), list) else None
-        except (OSError, ValueError, AttributeError):
+            if (meta.get("t0") is not None and float(meta["t0"]) != t0) or len(names) not in (0, n):
+                names, flags, mt = [], None, None           # (the names of the positions before these: the two files
+                #                                             land one after the other. No names until they match,
+                #                                             looked at again at the next check)
+        except (OSError, ValueError, AttributeError, TypeError):
             names, flags = [], None
         got = ({"n": n, "steps": steps, "t0": t0, "step": step, "flags": flags}, la, lo, pr, names)
     except (OSError, ValueError, struct.error):
@@ -431,8 +435,15 @@ def _tails_onto(img, v, left, key, f, t, rgb, dim):  # dim(sel): how bright each
         if c is not None:                                     # (steps that have left the window)
             for i in [i for i in c[1] if i < a0 or i > b1]:
                 del c[1][i]
-        sel = np.flatnonzero(near)[:TAILS_MAX]
+        sel = np.flatnonzero(near)
         (x0, y0, x1, y1, s), ta, tb = line_times(v, left, f, sel, a0, b1, open_ends=False)
+        if np.unique(s).size > TAILS_MAX:                     # (too many: the ones last on the map)
+            last = np.full(sel.size, -np.inf)
+            np.maximum.at(last, s, tb)
+            keep = np.zeros(sel.size, bool)
+            keep[np.argsort(-last, kind="stable")[:TAILS_MAX]] = True
+            k = keep[s]
+            x0, y0, x1, y1, s, ta, tb = x0[k], y0[k], x1[k], y1[k], s[k], ta[k], tb[k]
         xs, ys, idx = issmap._samples(x0, y0, x1, y1)
         if idx.size:
             first = np.flatnonzero(np.r_[True, idx[1:] != idx[:-1]])        # (each stretch's first sample)

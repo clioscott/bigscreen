@@ -13,7 +13,8 @@ refused login for LOGIN_RETRY_AFTER (the same wrong password again and again cou
 tries once at most, whatever happens to the note.
 
 Who owns each object and what it is (a satellite, a rocket body, debris) is their other list, the satellite
-catalogue: asked for in the same visit when the copy here is a day old (they allow it daily) → cache/spacetrack/
+catalogue: asked for in the same visit when the copy here is a day old and there's time left (once a day at most, whatever
+comes of it: they allow it daily) → cache/spacetrack/
 satcat.csv. Without it everything still works; objects just have no owner's flag and are told apart by name.
 
 cache/spacetrack/catalog.3le: what came back (name, line 1, line 2 for each object: about 31,000 of them, 5 MB),
@@ -34,6 +35,7 @@ BASE = "https://www.space-track.org"
 QUERY = ("/basicspacedata/query/class/gp/NORAD_CAT_ID/%3C100000/decay_date/null-val/epoch/%3Enow-10"
          "/orderby/norad_cat_id/format/3le")
 SATCAT = "/basicspacedata/query/class/satcat/CURRENT/Y/DECAY/null-val/orderby/NORAD_CAT_ID/format/csv"
+SATCAT_NEEDS = 45                # s there must be left of the deadline to ask for it (the elements come first)
 SATCAT_TTL = 24 * 3600           # s between fetches of the satellite catalogue (owners and kinds change rarely)
 UA = {"User-Agent": "BigScreen/2 (home LED wall; satellites overhead)"}
 TTL = 6 * 3600                   # s between fetches (they allow one an hour; orbits barely change in six)
@@ -147,10 +149,16 @@ def satcat_file():
 
 
 def _satcat_due(now=None) -> bool:
-    try:
-        return (time.time() if now is None else now) - satcat_file().stat().st_mtime >= SATCAT_TTL
-    except OSError:
-        return True
+    """Whether to ask for the satellite catalogue: the copy here a day old (or none), and not asked for within a day
+    either, whatever came of it (asking notes it first)."""
+    now = time.time() if now is None else now
+    for p in (satcat_file(), cache_dir() / "satcat.asked"):
+        try:
+            if now - p.stat().st_mtime < SATCAT_TTL:
+                return False
+        except OSError:
+            pass
+    return True
 
 
 def owners() -> dict:
@@ -200,9 +208,10 @@ def fetch(satcat=False):
                 raise RuntimeError(f"Space-Track answered {r.status_code}")
             text = _body(r, until)
             also = None
-            if satcat and len(parse(text)) >= MIN_OBJECTS:
+            if satcat and len(parse(text)) >= MIN_OBJECTS and until - time.monotonic() >= SATCAT_NEEDS:
                 try:
-                    r = s.get(BASE + SATCAT, timeout=TIMEOUT, stream=True)
+                    (cache_dir() / "satcat.asked").touch()
+                    r = s.get(BASE + SATCAT, timeout=(10, 15), stream=True)
                     got = _body(r, until) if r.status_code == 200 else ""
                     if "NORAD_CAT_ID" in got[:400] and got.count(chr(10)) >= MIN_OBJECTS:
                         also = got

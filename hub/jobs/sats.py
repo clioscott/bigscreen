@@ -84,7 +84,8 @@ OWNER_FLAG = {"US": "us", "PRC": "cn", "CIS": "ru", "UK": "gb", "JPN": "jp", "IN
               "EGYP": "eg", "SAFR": "za", "CHLE": "cl", "KAZ": "kz", "PAKI": "pk", "VTNM": "vn", "RP": "ph",
               "GREC": "gr", "POR": "pt", "CZCH": "cz", "HUN": "hu", "ASRA": "at", "LTU": "lt", "BGR": "bg",
               "ROM": "ro", "GLOB": "us", "ORB": "us", "IM": "gb", "AC": "cn"}
-NEAR_KM = 3500                   # the ``rest`` layers: only objects that come this near home in the positions' span
+NEAR_KM = 2500                   # the ``rest`` layers: only objects that come this near home in the positions' span
+#                                  (the horizon for a low orbit, and some), or as far as the map reaches if that's more
 
 
 def kind_of(number, name, owners):
@@ -362,7 +363,8 @@ def write(key, tles, now, extra=0, near=None, flags=None):
     tmp.write_bytes(head + la.tobytes() + lo.tobytes() + pr.tobytes())
     tmp.replace(d / f"sats_{key}.bin")
     from hub.util import atomic_write_json
-    atomic_write_json(d / f"sats_{key}.json", {"at": now, "count": len(tles), "names": [n for n, _a, _b in tles],
+    atomic_write_json(d / f"sats_{key}.json", {"at": now, "t0": float(t0), "count": len(tles),
+                                               "names": [n for n, _a, _b in tles],
                                                **({"flags": flags} if flags else {})})
     return len(tles), len(pr)
 
@@ -376,6 +378,20 @@ def wanted(cfg):
         on |= {k for k in LAYERS if isinstance(sats.get(k), dict) and sats[k].get("on")
                and (key == "sats_overhead" or not LAYERS[k].get("overhead"))}
     return [k for k in LAYERS if k in on]
+
+
+def near_km(cfg) -> float:
+    """How near home an object must come to be in a ``rest`` layer: NEAR_KM, or to the corners of Satellites
+    Overhead's map at its zoom (with a tenth more) when that's further; never more than half the world."""
+    from display.modules import issmap
+    from hub import spacemap
+    so = ((cfg or {}).get("modules") or {}).get("sats_overhead")
+    mp = so.get("map") if isinstance(so, dict) and isinstance(so.get("map"), dict) else {}
+    lat = overhead_home(cfg)[0]
+    far = 0.0
+    for w, h in spacemap.zones(cfg).values():
+        far = max(far, issmap.overhead_km_per_px(lat, w, h, issmap.overhead_of(mp)) * math.hypot(w, h) / 2 * 1.1)
+    return min(20000.0, max(float(NEAR_KM), far))
 
 
 def overhead_home(cfg):
@@ -422,11 +438,11 @@ def run(cfg):
             tles = elements(k)
             rest = k in REST
             n, m = write(k, tles, now, max(trail_back(cfg, k), line_back(cfg, k)),
-                         near=(*overhead_home(cfg), NEAR_KM) if rest else None,
+                         near=(*overhead_home(cfg), near_km(cfg)) if rest else None,
                          flags=owner_flags(tles) if rest else None)
             out[k] = (f"{n} near home of {len(tles)}" if rest else f"{n} sats") + (f", {m} links" if m else "")
-            if tracks_wanted(cfg, k):
-                write_tracks(k, tles[:MAX_SATS], now)
+            if tracks_wanted(cfg, k) and not rest:         # (a ``rest`` layer is cut to the ones near home: its
+                write_tracks(k, tles[:MAX_SATS], now)       #  whole orbits wouldn't match, and aren't offered)
                 out[k] += ", orbit tracks"
             else:
                 (d / f"sats_{k}.trk").unlink(missing_ok=True)
