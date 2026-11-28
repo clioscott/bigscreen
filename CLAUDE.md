@@ -164,7 +164,7 @@ once (`hold: false`), so the rotation resumes by itself.
   own, then copies that profile's YouTube cookies over ssh to `~/bigscreen-state/secrets/youtube-cookies.txt`
   (never git) and calls `POST /api/webcams/youtube/check`. `_yt_dlp` passes a copy of it with `--cookies`.
 - Webcams in space (`cams.<id>.space: "iss"`, the panel's Location → Space): `hub/jobs/iss.py` (every 10 min)
-  propagates CelesTrak's ISS elements with sgp4 for 3 h (track every 10 s with sunlit/shadow, orbital
+  propagates the ISS's elements (Space-Track's catalogue, `hub/spacetrack.py`) with sgp4 for 3 h (track every 10 s with sunlit/shadow, orbital
   sunrises/sunsets), names what's below (Natural Earth countries and seas, downloaded once to the cache), the zone below
   (timezonefinder), and the crew and expedition (corquaid's people-in-space list) → `data/iss.json`.
   `display/modules/space.py` makes the caption sections for the moment the video shows (35 s ago), interpolating the
@@ -199,7 +199,7 @@ once (`hold: false`), so the rotation resumes by itself.
   and `names` (`display/modules/maplabels.py`: name, flag, crew, place or auto = least overlap, edge = a 1 px black
   outline by default (icons are outlined too; no dark boxes); the ISS's: globe flag or US + Russian flags each in the
   label or by the icon, own text with {exp}/{crew}; AOS/LOS tag any side, text or signal icon), `sats.<layer>`
-  (`display/modules/mapsats.py` + `common/satlayers.py`; job `hub/jobs/sats.py` propagates CelesTrak groups with
+  (`display/modules/mapsats.py` + `common/satlayers.py`; job `hub/jobs/sats.py` fetches Space-Track's catalogue (login in `secrets/spacetrack.json`; never ask more often than `hub/spacetrack.py` does, accounts get suspended) and propagates each layer with
   sgp4 every 10 min into `data/issmap/sats_<layer>.bin`, 30 s steps the Pi interpolates; laser trellis = likely
   neighbour links, redrawn every 5 s from a cached mask; orbit tracks = `tracks` satellites' whole ground tracks from
   `sats_<layer>.trk`, written by the job only when a map asks for them; trails = `trail` minutes: every satellite on

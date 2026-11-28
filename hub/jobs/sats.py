@@ -4,14 +4,9 @@ The layers switched on in modules.iss_map.map.sats or modules.sats_overhead.map.
 .json, the home Satellites Overhead is centred on → data/issmap/overhead.json ({"home": [lat, lon]}), and its basemaps
 for the live zoom (hub/spacemap.py) → data/issmap/ov_*.bin + .json.
 
-With a Space-Track login (hub/spacetrack.py) the elements come from its catalogue, one request for everything,
-and CelesTrak isn't asked: a layer is the satellites whose names start with its ``names``, or (the navigation fleets,
-Iridium, GOES: CelesTrak's lists of the working ones, names like "PRN 22") the ones last saved from CelesTrak, with
-their elements brought up to date. Without a login:
-
-Only the layers switched on are fetched. CelesTrak's current elements for each (common/satlayers.py: its group or
-name search), at most every TLE_TTL (CelesTrak asks for no more than every couple of hours; when it doesn't answer
-it's left alone for RETRY_AFTER and every layer carries on from its saved elements), are propagated here with
+The elements come from Space-Track's catalogue (hub/spacetrack.py: one request for everything, with the login in
+secrets/spacetrack.json), and each layer is picked out of it (common/satlayers.py says how: by name, or the listed
+working satellites). They are propagated here with
 sgp4 for the next HORIZON every few seconds (common/satlayers.STEP: 30 s for low orbits); the display interpolates
 between them, so the Pi never runs sgp4 for thousands of satellites.
 
@@ -32,23 +27,17 @@ layer's typical orbit, s), then lat×100 and lon×100 as int16 [steps][n].
 
 from __future__ import annotations
 
-import json
 import math
+import re
 import struct
 import time
 
-import requests
 
 from common.orbit import julian
-from common.satlayers import LAYERS, STEP
+from common.satlayers import LAYERS, STEP, lists as satlists
 from hub import paths, spacetrack
 from hub.jobs import _harness
 
-CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php"
-UA = {"User-Agent": "BigScreen/2 (home LED wall; space map)"}
-TLE_TTL = 6 * 3600
-FETCH_TIMEOUT = (5, 30)          # s to connect, s for an answer (the job has 180 s for every layer)
-RETRY_AFTER = 30 * 60            # after a fetch that failed, CelesTrak is left alone this long
 BACK = 120                       # from this long before now (the wall shows the map as filmed, 35 s ago)
 HORIZON = 25 * 60                # … to this long after it (the job runs every 10 min)
 TRAIL_MAX = 30                   # min: the longest trail (map.sats.<layer>.trail) the positions go back for
@@ -74,126 +63,64 @@ def _tles(text):
     return out
 
 
-def _down_mark():
-    return cache_dir() / "celestrak_down"
+_index: dict = {}
 
 
-def celestrak_down() -> bool:
-    """Whether a fetch failed within RETRY_AFTER: then nothing is asked of CelesTrak (one layer waiting for an answer
-    that doesn't come is enough: eleven of them took the job past its time limit, every run)."""
-    try:
-        return time.time() - _down_mark().stat().st_mtime < RETRY_AFTER
-    except OSError:
-        return False
-
-
-_by_number: dict = {}
-LIST_TTL = 7 * 86400             # s: with Space-Track for the elements, CelesTrak's lists are asked for this often
-
-
-def from_catalog(key, rows, saved):
-    """A layer from Space-Track's catalogue ``rows``: (its [(name, l1, l2)], the list to save). The satellites named
-    for it (not their debris or rockets); or the ``saved`` ones (CelesTrak's list and names) with the catalogue's
-    elements for each: the ones it no longer has (come down, or lost) stay on the saved list but aren't shown.
-    None when there's neither to go by."""
-    pre = LAYERS[key].get("names")
-    if pre:
-        got = [r for r in rows if r[0].startswith(pre) and " DEB" not in r[0] and "R/B" not in r[0]]
-        return got, got
-    if not saved:
-        return None
-    hit = _by_number.get("rows")
+def _by_number(rows):
+    """{catalogue number: (name, l1, l2)} for the catalogue, worked out once."""
+    hit = _index.get("rows")
     if hit is None or hit[0] is not rows:
-        hit = _by_number["rows"] = (rows, {a[2:7]: (a, b) for _n, a, b in rows})
-    return ([(n, *hit[1][a[2:7]]) for n, a, _b in saved if a[2:7] in hit[1]],
-            [(n, *hit[1].get(a[2:7], (a, b))) for n, a, b in saved])
+        hit = _index["rows"] = (rows, {int(a[2:7]): (n, a, b) for n, a, b in rows if a[2:7].strip().isdigit()})
+    return hit[1]
 
 
-def _save(p, text):
-    tmp = p.with_suffix(".tmp")                             # (whole or not at all: a list cut short would stay)
-    tmp.write_text(text)
-    tmp.replace(p)
+def _junk(name):
+    return " DEB" in name or "R/B" in name                 # (a satellite's debris and rockets carry its name)
 
 
-def _celestrak(key) -> str:
-    """CelesTrak's current list for a layer ("" for one with nothing in orbit yet). Raises when it can't be had; no
-    answer at all also leaves CelesTrak alone for RETRY_AFTER."""
-    try:
-        r = requests.get(f"{CELESTRAK}?{LAYERS[key]['query']}&FORMAT=tle", headers=UA, timeout=FETCH_TIMEOUT)
-        if "No GP data found" in r.text:                    # (CelesTrak says 404)
-            return ""
-        r.raise_for_status()
-        return r.text
-    except (requests.ConnectionError, requests.Timeout):   # (an error for this one layer isn't the others' problem)
-        _down_mark().touch()
-        raise
-
-
-def relist(key, p):
-    """A layer that is CelesTrak's list of satellites, while the elements come from Space-Track: the list is asked
-    for again every LIST_TTL (new satellites, retired ones). One try each time, whatever comes of it."""
-    stamp = cache_dir() / f"{key}.listed"
-    try:
-        if time.time() - stamp.stat().st_mtime < LIST_TTL:
-            return
-    except OSError:                                         # (the first time: the list there is will do for now)
-        stamp.touch()
-        return
-    if celestrak_down():
-        return
-    stamp.touch()
-    try:
-        text = _celestrak(key)
-        if _tles(text):
-            _save(p, text)
-    except Exception:
-        pass
+def from_catalog(key, rows):
+    """A layer's [(name, l1, l2)] out of Space-Track's catalogue ``rows`` (common/satlayers.py: by name, or the
+    listed working satellites with the name the list gives them, and any launched since)."""
+    L = LAYERS[key]
+    if L.get("names"):
+        fits = re.compile(L["match"]).match if L.get("match") else (lambda n: True)
+        return [r for r in rows if r[0].startswith(L["names"]) and not _junk(r[0]) and fits(r[0])]
+    by = _by_number(rows)
+    every = satlists()
+    listed = [(int(i), name) for i, name in every.get(key) or []]
+    out = [(name, by[i][1], by[i][2]) for i, name in listed if i in by]     # (one that's come down: not shown)
+    if L.get("more"):
+        newer = re.compile(L["more"]).match
+        known = {i for i, _n in listed} | {int(i) for i in (every.get("retired") or {}).get(key) or []}
+        top = max((int(m.group(1)) for m in (newer(by[i][0]) for i in known if i in by) if m), default=None)
+        if top is not None:
+            out += [(n, a, b) for i, (n, a, b) in sorted(by.items())
+                    if i not in known and not _junk(n) and (m := newer(n)) and int(m.group(1)) > top]
+    return out
 
 
 def elements(key):
-    """[(name, l1, l2)] for a layer: from Space-Track's catalogue with a login for it, else CelesTrak's list for
-    the layer; from the cache when that's fresh enough (an old copy when the fetch fails, or while the source is
-    being left alone after a failed one)."""
+    """[(name, l1, l2)] for a layer, out of Space-Track's catalogue; saved as the layer's own file once a catalogue,
+    which is what's used when there's no catalogue to be had."""
     p = cache_dir() / f"{key}.tle"
-    if spacetrack.configured():
-        got = spacetrack.catalog()
-        named = bool(LAYERS[key].get("names"))
-        if got and p.exists() and not named:
-            relist(key, p)
-        saved = _tles(p.read_text()) if p.exists() else []
-        rows = from_catalog(key, got[0], saved) if got else None
-        if rows is not None:
-            if not p.exists() or p.stat().st_mtime < spacetrack.catalog_file().stat().st_mtime:
-                _save(p, "".join(f"{n}\n{a}\n{b}\n" for n, a, b in rows[1]))   # (once a catalogue)
-            return rows[0]
-        if saved or named:                                  # (no catalogue yet: what's saved, if anything)
-            if not p.exists():
-                raise RuntimeError("no elements from Space-Track yet" + (f" ({spacetrack.why_down()})"
-                                                                         if spacetrack.down() else ""))
-            return saved
-    if not (p.exists() and time.time() - p.stat().st_mtime < TLE_TTL):
-        if celestrak_down():
-            if not p.exists():
-                raise RuntimeError("CelesTrak isn't answering and there are no saved elements yet")
-        else:
-            try:
-                _save(p, _celestrak(key))
-                _down_mark().unlink(missing_ok=True)
-            except Exception:
-                if not p.exists():
-                    raise
-    return _tles(p.read_text())
+    got = spacetrack.catalog()
+    if got:
+        rows = from_catalog(key, got[0])
+        if not p.exists() or p.stat().st_mtime < spacetrack.catalog_file().stat().st_mtime:
+            tmp = p.with_suffix(".tmp")                     # (whole or not at all)
+            tmp.write_text("".join(f"{n}\n{a}\n{b}\n" for n, a, b in rows))
+            tmp.replace(p)
+        return rows
+    if p.exists():
+        return _tles(p.read_text())
+    raise RuntimeError(no_catalog())
 
 
-def elements_age(keys) -> float:
-    """How old (s) the oldest saved elements of these layers are; 0 with none saved."""
-    now, ages = time.time(), []
-    for k in keys:
-        try:
-            ages.append(now - (cache_dir() / f"{k}.tle").stat().st_mtime)
-        except OSError:
-            pass
-    return max(ages, default=0.0)
+def no_catalog() -> str:
+    """Why there's no catalogue."""
+    if not spacetrack.configured():
+        return "no Space-Track login (secrets/spacetrack.json: see hub/spacetrack.py)"
+    return "no elements from Space-Track yet" + (f" ({spacetrack.why_down()})" if spacetrack.down() else "")
 
 
 def propagate(tles, t0, steps, step):
@@ -399,6 +326,8 @@ def write_home(cfg):
 
 def run(cfg):
     write_home(cfg)
+    got = spacetrack.catalog()                              # (fetched when it's due, whatever's switched on: the
+    #                                                         ISS job reads the same one)
     keys = wanted(cfg)
     d = paths.DATA_DIR / "issmap"
     for k in LAYERS:                                        # layers switched off: their files go (and stop syncing)
@@ -427,17 +356,13 @@ def run(cfg):
         maps = spacemap.run(cfg)
     except Exception as e:
         maps = f"failed: {str(e)[:160]}"
-    if not keys:
-        return {"ok": True, "skipped": "no satellite layers switched on", "basemaps": maps}
-    if spacetrack.configured():                             # (the Overview's "degraded": hub/scheduler.py)
-        got = spacetrack.catalog()
-        old = f"{got[1] / 3600:.0f} h old" if got else "none yet"
-        late = {"elements": f"Space-Track's, {old}"}
-        if spacetrack.down():
-            late["degraded"] = f"Space-Track isn't answering ({spacetrack.why_down()}): elements {old}"
-    else:
-        late = ({"degraded": f"CelesTrak isn't answering: elements up to {elements_age(keys) / 3600:.0f} h old"}
-                if celestrak_down() else {})
+    got = spacetrack.catalog()                              # (as it is now: a layer may have been the one to fetch)
+    late = {"elements": f"Space-Track's, {got[1] / 3600:.0f} h old" if got else "none"}
+    if not got or spacetrack.down() or not spacetrack.configured():     # (the Overview's "degraded": hub/scheduler.py)
+        late["degraded"] = (no_catalog() if not got or not spacetrack.configured() else
+                            f"Space-Track isn't answering ({spacetrack.why_down()}): elements {got[1] / 3600:.0f} h old")
+    if not keys:                                            # (the catalogue's state all the same: the ISS job's too)
+        return {"ok": True, "skipped": "no satellite layers switched on", **late, "basemaps": maps}
     return {"ok": not errs or bool(out), **out, **late, **({"failed": errs} if errs else {}), "basemaps": maps,
             "took": round(time.time() - now, 1)}
 
