@@ -8,7 +8,7 @@ import time
 import pytest
 
 from hub import spacetrack
-from hub.jobs import sats
+from hub.jobs import iss, sats
 
 L1 = "1 {n:05d}U 20001A   26332.50000000  .00000000  00000-0  00000-0 0  9990"
 L2 = "2 {n:05d}  53.0000 100.0000 0001000  90.0000 270.0000 15.06000000    10"
@@ -21,9 +21,16 @@ def _three(name, n, tag=""):
 
 
 def _catalogue(extra=""):
-    filler = "".join(_three(f"OBJECT {i}", 60000 + i) for i in range(spacetrack.MIN_OBJECTS))
+    filler = "".join(_three(f"OBJECT {i}", 70000 + i) for i in range(spacetrack.MIN_OBJECTS))
     return (_three("STARLINK-1008", 44713) + _three("STARLINK-1008 DEB", 44999) + _three("FALCON 9 R/B", 45000)
-            + _three("NAVSTAR 54 (USA 177)", 28190, tag="NEW") + _three("ONEWEB-0012", 44057) + extra + filler)
+            + _three("NAVSTAR 54 (USA 177)", 28190, tag="NEW") + _three("ONEWEB-0012", 44057)
+            + _three("NAVSTAR 43 (USA 132)", 24876)            # (retired, still in its orbit under the same name)
+            + _three("NAVSTAR 99 (USA 999)", 59001)            # (launched after the list was made)
+            + _three("NAVSTAR 99 DEB", 59002)
+            + _three("IRIDIUM 33", 24946) + _three("IRIDIUM 106", 41917) + _three("IRIDIUM 914", 24836)
+            + _three("ISS (ZARYA)", 25544) + _three("ISS (NAUKA)", 49044) + _three("CSS (TIANHE-1)", 48274)
+            + _three("TDRS 11", 39070) + _three("TDRS 3", 19548) + _three("LUCH 5V", 39727) + _three("LUCH (OLYMP) 2", 55841)
+            + _three("TIANLIAN-2 03", 53100) + _three("TIANLIAN 1-04", 41869) + extra + filler)
 
 
 class _Answer:
@@ -80,10 +87,10 @@ def st(tmp_path, monkeypatch):
     monkeypatch.setattr(spacetrack.paths, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(spacetrack.requests, "Session", _Session)
     monkeypatch.setattr(sats, "cache_dir", lambda: tmp_path)
-    monkeypatch.setattr(sats.requests, "get", lambda *a, **k: pytest.fail("CelesTrak asked"))
+    monkeypatch.setattr(iss, "cache_dir", lambda: tmp_path)
     spacetrack._parsed.clear()
     spacetrack._tried.clear()
-    sats._by_number.clear()
+    sats._index.clear()
     _Session.calls, _Session.pages = [], {"login": (200, '""'), "class/gp": (200, _catalogue()), "logout": (200, "")}
     (tmp_path / "secrets" / "spacetrack.json").write_text(json.dumps(WHO))
     return tmp_path
@@ -102,7 +109,7 @@ def test_nothing_is_asked_without_a_login(st):
 
 def test_the_catalogue_is_one_query_between_a_login_and_a_logout_then_kept(st):
     rows, age = spacetrack.catalog(QUIET)
-    assert age == 0 and len(rows) == spacetrack.MIN_OBJECTS + 5 and rows[0][0] == "STARLINK-1008"
+    assert age == 0 and len(rows) > spacetrack.MIN_OBJECTS and rows[0][0] == "STARLINK-1008"
     assert [u.split("space-track.org")[1][:14] for u in _Session.calls] == ["/ajaxauth/logi", "/basicspacedat", "/ajaxauth/logo"]
     assert "decay_date/null-val" in _Session.calls[1] and "format/3le" in _Session.calls[1]
     assert not spacetrack.down(QUIET)
@@ -190,73 +197,65 @@ def test_an_old_catalogue_is_used_while_space_track_is_away(st):
     assert len(rows) > spacetrack.MIN_OBJECTS and age > spacetrack.TTL and spacetrack.down(hour + 15 * 60 + spacetrack.TTL)
 
 
-def test_a_growing_network_is_the_satellites_named_for_it(st, monkeypatch):
+def test_a_network_is_the_satellites_named_for_it(st, monkeypatch):
     monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
     got = sats.elements("starlink")
     assert [n for n, _a, _b in got] == ["STARLINK-1008"]       # (not its debris, not the rocket)
     assert [n for n, _a, _b in sats.elements("oneweb")] == ["ONEWEB-0012"]
     assert sats.elements("lightspeed") == []                   # (nothing of it in orbit yet: empty, not an error)
+    assert [n for n, _a, _b in sats.elements("iridium")] == ["IRIDIUM 106"]   # (the current generation: 100-199)
     assert sats._tles((st / "starlink.tle").read_text()) == got
     assert len(_Session.calls) == 3                            # one catalogue for all of them
 
 
-def test_the_other_layers_keep_celestraks_list_and_names_with_fresh_elements(st, monkeypatch):
+def test_a_navigation_fleet_is_its_listed_working_satellites_and_any_launched_since(st, monkeypatch):
     monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
-    saved = (f"GPS BIIR-11 (PRN 19)\n{L1.format(n=28190)}\n{L2.format(n=28190)}\n"
-             f"GPS GONE (PRN 99)\n{L1.format(n=11111)}\n{L2.format(n=11111)}\n")
-    (st / "gps.tle").write_text(saved)
-    old = time.time() - 3 * 86400
-    os.utime(st / "gps.tle", (old, old))
     got = sats.elements("gps")
-    assert [n for n, _a, _b in got] == ["GPS BIIR-11 (PRN 19)"]            # CelesTrak's name; the one Space-Track no
-    assert got[0][1].endswith("NEW")                                       # longer has isn't shown; fresh elements
-    kept = sats._tles((st / "gps.tle").read_text())
-    assert [n for n, _a, _b in kept] == ["GPS BIIR-11 (PRN 19)", "GPS GONE (PRN 99)"]   # (but stays on the list)
-    assert kept[0][1].endswith("NEW")
+    names = [n for n, _a, _b in got]
+    assert names == ["GPS BIIR-11 (PRN 19)", "NAVSTAR 99 (USA 999)"]       # the list's name for the one it has (the
+    assert got[0][1].endswith("NEW")                                       # rest aren't in this little catalogue);
+    #                                             not the retired NAVSTAR 43; the new one, by its number; no debris
+    from common import satlayers
+    lists = satlayers.lists()
+    assert set(lists) == {"gps", "galileo", "glonass", "beidou", "goes"}
+    assert all(isinstance(i, int) and isinstance(n, str) and n for rows in lists.values() for i, n in rows)
+    assert all(len({i for i, _n in rows}) == len(rows) for rows in lists.values())
+    assert all(("names" in L) != (k in lists) for k, L in satlayers.LAYERS.items())    # every layer one or the other
 
 
-def test_celestraks_list_is_asked_for_again_once_a_week_and_only_once(st, monkeypatch):
-    monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
+def test_without_a_catalogue_a_layer_is_as_last_saved_or_says_why(st):
+    (st / "secrets" / "spacetrack.json").unlink()
+    with pytest.raises(RuntimeError, match="no Space-Track login"):
+        sats.elements("gps")
     (st / "gps.tle").write_text(f"GPS BIIR-11 (PRN 19)\n{L1.format(n=28190)}\n{L2.format(n=28190)}\n")
-    asked = []
-
-    class R:
-        status_code = 200
-        text = (f"GPS BIIR-11 (PRN 19)\n{L1.format(n=28190)}\n{L2.format(n=28190)}\n"
-                f"GPS NEW ONE (PRN 01)\n{L1.format(n=44713)}\n{L2.format(n=44713)}\n")
-
-        def raise_for_status(self):
-            pass
-
-    monkeypatch.setattr(sats.requests, "get", lambda url, **k: asked.append(url) or R())
-    assert len(sats.elements("gps")) == 1 and asked == []      # (the list there is will do for the first week)
-    stamp = st / "gps.listed"
-    os.utime(stamp, (time.time() - sats.LIST_TTL - 60,) * 2)
-    assert [n for n, _a, _b in sats.elements("gps")] == ["GPS BIIR-11 (PRN 19)", "GPS NEW ONE (PRN 01)"]
-    sats.elements("gps")
-    assert len(asked) == 1
-
-    def refuse(url, **k):
-        asked.append(url)
-        raise sats.requests.ConnectTimeout("no answer")
-
-    monkeypatch.setattr(sats.requests, "get", refuse)          # (a week on, CelesTrak away: one try, the list kept)
-    os.utime(stamp, (time.time() - sats.LIST_TTL - 60,) * 2)
-    assert len(sats.elements("gps")) == 2 and len(sats.elements("gps")) == 2 and len(asked) == 2
+    assert [n for n, _a, _b in sats.elements("gps")] == ["GPS BIIR-11 (PRN 19)"]
+    (st / "secrets" / "spacetrack.json").write_text(json.dumps(WHO))
+    _Session.pages["class/gp"] = (503, "")
+    hour = int(time.time()) - int(time.time()) % 3600
+    assert spacetrack.catalog(hour + 15 * 60) is None
+    with pytest.raises(RuntimeError, match="no elements from Space-Track yet .*503"):
+        sats.elements("starlink")
 
 
-def test_a_layer_with_no_list_yet_still_asks_celestrak_for_it(st, monkeypatch):
-    monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
-    asked = []
-
-    class R:
-        status_code, text = 200, f"GOES 18\n{L1.format(n=51850)}\n{L2.format(n=51850)}\n"
-
-        def raise_for_status(self):
-            pass
-
-    monkeypatch.setattr(sats.requests, "get", lambda url, **k: asked.append(url) or R())
-    assert [n for n, _a, _b in sats.elements("goes")] == ["GOES 18"] and len(asked) == 1
+def test_the_iss_job_reads_the_station_tiangong_and_the_relays_from_the_same_catalogue(st, monkeypatch):
+    with pytest.raises(RuntimeError, match="no elements from Space-Track yet"):
+        iss.elements()                                         # (it never fetches: the satellites job does)
+    assert _Session.calls == []
+    spacetrack.catalog(QUIET)
+    n = len(_Session.calls)
+    l1, l2 = iss.elements()
+    assert l1[2:7] == "25544" and l2[2:7] == "25544"           # (Zarya, not the other modules)
+    assert iss.catalog_elements("css.tle", lambda nm, a: nm if iss._number(a, iss.CSS_ID) else None)[0][0] == "CSS (TIANHE-1)"
+    found = iss.catalog_elements("relays.tle", lambda nm, a: iss.relay_name(nm)[1] if iss.relay_name(nm) else None)
+    assert sorted(nm for nm, _a, _b in found) == ["LUCH-5V", "TDRS 11", "TDRS 3", "TIANLIAN 2-03"]
+    assert [iss.relay_name(x) for x in ("TDRS 13", "LUCH 5A", "LUCH-5B", "TIANLIAN 2-01", "TIANLIAN-2 05", "LUCH (OLYMP) 2",
+                                        "TIANLIAN 1-04", "TDRS 11 DEB")] == [
+        ("tdrs", "TDRS 13"), ("luch", "LUCH-5A"), ("luch", "LUCH-5B"), ("tianlian", "TIANLIAN 2-01"),
+        ("tianlian", "TIANLIAN 2-05"), None, None, None]
+    assert len(_Session.calls) == n
+    spacetrack.catalog_file().unlink()                         # (no catalogue: what it kept)
+    spacetrack._parsed.clear()
+    assert iss.elements() == (l1, l2)
 
 
 def test_the_jobs_summary_says_where_the_elements_came_from(st, monkeypatch):
@@ -275,3 +274,14 @@ def test_the_jobs_summary_says_where_the_elements_came_from(st, monkeypatch):
     assert got["ok"] and "Space-Track isn't answering" in got["degraded"] and "503" in got["degraded"]
     written = json.dumps(got) + _everything_written(st)
     assert "IDENT-7Q" not in written and "PASSW-9Z" not in written
+    (st / "secrets" / "spacetrack.json").unlink()              # (the login taken away: the saved layers, and it says)
+    _next_run()
+    got = sats.run(cfg)
+    assert got["ok"] and "no Space-Track login" in got["degraded"]
+
+
+def test_the_catalogue_is_fetched_even_with_no_layers_switched_on(st, monkeypatch):
+    monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
+    monkeypatch.setattr(sats, "write_home", lambda cfg: None)
+    monkeypatch.setattr(sats.paths, "DATA_DIR", st / "data")
+    assert sats.run({"modules": {}}).get("skipped") and spacetrack.saved()   # (the ISS job needs it all the same)

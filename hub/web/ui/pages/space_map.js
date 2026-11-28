@@ -384,7 +384,7 @@ const makePage = (O) => ({
           </div></div>
         <div class="card"><div class="card-head"><Icon name="PenLine" :size="16"/><h3>Your own names</h3></div>
           <div class="card-body stack">
-            <div class="faint" style="font-size:12.5px">Names come from CelesTrak (satellites) and the stations' own names; type one of yours to use instead. Empty: the usual name.</div>
+            <div class="faint" style="font-size:12.5px">Names come from Space-Track's catalogue (satellites) and the stations' own names; type one of yours to use instead. Empty: the usual name.</div>
             <input class="input" v-model="nameQ" placeholder="Search (TDRS, White Sands, GPS…)" style="max-width:280px">
             <div class="sm-names"><div v-for="o in objects" :key="o.key" class="sm-name"><span class="faint">{{ o.key }}</span>
               <input class="input" :value="names[o.key] || ''" :placeholder="o.short || o.key" maxlength="40" @change="setName(o.key, $event.target.value)"></div></div>
@@ -395,7 +395,7 @@ const makePage = (O) => ({
         <template v-else-if="tab === 'sats'">
         <div class="card"><div class="card-head"><Icon name="Satellite" :size="16"/><h3>Satellite layers</h3></div>
           <div class="card-body stack">
-            <div class="faint" style="font-size:12.5px">From Space-Track's current orbits (CelesTrak's without a login for it), worked out on the hub every 10 minutes (switching one on fetches it on the next run). Thousands of satellites draw best as faint single pixels.<template v-if="!ovLines"> Orbit tracks: that many satellites' whole orbits, faint and still, with the satellites riding along them (spread through the layer, or the nearest ones when "Within" is set); calmer than the laser-link trellis. Trails: only the satellites on the map, each trailing the way it went over that many minutes, fading out towards the end (set Orbit tracks to 0 for trails alone).</template></div>
+            <div class="faint" style="font-size:12.5px">From Space-Track's current orbits (fetched every 6 hours), worked out on the hub every 10 minutes (switching one on fetches it on the next run). Thousands of satellites draw best as faint single pixels.<template v-if="!ovLines"> Orbit tracks: that many satellites' whole orbits, faint and still, with the satellites riding along them (spread through the layer, or the nearest ones when "Within" is set); calmer than the laser-link trellis. Trails: only the satellites on the map, each trailing the way it went over that many minutes, fading out towards the end (set Orbit tracks to 0 for trails alone).</template></div>
             <label class="isx-chk" v-if="O.overhead" title="Nothing to set: a line for every satellite on the map, about to come onto it (fading in) or just gone (fading out)"><input type="checkbox" :checked="sky.lines !== false" @change="setSky('lines', $event.target.checked)">Orbit lines: each satellite's path across the map, with the satellite riding along it</label>
             <div v-for="L in cat.layers" :key="L.key" class="isx-row" :class="{off: !sat(L.key).on}">
               <Toggle :modelValue="!!sat(L.key).on" @update:modelValue="v => setSat(L.key, 'on', v)"/>

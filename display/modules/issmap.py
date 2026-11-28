@@ -8,7 +8,7 @@ date line; the full map can instead hold the world still (``cams.<id>.map.fixed`
 lines then carrying on from the other edge. The ISS's band of latitudes stays clear of the caption.
 
 The full map also has grey country borders and the ISS's real communications network:
-  * NASA's side: the ISS talks to the ground through a TDRS relay (real positions: hub/jobs/iss.py from CelesTrak),
+  * NASA's side: the ISS talks to the ground through a TDRS relay (real positions: hub/jobs/iss.py from Space-Track's catalogue),
     which sends it down to White Sands, or Guam for the relay over the Indian Ocean. Drawn red (up to the relay)
     and cyan (down to the ground) while NASA's own telemetry says it has the signal (AOS; hub/iss_live.py); nothing
     at LOS. Which relay is in use isn't published: the one that can see both the ISS and a terminal, nearest the ISS.

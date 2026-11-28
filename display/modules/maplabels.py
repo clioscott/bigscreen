@@ -6,7 +6,7 @@ owner), for crewed stations who's aboard, where the label goes (right, left, abo
 its edge: a 1 px black outline round every letter (the default: it reads on anything), a dark box, or nothing.
 The ISS's flag is a globe (it's everyone's) or the US and Russian flags, each in the label or beside the icon on a
 side of its own; its text can be your own, with {exp} for the expedition's number and {crew} for how many are aboard.
-Names come from the data (CelesTrak's names for satellites, the stations' own names) unless ``map.names`` has one of
+Names come from the data (the catalogue's names for satellites, common/satlists.json's for the navigation ones; the stations' own names) unless ``map.names`` has one of
 your own for that object (by its usual name).
 
 Auto puts each label where it covers the least: the other labels, the icons, the panels and the caption, and the

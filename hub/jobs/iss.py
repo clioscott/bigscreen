@@ -1,6 +1,7 @@
 """The International Space Station for webcam captions (a webcam whose location is Space) → data/iss.json.
 
-- Orbit: CelesTrak's current elements for the ISS (NORAD 25544, refreshed every TLE_TTL), propagated here with sgp4
+- Orbit: the ISS's current elements (NORAD 25544) from Space-Track's catalogue (hub/spacetrack.py: the satellites
+  job fetches it every few hours, this one only reads it; a copy is kept for when there's none), propagated with sgp4
   for the next HORIZON: where it is over the ground, whether it is in sunlight or Earth's shadow, and so its next
   orbital sunrises and sunsets (about 16 a day).
 - What it's over: Natural Earth's countries and named seas and oceans (public domain, downloaded once into the
@@ -19,6 +20,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import re
 import time
 import zipfile
 from pathlib import Path
@@ -26,10 +28,10 @@ from pathlib import Path
 import requests
 
 from common.orbit import gmst, julian, sun_dir  # noqa: F401  (shared with the display's ISS maps)
-from hub import paths
+from hub import paths, spacetrack
 from hub.jobs import _harness
 
-ELEMENTS_URL = "https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=tle"
+ISS_ID = 25544
 CREW_URL = "https://corquaid.github.io/international-space-station-APIs/JSON/people-in-space.json"
 NE = {  # Natural Earth (public domain): countries, and named seas and oceans
     "countries": "https://naciscdn.org/naturalearth/50m/cultural/ne_50m_admin_0_countries.zip",
@@ -40,7 +42,6 @@ HORIZON = 3 * 3600           # computed this far ahead (the job runs every 10 mi
 BACK = 95 * 60               # … and from this long before now (the maps' trail: the last 90 min, as filmed)
 STEP = 10                    # track resolution (s)
 OVER_STEP = 60               # what it's over / the zone below, this often (the ISS covers ~460 km a minute)
-TLE_TTL = 6 * 3600
 CREW_TTL = 3 * 3600
 R_EARTH = 6378.137
 SHORT = {"United States of America": "the United States", "Russian Federation": "Russia",
@@ -71,10 +72,28 @@ def _cached_get(name, url, ttl, binary=False, timeout=60):
 
 
 # --- orbit ----------------------------------------------------------------------------------------------------
+def catalog_elements(name, pick):
+    """[(name, l1, l2)] out of Space-Track's catalogue for the objects ``pick`` says yes to (and renames: it
+    returns the name to use, or None), kept in the cache as ``name`` for when there's no catalogue."""
+    p = cache_dir() / name
+    rows = spacetrack.saved()
+    if rows:
+        got = [(nm, a, b) for n, a, b in rows for nm in [pick(n, a)] if nm]
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text("".join(f"{n}\n{a}\n{b}\n" for n, a, b in got))
+        tmp.replace(p)
+        return got
+    if p.exists():
+        return _tles(p.read_text())
+    raise RuntimeError("no elements from Space-Track yet (the satellites job fetches them: hub/spacetrack.py)")
+
+
+def _number(l1, want):
+    return l1[2:7].strip() == str(want)
+
+
 def elements():
-    lines = [l.strip() for l in _cached_get("iss.tle", ELEMENTS_URL, TLE_TTL).splitlines() if l.strip()]
-    l1 = next(l for l in lines if l.startswith("1 "))
-    l2 = next(l for l in lines if l.startswith("2 "))
+    _n, l1, l2 = catalog_elements("iss.tle", lambda n, a: n if _number(a, ISS_ID) else None)[0]
     return l1, l2
 
 
@@ -225,9 +244,7 @@ def crew():
 
 
 # --- the ISS map's extras (display/modules/issmap.py) ---------------------------------------------------------
-CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php"
 CSS_ID = 48274                      # Tiangong (Tianhe core module)
-RELAY_TTL = 12 * 3600
 DOCKED_URL = "https://corquaid.github.io/international-space-station-APIs/JSON/iss-docked-spacecraft.json"
 OVATION_URL = "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json"
 LIGHTS_URL = ("https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0"
@@ -250,22 +267,32 @@ def _tles(text):
     return out
 
 
+def relay_name(name):
+    """(net, name) for a relay satellite as the catalogue names it ("TDRS 11", "LUCH 5V", "TIANLIAN-2 03": NASA's
+    TDRS fleet, Russia's Luch-5, China's Tianlian II), or None for anything else."""
+    n = name.strip().upper()
+    if re.fullmatch(r"TDRS \d+", n):
+        return "tdrs", n
+    m = re.fullmatch(r"LUCH[- ]5([ABV])", n)
+    if m:
+        return "luch", f"LUCH-5{m.group(1)}"
+    m = re.fullmatch(r"TIANLIAN[- ]2[- ](\d+)", n)
+    return ("tianlian", f"TIANLIAN 2-{int(m.group(1)):02d}") if m else None
+
+
 def relays(now):
     """The relay satellites, where they are now: NASA's TDRS fleet, Russia's Luch-5 and China's Tianlian II
     (geostationary, so their positions barely move between runs). [{"name", "net": "tdrs"|"luch"|"tianlian", "lat",
     "lon"}]"""
     from sgp4.api import Satrec
     out = []
-    for net, url, keep in (("tdrs", CELESTRAK + "?GROUP=tdrss&FORMAT=tle", lambda n: n.startswith("TDRS")),
-                           ("luch", CELESTRAK + "?NAME=LUCH-5&FORMAT=tle", lambda n: n in ("LUCH-5A", "LUCH-5B", "LUCH-5V")),
-                           ("tianlian", CELESTRAK + "?NAME=TIANLIAN&FORMAT=tle", lambda n: n.startswith("TIANLIAN 2"))):
-        try:
-            got = _tles(_cached_get(f"relays_{net}.tle", url, RELAY_TTL, timeout=FETCH_TIMEOUT))
-        except Exception:
-            continue
+    try:
+        found = catalog_elements("relays.tle", lambda n, a: relay_name(n)[1] if relay_name(n) else None)
+    except Exception:
+        found = []
+    for net in ("tdrs", "luch", "tianlian"):
+        got = [r for r in found if relay_name(r[0])[0] == net]
         for name, l1, l2 in got:
-            if not keep(name):
-                continue
             try:
                 sat = Satrec.twoline2rv(l1, l2)
                 jd = julian(now)
@@ -286,8 +313,7 @@ def relays(now):
 def css_track(now):
     """Tiangong's track over the same span as the ISS's ([[t, lat, lon, lit], …] every 20 s), or None."""
     try:
-        got = _tles(_cached_get("css.tle", f"{CELESTRAK}?CATNR={CSS_ID}&FORMAT=tle", TLE_TTL, timeout=FETCH_TIMEOUT))
-        _n, l1, l2 = got[0]
+        _n, l1, l2 = catalog_elements("css.tle", lambda n, a: n if _number(a, CSS_ID) else None)[0]
         return track(l1, l2, now - BACK, horizon=HORIZON + BACK, step=20)
     except Exception:
         return None

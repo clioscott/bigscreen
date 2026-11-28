@@ -164,6 +164,20 @@ def fetch() -> str:
     return text
 
 
+def saved():
+    """The catalogue as last fetched ([(name, line 1, line 2)]), or None: for the jobs that only read it (the
+    satellites job is the one that fetches)."""
+    p = catalog_file()
+    try:
+        mt = p.stat().st_mtime
+    except OSError:
+        return None
+    hit = _parsed.get("rows")
+    if hit is None or hit[0] != mt:
+        hit = _parsed["rows"] = (mt, parse(p.read_text(encoding="utf-8")))
+    return hit[1]
+
+
 def catalog(now=None):
     """(rows [(name, line 1, line 2)], how old in s) for the whole catalogue: fetched when the saved one is older
     than TTL (unless Space-Track is being left alone, this process has tried already, or it's the top or bottom of
@@ -188,10 +202,5 @@ def catalog(now=None):
             _leave_alone(e, LOGIN_RETRY_AFTER, now)
         except Exception as e:
             _leave_alone(f"{type(e).__name__}: {e}", RETRY_AFTER, now)
-    if age is None:
-        return None
-    mt = p.stat().st_mtime
-    hit = _parsed.get("rows")
-    if hit is None or hit[0] != mt:
-        hit = _parsed["rows"] = (mt, parse(p.read_text(encoding="utf-8")))
-    return hit[1], max(0.0, age)
+    rows = saved()
+    return None if rows is None or age is None else (rows, max(0.0, age))
