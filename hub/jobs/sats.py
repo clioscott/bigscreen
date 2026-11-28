@@ -34,7 +34,7 @@ import time
 
 
 from common.orbit import julian
-from common.satlayers import LAYERS, STEP, lists as satlists
+from common.satlayers import LAYERS, REST, STEP, lists as satlists
 from hub import paths, spacetrack
 from hub.jobs import _harness
 
@@ -74,6 +74,39 @@ def _by_number(rows):
     return hit[1]
 
 
+# Space-Track's owner codes -> the flag the wall has for them (the rest: no flag)
+OWNER_FLAG = {"US": "us", "PRC": "cn", "CIS": "ru", "UK": "gb", "JPN": "jp", "IND": "in", "FR": "fr", "ESA": "eu",
+              "EU": "eu", "EUME": "eu", "EUTE": "eu", "ESRO": "eu", "CA": "ca", "GER": "de", "IT": "it", "SPN": "es",
+              "SKOR": "kr", "ISRA": "il", "AUS": "au", "BRAZ": "br", "ARGN": "ar", "NETH": "nl", "TURK": "tr",
+              "UAE": "ae", "LUXE": "lu", "SES": "lu", "O3B": "lu", "NOR": "no", "SWED": "se", "FIN": "fi", "TWN": "tw",
+              "INDO": "id", "MEX": "mx", "SAUD": "sa", "AB": "sa", "IRAN": "ir", "NKOR": "kp", "SWTZ": "ch",
+              "DEN": "dk", "BEL": "be", "POL": "pl", "UKR": "ua", "SING": "sg", "THAI": "th", "MALA": "my", "NZ": "nz",
+              "EGYP": "eg", "SAFR": "za", "CHLE": "cl", "KAZ": "kz", "PAKI": "pk", "VTNM": "vn", "RP": "ph",
+              "GREC": "gr", "POR": "pt", "CZCH": "cz", "HUN": "hu", "ASRA": "at", "LTU": "lt", "BGR": "bg",
+              "ROM": "ro", "GLOB": "us", "ORB": "us", "IM": "gb", "AC": "cn"}
+NEAR_KM = 2500                   # the ``rest`` layers: only objects that come this near home in the positions' span
+#                                  (the horizon for a low orbit, and some), or as far as the map reaches if that's more
+
+
+def kind_of(number, name, owners):
+    """"PAYLOAD" | "ROCKET BODY" | "DEBRIS" for an object: what Space-Track's satellite catalogue says, else by its
+    name (their own naming: debris has DEB in it, rocket bodies R/B)."""
+    kind = (owners.get(number) or ("", ""))[1]
+    if kind in ("PAYLOAD", "ROCKET BODY", "DEBRIS"):
+        return kind
+    return "DEBRIS" if " DEB" in name else "ROCKET BODY" if "R/B" in name else "PAYLOAD"
+
+
+def owner_flags(tles):
+    """The flag code of each object's owner ("" when the wall has no flag for them, or nothing says who)."""
+    owners = spacetrack.owners()
+    out = []
+    for _n, a, _b in tles:
+        num = a[2:7].strip()
+        out.append(OWNER_FLAG.get((owners.get(int(num)) or ("", ""))[0], "") if num.isdigit() else "")
+    return out
+
+
 def _junk(name):
     return " DEB" in name or "R/B" in name                 # (a satellite's debris and rockets carry its name)
 
@@ -82,6 +115,14 @@ def from_catalog(key, rows):
     """A layer's [(name, l1, l2)] out of Space-Track's catalogue ``rows`` (common/satlayers.py: by name, or the
     listed working satellites with the name the list gives them, and any launched since)."""
     L = LAYERS[key]
+    if L.get("rest"):                                       # (everything of this kind no other layer has)
+        hit = _index.get("taken")
+        if hit is None or hit[0] is not rows:
+            taken = {a[2:7] for k in LAYERS if not LAYERS[k].get("rest") for _n, a, _b in from_catalog(k, rows)}
+            hit = _index["taken"] = (rows, taken)
+        owners = spacetrack.owners()
+        return [r for r in rows if r[1][2:7] not in hit[1] and r[1][2:7].strip().isdigit()
+                and kind_of(int(r[1][2:7]), r[0], owners) == L["rest"]]
     if L.get("names"):
         fits = re.compile(L["match"]).match if L.get("match") else (lambda n: True)
         return [r for r in rows if r[0].startswith(L["names"]) and not _junk(r[0]) and fits(r[0])]
@@ -225,13 +266,20 @@ def write_tracks(key, tles, now):
     return steps
 
 
-def overhead_lines(cfg) -> bool:
-    """Whether Satellites Overhead draws orbit lines (map.overhead.lines, on unless switched off): then it draws no
-    tracks or trails, whatever its layers say."""
+def overhead_paths(cfg) -> str:
+    """How Satellites Overhead shows where its satellites go (map.overhead.paths, display/modules/issmap.py):
+    "trails" | "lines" | "none"; "" when there's no Satellites Overhead."""
+    from display.modules import issmap
     so = ((cfg or {}).get("modules") or {}).get("sats_overhead")
-    mp = so.get("map") if isinstance(so, dict) and isinstance(so.get("map"), dict) else {}
-    ov = mp.get("overhead") if isinstance(mp.get("overhead"), dict) else {}
-    return isinstance(so, dict) and ov.get("lines", True) is not False
+    if not isinstance(so, dict):
+        return ""
+    return issmap.overhead_paths(so.get("map") if isinstance(so.get("map"), dict) else {})
+
+
+def overhead_lines(cfg) -> bool:
+    """Whether Satellites Overhead draws its own trails or orbit lines: then it draws no tracks or trails of the
+    Space Map's kind, whatever its layers say."""
+    return overhead_paths(cfg) in ("trails", "lines")
 
 
 def tracks_wanted(cfg, key):
@@ -254,7 +302,7 @@ def line_back(cfg, key) -> int:
     if not isinstance(so, dict):
         return 0
     st = ((so.get("map") if isinstance(so.get("map"), dict) else {}).get("sats") or {}).get(key)
-    if not (isinstance(st, dict) and st.get("on")) or not overhead_lines(cfg):
+    if not (isinstance(st, dict) and st.get("on")) or overhead_paths(cfg) != "lines":
         return 0
     return LINE_BACK.get(LAYERS[key]["orbit"], 0)
 
@@ -276,12 +324,28 @@ def trail_back(cfg, key) -> int:
     return int(m * 60 + 60) if m > 0 else 0
 
 
-def write(key, tles, now, extra=0):
+def write(key, tles, now, extra=0, near=None, flags=None):
+    """A layer's positions → data/issmap/sats_<key>.bin + .json. near (lat, lon, km): only the objects that come
+    within km of there in the positions' span (the ``rest`` layers: thousands that never come near home would cost
+    the Pi every frame). flags: each object's flag code, for layers whose objects have different owners."""
     import numpy as np
     step = STEP[LAYERS[key]["orbit"]]
     t0 = math.floor((now - BACK - extra) / step) * step
     steps = int((BACK + extra + HORIZON) // step) + 2
+    if near and tles:
+        chunks = []                                         # (a few thousand at a time: all of them at once is a
+        for i in range(0, len(tles), 4000):                 #  lot of memory for nothing)
+            la_, lo_, _r = propagate(tles[i:i + 4000], t0, steps, step)
+            with np.errstate(invalid="ignore"):
+                a1, a2 = np.radians(near[0]), np.radians(la_)
+                d = np.arccos(np.clip(np.sin(a1) * np.sin(a2) + np.cos(a1) * np.cos(a2)
+                                      * np.cos(np.radians(lo_ - near[1])), -1.0, 1.0)) * R_EARTH
+                chunks.append(np.nanmin(np.where(np.isfinite(d), d, np.inf), axis=0) <= near[2])
+        keep = np.flatnonzero(np.concatenate(chunks))
+        tles = [tles[i] for i in keep]
+        flags = [flags[i] for i in keep] if flags else flags
     tles = tles[:MAX_SATS]
+    flags = flags[:MAX_SATS] if flags else None
     if tles:
         lat, lon, r = propagate(tles, t0, steps, step)
     else:
@@ -299,7 +363,9 @@ def write(key, tles, now, extra=0):
     tmp.write_bytes(head + la.tobytes() + lo.tobytes() + pr.tobytes())
     tmp.replace(d / f"sats_{key}.bin")
     from hub.util import atomic_write_json
-    atomic_write_json(d / f"sats_{key}.json", {"at": now, "count": len(tles), "names": [n for n, _a, _b in tles]})
+    atomic_write_json(d / f"sats_{key}.json", {"at": now, "t0": float(t0), "count": len(tles),
+                                               "names": [n for n, _a, _b in tles],
+                                               **({"flags": flags} if flags else {})})
     return len(tles), len(pr)
 
 
@@ -309,8 +375,36 @@ def wanted(cfg):
     on = set()
     for key in ("iss_map", "sats_overhead") if mods.get("sats_overhead") else ("iss_map",):
         sats = (((mods.get(key) or {}).get("map") or {}).get("sats") or {})
-        on |= {k for k in LAYERS if isinstance(sats.get(k), dict) and sats[k].get("on")}
+        on |= {k for k in LAYERS if isinstance(sats.get(k), dict) and sats[k].get("on")
+               and (key == "sats_overhead" or not LAYERS[k].get("overhead"))}
     return [k for k in LAYERS if k in on]
+
+
+def near_km(cfg) -> float:
+    """How near home an object must come to be in a ``rest`` layer: NEAR_KM, or to the corners of Satellites
+    Overhead's map at its zoom (with a tenth more) when that's further; never more than half the world."""
+    from display.modules import issmap
+    from hub import spacemap
+    so = ((cfg or {}).get("modules") or {}).get("sats_overhead")
+    mp = so.get("map") if isinstance(so, dict) and isinstance(so.get("map"), dict) else {}
+    lat = overhead_home(cfg)[0]
+    far = 0.0
+    for w, h in spacemap.zones(cfg).values():
+        far = max(far, issmap.overhead_km_per_px(lat, w, h, issmap.overhead_of(mp)) * math.hypot(w, h) / 2 * 1.1)
+    return min(20000.0, max(float(NEAR_KM), far))
+
+
+def overhead_home(cfg):
+    """(lat, lon) Satellites Overhead is centred on: its own ``home``, else the weather alerts'."""
+    from hub.bc import common
+    h = (((cfg or {}).get("modules") or {}).get("sats_overhead") or {}).get("home")
+    if isinstance(h, list) and len(h) == 2:
+        try:
+            return float(h[0]), float(h[1])
+        except (TypeError, ValueError):
+            pass
+    lon, lat = common.home(cfg)
+    return float(lat), float(lon)
 
 
 def write_home(cfg):
@@ -342,10 +436,13 @@ def run(cfg):
     for k in keys:
         try:
             tles = elements(k)
-            n, m = write(k, tles, now, max(trail_back(cfg, k), line_back(cfg, k)))
-            out[k] = f"{n} sats" + (f", {m} links" if m else "")
-            if tracks_wanted(cfg, k):
-                write_tracks(k, tles[:MAX_SATS], now)
+            rest = k in REST
+            n, m = write(k, tles, now, max(trail_back(cfg, k), line_back(cfg, k)),
+                         near=(*overhead_home(cfg), near_km(cfg)) if rest else None,
+                         flags=owner_flags(tles) if rest else None)
+            out[k] = (f"{n} near home of {len(tles)}" if rest else f"{n} sats") + (f", {m} links" if m else "")
+            if tracks_wanted(cfg, k) and not rest:         # (a ``rest`` layer is cut to the ones near home: its
+                write_tracks(k, tles[:MAX_SATS], now)       #  whole orbits wouldn't match, and aren't offered)
                 out[k] += ", orbit tracks"
             else:
                 (d / f"sats_{k}.trk").unlink(missing_ok=True)

@@ -199,7 +199,7 @@ once (`hold: false`), so the rotation resumes by itself.
   and `names` (`display/modules/maplabels.py`: name, flag, crew, place or auto = least overlap, edge = a 1 px black
   outline by default (icons are outlined too; no dark boxes); the ISS's: globe flag or US + Russian flags each in the
   label or by the icon, own text with {exp}/{crew}; AOS/LOS tag any side, text or signal icon), `sats.<layer>`
-  (`display/modules/mapsats.py` + `common/satlayers.py`; job `hub/jobs/sats.py` fetches Space-Track's catalogue (login in `secrets/spacetrack.json`; never ask more often than `hub/spacetrack.py` does, accounts get suspended) and propagates each layer with
+  (`display/modules/mapsats.py` + `common/satlayers.py`; job `hub/jobs/sats.py` fetches Space-Track's catalogue (login in `secrets/spacetrack.json`; never ask more often than `hub/spacetrack.py` does, accounts get suspended) and propagates each layer with (Satellites Overhead also has `others`, `rockets` and `debris`: everything else in the catalogue by kind, each object with its owner's flag from Space-Track's satellite catalogue, only the ones that come within 3,500 km of home; and `map.overhead.paths`: `trails` = a tail fading out behind each satellite on the map, `lines` = its whole way across, `none`)
   sgp4 every 10 min into `data/issmap/sats_<layer>.bin`, 30 s steps the Pi interpolates; laser trellis = likely
   neighbour links, redrawn every 5 s from a cached mask; orbit tracks = `tracks` satellites' whole ground tracks from
   `sats_<layer>.trk`, written by the job only when a map asks for them; trails = `trail` minutes: every satellite on

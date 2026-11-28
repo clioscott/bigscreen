@@ -12,6 +12,11 @@ catalogue clears it; a job killed halfway, a full disk or a slow download all le
 refused login for LOGIN_RETRY_AFTER (the same wrong password again and again could lock the account); and a process
 tries once at most, whatever happens to the note.
 
+Who owns each object and what it is (a satellite, a rocket body, debris) is their other list, the satellite
+catalogue: asked for in the same visit when the copy here is a day old and there's time left (once a day at most, whatever
+comes of it: they allow it daily) → cache/spacetrack/
+satcat.csv. Without it everything still works; objects just have no owner's flag and are told apart by name.
+
 cache/spacetrack/catalog.3le: what came back (name, line 1, line 2 for each object: about 31,000 of them, 5 MB),
 kept until the next one. Objects numbered past 99999 don't fit this format and are left out (none of the layers'
 satellites yet)."""
@@ -29,6 +34,9 @@ BASE = "https://www.space-track.org"
 # the newest elements of everything still in orbit that has had any in the last ten days (their own recipe)
 QUERY = ("/basicspacedata/query/class/gp/NORAD_CAT_ID/%3C100000/decay_date/null-val/epoch/%3Enow-10"
          "/orderby/norad_cat_id/format/3le")
+SATCAT = "/basicspacedata/query/class/satcat/CURRENT/Y/DECAY/null-val/orderby/NORAD_CAT_ID/format/csv"
+SATCAT_NEEDS = 45                # s there must be left of the deadline to ask for it (the elements come first)
+SATCAT_TTL = 24 * 3600           # s between fetches of the satellite catalogue (owners and kinds change rarely)
 UA = {"User-Agent": "BigScreen/2 (home LED wall; satellites overhead)"}
 TTL = 6 * 3600                   # s between fetches (they allow one an hour; orbits barely change in six)
 RETRY_AFTER = 2 * 3600           # after a fetch that failed, Space-Track is left alone this long
@@ -136,8 +144,53 @@ def _body(r, until):
     return b"".join(parts).decode("utf-8", "replace")
 
 
-def fetch() -> str:
-    """The catalogue, now: log in, the one query, log out. Raises unless it's the catalogue that came back."""
+def satcat_file():
+    return cache_dir() / "satcat.csv"
+
+
+def _satcat_due(now=None) -> bool:
+    """Whether to ask for the satellite catalogue: the copy here a day old (or none), and not asked for within a day
+    either, whatever came of it (asking notes it first)."""
+    now = time.time() if now is None else now
+    for p in (satcat_file(), cache_dir() / "satcat.asked"):
+        try:
+            if now - p.stat().st_mtime < SATCAT_TTL:
+                return False
+        except OSError:
+            pass
+    return True
+
+
+def owners() -> dict:
+    """{catalogue number: (owner's code, kind)} from the satellite catalogue as last fetched ("US", "PRC", "CIS"…;
+    "PAYLOAD", "ROCKET BODY", "DEBRIS", "UNKNOWN"); {} without one."""
+    import csv
+    p = satcat_file()
+    try:
+        mt = p.stat().st_mtime
+    except OSError:
+        return {}
+    hit = _parsed.get("owners")
+    if hit is None or hit[0] != mt:
+        got = {}
+        try:
+            with open(p, encoding="utf-8", newline="") as f:
+                for r in csv.DictReader(f):
+                    try:
+                        got[int(r["NORAD_CAT_ID"])] = ((r.get("COUNTRY") or "").strip().upper(),
+                                                       (r.get("OBJECT_TYPE") or "").strip().upper())
+                    except (KeyError, ValueError, TypeError):
+                        continue
+        except OSError:
+            got = {}
+        hit = _parsed["owners"] = (mt, got)
+    return hit[1]
+
+
+def fetch(satcat=False):
+    """The catalogue, now: log in, the one query (and, with ``satcat``, the satellite catalogue too), log out.
+    (text, the satellite catalogue's text or None). Raises unless it's the catalogue that came back; the satellite
+    catalogue not coming is no failure."""
     who = login()
     if not who:
         raise RuntimeError("no Space-Track login (secrets/spacetrack.json)")
@@ -154,6 +207,16 @@ def fetch() -> str:
             if r.status_code != 200:
                 raise RuntimeError(f"Space-Track answered {r.status_code}")
             text = _body(r, until)
+            also = None
+            if satcat and len(parse(text)) >= MIN_OBJECTS and until - time.monotonic() >= SATCAT_NEEDS:
+                try:
+                    (cache_dir() / "satcat.asked").touch()
+                    r = s.get(BASE + SATCAT, timeout=(10, 15), stream=True)
+                    got = _body(r, until) if r.status_code == 200 else ""
+                    if "NORAD_CAT_ID" in got[:400] and got.count(chr(10)) >= MIN_OBJECTS:
+                        also = got
+                except Exception:
+                    pass
         finally:
             try:
                 s.get(BASE + "/ajaxauth/logout", timeout=(5, 5))
@@ -161,7 +224,7 @@ def fetch() -> str:
                 pass
     if len(parse(text)) < MIN_OBJECTS:
         raise RuntimeError("Space-Track's answer wasn't the catalogue")
-    return text
+    return text, also
 
 
 def saved():
@@ -192,10 +255,14 @@ def catalog(now=None):
         _tried.append(now)
         _leave_alone("an attempt that didn't finish", RETRY_AFTER, now)    # (first: whatever happens next)
         try:
-            text = fetch()
+            text, also = fetch(_satcat_due(now))
             tmp = p.with_suffix(".tmp")
             tmp.write_text(text, encoding="utf-8")
             tmp.replace(p)
+            if also:
+                tmp = satcat_file().with_suffix(".tmp")
+                tmp.write_text(also, encoding="utf-8")
+                tmp.replace(satcat_file())
             _down_mark().unlink(missing_ok=True)
             age = 0.0
         except LoginRefused as e:

@@ -110,12 +110,13 @@ def test_nothing_is_asked_without_a_login(st):
 def test_the_catalogue_is_one_query_between_a_login_and_a_logout_then_kept(st):
     rows, age = spacetrack.catalog(QUIET)
     assert age == 0 and len(rows) > spacetrack.MIN_OBJECTS and rows[0][0] == "STARLINK-1008"
-    assert [u.split("space-track.org")[1][:14] for u in _Session.calls] == ["/ajaxauth/logi", "/basicspacedat", "/ajaxauth/logo"]
+    assert [u.split("space-track.org")[1][:14] for u in _Session.calls] == [
+        "/ajaxauth/logi", "/basicspacedat", "/basicspacedat", "/ajaxauth/logo"]     # (and who owns what, daily)
     assert "decay_date/null-val" in _Session.calls[1] and "format/3le" in _Session.calls[1]
     assert not spacetrack.down(QUIET)
     _next_run()
     spacetrack.catalog(time.time() + 600)                      # (ten minutes on: the saved one)
-    assert len(_Session.calls) == 3
+    assert len(_Session.calls) == 4
 
 
 def test_not_at_the_top_or_bottom_of_the_hour(st):
@@ -205,7 +206,7 @@ def test_a_network_is_the_satellites_named_for_it(st, monkeypatch):
     assert sats.elements("lightspeed") == []                   # (nothing of it in orbit yet: empty, not an error)
     assert [n for n, _a, _b in sats.elements("iridium")] == ["IRIDIUM 106"]   # (the current generation: 100-199)
     assert sats._tles((st / "starlink.tle").read_text()) == got
-    assert len(_Session.calls) == 3                            # one catalogue for all of them
+    assert _logins() == 1                                      # one catalogue for all of them
 
 
 def test_a_navigation_fleet_is_its_listed_working_satellites_and_any_launched_since(st, monkeypatch):
@@ -221,7 +222,7 @@ def test_a_navigation_fleet_is_its_listed_working_satellites_and_any_launched_si
     assert set(lists) == {"gps", "galileo", "glonass", "beidou", "goes"} and set(retired) <= set(lists)
     assert all(isinstance(i, int) and isinstance(n, str) and n for rows in lists.values() for i, n in rows)
     assert all(len({i for i, _n in rows}) == len(rows) for rows in lists.values())
-    assert all(("names" in L) != (k in lists) for k, L in satlayers.LAYERS.items())    # every layer one or the other
+    assert all(sum((("names" in L), (k in lists), ("rest" in L))) == 1 for k, L in satlayers.LAYERS.items())
 
     # the newest one retires: off the list and onto ``retired``, and the rule for newer ones doesn't bring it back
     rows = spacetrack.saved() + [("NAVSTAR 98 (USA 998)", L1.format(n=58001), L2.format(n=58001))]
@@ -276,7 +277,7 @@ def test_the_iss_job_reads_the_station_tiangong_and_the_relays_from_the_same_cat
 def test_the_jobs_summary_says_where_the_elements_came_from(st, monkeypatch):
     monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
     monkeypatch.setattr(sats, "write_home", lambda cfg: None)
-    monkeypatch.setattr(sats, "write", lambda k, tles, now, extra=0: (len(tles), 0))
+    monkeypatch.setattr(sats, "write", lambda k, tles, now, extra=0, **kw: (len(tles), 0))
     monkeypatch.setattr(sats.paths, "DATA_DIR", st / "data")
     cfg = {"modules": {"iss_map": {"map": {"sats": {"starlink": {"on": True}}}}}}
     got = sats.run(cfg)
@@ -303,3 +304,95 @@ def test_the_catalogue_is_fetched_even_with_no_layers_switched_on(st, monkeypatc
     assert got.get("skipped") and spacetrack.saved() and "degraded" not in got   # (the ISS job needs it all the same)
     (st / "secrets" / "spacetrack.json").unlink()              # (and it still says when the catalogue's in trouble)
     assert "no Space-Track login" in sats.run({"modules": {}})["degraded"]
+
+
+SATCAT = ("INTLDES,NORAD_CAT_ID,OBJECT_TYPE,SATNAME,COUNTRY\n"
+          '"2019-074A","44713","PAYLOAD","STARLINK-1008","US"\n"1999-025ABC","44999","DEBRIS","STARLINK-1008 DEB","US"\n'
+          '"2019-074C","45000","ROCKET BODY","FALCON 9 R/B","US"\n"1979-070A","58002","PAYLOAD","MOLNIYA 1-56","CIS"\n'
+          '"2002-022A","58003","PAYLOAD","AQUA","US"\n"2026-001A","58004","PAYLOAD","OBJECT J","TBD"\n'
+          '"1999-025XYZ","58005","DEBRIS","FENGYUN 1C DEB","PRC"\n"2026-001B","58006","UNKNOWN","OBJECT K","TBD"\n')
+
+
+def _with_satcat():
+    _Session.pages["class/gp"] = (200, _catalogue(
+        _three("MOLNIYA 1-56", 58002) + _three("AQUA", 58003) + _three("OBJECT J", 58004)
+        + _three("FENGYUN 1C DEB", 58005) + _three("OBJECT K", 58006)))
+    _Session.pages["class/satcat"] = (200, SATCAT + "".join(f'"x","{70000 + i}","DEBRIS","OBJECT {i}","US"\n'
+                                                           for i in range(spacetrack.MIN_OBJECTS)))
+
+
+def test_who_owns_what_is_asked_for_in_the_same_visit_once_a_day(st, monkeypatch):
+    monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
+    _with_satcat()
+    spacetrack.catalog(QUIET)
+    assert [("satcat" in u) for u in _Session.calls] == [False, False, True, False] and _logins() == 1
+    own = spacetrack.owners()
+    assert own[58002] == ("CIS", "PAYLOAD") and own[45000] == ("US", "ROCKET BODY") and own[58005] == ("PRC", "DEBRIS")
+    old = time.time() - spacetrack.TTL - 60                    # (six hours on: the catalogue again, not this)
+    os.utime(spacetrack.catalog_file(), (old, old))
+    _next_run()
+    spacetrack.catalog()
+    assert sum("satcat" in u for u in _Session.calls) == 1 and _logins() == 2
+    # it not coming is no failure: the catalogue is kept, and it's asked for again with the next one
+    os.utime(spacetrack.catalog_file(), (old, old))
+    os.utime(spacetrack.satcat_file(), (time.time() - spacetrack.SATCAT_TTL - 60,) * 2)
+    _Session.pages["class/satcat"] = (500, "oops")
+    _next_run()
+    assert spacetrack.catalog()[1] == 0 and not spacetrack.down() and sum("satcat" in u for u in _Session.calls) == 1
+    os.utime(st / "cache" / "spacetrack" / "satcat.asked", (time.time() - spacetrack.SATCAT_TTL - 60,) * 2)
+    os.utime(spacetrack.catalog_file(), (old, old))            # (a day since it was last asked for: once more)
+    _next_run()
+    assert spacetrack.catalog()[1] == 0 and not spacetrack.down() and sum("satcat" in u for u in _Session.calls) == 2
+    os.utime(spacetrack.catalog_file(), (old, old))            # (it failed: not again with the next catalogue)
+    _next_run()
+    spacetrack.catalog()
+    assert sum("satcat" in u for u in _Session.calls) == 2 and _logins() == 5
+    assert spacetrack.owners()[58002] == ("CIS", "PAYLOAD")    # (the one it had)
+
+
+def test_everything_else_is_three_layers_by_kind_each_object_with_its_owners_flag(st, monkeypatch):
+    monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
+    _with_satcat()
+    others = [n for n, _a, _b in sats.elements("others")]
+    assert "MOLNIYA 1-56" in others and "AQUA" in others and "OBJECT J" in others and "OBJECT K" in others
+    assert not any(n.startswith(("STARLINK", "ONEWEB", "IRIDIUM 106")) or n.startswith("NAVSTAR 54") for n in others)
+    assert "NAVSTAR 43 (USA 132)" in others                    # (retired: not in its fleet's layer, so it's here)
+    assert [n for n, _a, _b in sats.elements("rockets")] == ["FALCON 9 R/B"]
+    debris = [n for n, _a, _b in sats.elements("debris")]
+    assert "FENGYUN 1C DEB" in debris and "STARLINK-1008 DEB" in debris and "NAVSTAR 99 DEB" in debris   # (by name
+    #                                                                           where the catalogue doesn't say)
+    tl = [r for r in sats.elements("others") if r[0] in ("MOLNIYA 1-56", "AQUA", "OBJECT J")]
+    assert sats.owner_flags(tl) == ["ru", "us", ""]
+    assert sats.wanted({"modules": {"iss_map": {"map": {"sats": {"debris": {"on": True}, "gps": {"on": True}}}},
+                                    "sats_overhead": {"map": {"sats": {"others": {"on": True}}}}}}) == ["gps", "others"]
+
+
+def test_only_the_objects_that_come_near_home_are_written_for_the_pi(st, monkeypatch):
+    import numpy as np
+    monkeypatch.setattr(sats.paths, "DATA_DIR", st / "data")
+    tles = [("NEAR", "l1", "l2"), ("FAR", "l1", "l2"), ("PASSING", "l1", "l2"), ("LOST", "l1", "l2")]
+
+    def propagate(t, t0, steps, step):
+        lat = np.zeros((steps, len(t)))
+        lon = np.zeros((steps, len(t)))
+        for i, (n, _a, _b) in enumerate(t):
+            lat[:, i], lon[:, i] = {"NEAR": (50.0, -120.0), "FAR": (-40.0, 60.0), "PASSING": (50.0, 120.0),
+                                    "LOST": (np.nan, np.nan)}[n]
+            if n == "PASSING":
+                lon[steps // 2, i] = -125.0                    # (overhead for one step of them)
+        return lat, lon, np.zeros((len(t), steps, 3))
+
+    monkeypatch.setattr(sats, "propagate", propagate)
+    n, _m = sats.write("others", tles, time.time(), near=(49.0, -123.0, sats.NEAR_KM), flags=["us", "ru", "cn", ""])
+    meta = json.loads((st / "data" / "issmap" / "sats_others.json").read_text())
+    assert n == 2 and meta["names"] == ["NEAR", "PASSING"] and meta["flags"] == ["us", "cn"] and meta["count"] == 2
+    assert sats.overhead_home({"modules": {"sats_overhead": {"home": [10.5, 20.5]}}}) == (10.5, 20.5)
+    zoom = lambda km: {"modules": {"sats_overhead": {"home": [45.0, -100.0], "map": {"overhead": {"radius_km": km}}}}}
+    assert sats.near_km(zoom(200)) == sats.NEAR_KM             # zoomed in: the horizon and some
+    assert sats.NEAR_KM < sats.near_km(zoom(1500)) < sats.near_km(zoom(0)) <= 20000    # further out: the map's corners
+    monkeypatch.setattr(sats, "write_tracks", lambda *a: pytest.fail("whole orbits for a layer cut to near home"))
+    monkeypatch.setattr(sats, "write_home", lambda cfg: None)
+    monkeypatch.setattr(sats, "elements", lambda k: tles)
+    cfg = {"modules": {"sats_overhead": {"home": [49.0, -123.0], "map": {
+        "overhead": {"paths": "none"}, "sats": {"others": {"on": True, "tracks": 50}}}}}}
+    assert sats.run(cfg)["others"] == "2 near home of 4"

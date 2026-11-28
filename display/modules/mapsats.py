@@ -14,10 +14,15 @@ end; 0 none), near_km (the
 trellis and tracks only within this of the ISS; 0: everywhere), brightness (0.1-1: thousands of pixels can drown the map), speed (the data along
 the links).
 
-Satellites Overhead draws orbit lines instead of tracks and trails (``map.overhead.lines``, on unless switched off;
-nothing to set): the way across the map of every satellite that's on it (solid), about to come onto it (fading in
-over LINE_IN) or just gone off it (fading out over LINE_OUT), from the hub's positions either side of now. Each
-satellite rides its own line from one edge to the other."""
+Satellites Overhead shows the satellites' ways its own way instead of tracks and trails (``map.overhead.paths``;
+nothing else to set). "trails": a tail behind every satellite on the map, the way it came over the last TAIL_S,
+brightest at the satellite and fading to nothing at its end; one that has just left has what's left of its tail,
+already faint, for the few seconds until that's gone too; nothing ahead of anything. "lines": the whole way across
+the map of every satellite that's on it (solid), about to come onto it (fading in over LINE_IN) or just gone off it
+(fading out over LINE_OUT). "none". From the hub's positions either side of now.
+
+Layers of mixed ownership (``rest`` in common/satlayers.py: every other satellite, rocket bodies, debris) carry a
+flag code for each object in their .json ("flags"), shown in place of the layer's."""
 
 from __future__ import annotations
 
@@ -44,6 +49,9 @@ LINE_OUT = 45.0               # ... and out over this long after it has left
 LINE_SPAN = {"leo": 300.0, "meo": 1800.0}   # s either side of now a line is drawn from (hub/jobs/sats.py keeps them)
 LINE_DIM = 0.55               # an orbit line's brightness against the layer's colour (under its satellite)
 LINES_MAX = 200               # orbit lines per layer at most (zoomed out to the whole sky there'd be thousands)
+TAIL_S = 60.0                 # s: how far back a tail goes (about 400 km for a low orbit)
+TAIL_DIM = 0.8                # a tail's brightness against the layer's colour, at the satellite
+TAILS_MAX = 600               # satellites with a tail per layer at most
 LINE_KM_S = 8.0               # (no satellite's ground track is faster: how far off the map one can be a step away)
 TRK = struct.Struct("<4sIHddf")
 MARKS = ("auto", "icon", "dot")
@@ -95,10 +103,16 @@ def load(key, data_dir):
         pr = np.frombuffer(raw, "<u2", 2 * m, o + 4 * steps * n).reshape(m, 2).astype(np.int64)
         try:
             with open(os.path.join(data_dir, "issmap", f"sats_{key}.json"), encoding="utf-8") as f:
-                names = json.load(f).get("names") or []
-        except (OSError, ValueError):
-            names = []
-        got = ({"n": n, "steps": steps, "t0": t0, "step": step}, la, lo, pr, names)
+                meta = json.load(f)
+            names = meta.get("names") or []
+            flags = meta.get("flags") if isinstance(meta.get("flags"), list) else None
+            if (meta.get("t0") is not None and float(meta["t0"]) != t0) or len(names) not in (0, n):
+                names, flags, mt = [], None, None           # (the names of the positions before these: the two files
+                #                                             land one after the other. No names until they match,
+                #                                             looked at again at the next check)
+        except (OSError, ValueError, AttributeError, TypeError):
+            names, flags = [], None
+        got = ({"n": n, "steps": steps, "t0": t0, "step": step, "flags": flags}, la, lo, pr, names)
     except (OSError, ValueError, struct.error):
         mt, got = None, None
     _files[key] = (now, mt, got)
@@ -292,11 +306,12 @@ def _near_map_at(v, left, key, f, i, pad):
     return m
 
 
-def line_times(v, left, f, sel, a0, b1):
+def line_times(v, left, f, sel, a0, b1, open_ends=True):
     """The ways of satellites ``sel`` across the map between position steps a0 and b1: (x0, y0, x1, y1, which of sel)
     for every stretch on the map, in map px (cut at its edges), and when each stretch starts and ends (-inf / inf:
-    already on the map at a0 / still on it at b1). One that never crosses has no stretch; one that crosses twice
-    has stretches a while apart, and is off the map in between."""
+    already on the map at a0 / still on it at b1, unless ``open_ends`` is off: then the times they really are). One
+    that never crosses has no stretch; one that crosses twice has stretches a while apart, and is off the map in
+    between."""
     h, la, lo = f[0], f[1], f[2]
     a, o = la[a0:b1 + 1][:, sel], lo[a0:b1 + 1][:, sel]
     good = (a != 32767) & (o != 32767)
@@ -316,8 +331,9 @@ def line_times(v, left, f, sel, a0, b1):
     ok &= t0 < t1
     T = (h["t0"] + (a0 + np.arange(xa.shape[0])) * h["step"])[:, None]
     tin, tout = T + t0 * h["step"], T + t1 * h["step"]
-    tin[0] = np.where(t0[0] <= 0, -np.inf, tin[0])          # (on the map at either end of what there is: for all
-    tout[-1] = np.where(t1[-1] >= 1, np.inf, tout[-1])      # we know, it has been or stays)
+    if open_ends:
+        tin[0] = np.where(t0[0] <= 0, -np.inf, tin[0])      # (on the map at either end of what there is: for all
+        tout[-1] = np.where(t1[-1] >= 1, np.inf, tout[-1])  # we know, it has been or stays)
     j, s = np.nonzero(ok)
     return (xa[j, s] + dx[j, s] * t0[j, s], ya[j, s] + dy[j, s] * t0[j, s],
             xa[j, s] + dx[j, s] * t1[j, s], ya[j, s] + dy[j, s] * t1[j, s], s), tin[j, s], tout[j, s]
@@ -384,6 +400,81 @@ def _lines_onto(img, v, left, key, f, t, span, rgb, dim):  # dim(sel): how brigh
     if yy.size:
         px = img[yy, xx].astype(np.float32)
         img[yy, xx] = (px + (np.asarray(rgb, np.float32) - px) * a + 0.5).astype(img.dtype)
+
+
+_tails: dict = {}
+
+
+def tail_alpha(t, ts):
+    """How bright (0-1) a tail is at t where its satellite was at time(s) ts: 1 where it is now, fading evenly to
+    nothing TAIL_S back; nothing ahead of it."""
+    ts = np.asarray(ts, float)
+    return np.where(ts > t, 0.0, np.clip(1.0 - (t - ts) / TAIL_S, 0.0, 1.0))
+
+
+def _tails_onto(img, v, left, key, f, t, rgb, dim):  # dim(sel): how bright each of those satellites is
+    """Satellites Overhead's trails (see the top): behind every satellite that is on the map or was within TAIL_S,
+    the way it came, fading out along it. Which satellites and the pixels of their ways (each with the time its
+    satellite was there): worked out once a position step; a frame only works out how bright each pixel is now."""
+    from display.modules import issmap
+    h = f[0]
+    step = float(h["step"])
+    b = int(np.floor((t - h["t0"]) / step))                 # (the last step before now)
+    a0 = max(0, int(np.floor((t - TAIL_S - h["t0"]) / step)))
+    b1 = min(h["steps"] - 1, b + 1)
+    if b < 0 or b1 - a0 < 1 or not h["n"]:
+        return
+    pad = float(np.ceil(LINE_KM_S * step / max(1e-6, float(getattr(v, "km_per_px", 1.0)))) + 2)
+    gk = (left, h["t0"], h["n"], a0, b1, pad)
+    hit = _tails.get((key, v.key))
+    if hit is None or hit[0] != gk:
+        near = np.zeros(h["n"], bool)
+        for i in range(a0, b1 + 1):
+            near |= _near_map_at(v, left, key, f, i, pad)
+        c = _near.get((key, v.key))
+        if c is not None:                                     # (steps that have left the window)
+            for i in [i for i in c[1] if i < a0 or i > b1]:
+                del c[1][i]
+        sel = np.flatnonzero(near)
+        (x0, y0, x1, y1, s), ta, tb = line_times(v, left, f, sel, a0, b1, open_ends=False)
+        if np.unique(s).size > TAILS_MAX:                     # (too many: the ones last on the map)
+            last = np.full(sel.size, -np.inf)
+            np.maximum.at(last, s, tb)
+            keep = np.zeros(sel.size, bool)
+            keep[np.argsort(-last, kind="stable")[:TAILS_MAX]] = True
+            k = keep[s]
+            x0, y0, x1, y1, s, ta, tb = x0[k], y0[k], x1[k], y1[k], s[k], ta[k], tb[k]
+        xs, ys, idx = issmap._samples(x0, y0, x1, y1)
+        if idx.size:
+            first = np.flatnonzero(np.r_[True, idx[1:] != idx[:-1]])        # (each stretch's first sample)
+            count = np.diff(np.r_[first, idx.size])
+            along = (np.arange(idx.size) - np.repeat(first, count)) / np.repeat(np.maximum(count - 1, 1), count)
+            ts = ta[idx] + (tb - ta)[idx] * along                             # (when the satellite was at each)
+            xi, yi = np.rint(xs).astype(np.int64), np.rint(ys).astype(np.int64)
+            ok = (xi >= 0) & (xi < v.w) & (yi >= 0) & (yi < v.h)
+            flat, ts, who = (yi * v.w + xi)[ok], ts[ok], s[idx][ok]
+            order = np.argsort(flat, kind="stable")                           # (pixels more than one tail crosses:
+            flat = flat[order]                                                #  the brightest of them)
+            starts = np.flatnonzero(np.r_[True, flat[1:] != flat[:-1]]) if flat.size else np.zeros(0, np.int64)
+            px = flat[starts] if flat.size else flat
+            geo = (ts[order], who[order], starts, px // v.w, px % v.w)
+        else:
+            geo = None
+        hit = _tails[(key, v.key)] = (gk, sel, geo)
+        _forget(_tails, key, v.key)
+        _forget(_near, key, v.key)
+    _gk, sel, geo = hit
+    if geo is None or not geo[0].size:
+        return
+    ts, who, starts, yy, xx = geo
+    a = tail_alpha(t, ts) * dim(sel)[who]
+    if not a.any():
+        return
+    a = np.maximum.reduceat(a, starts)
+    lit = a > 0
+    yy, xx = yy[lit], xx[lit]
+    px = img[yy, xx].astype(np.float32)
+    img[yy, xx] = (px + (np.asarray(rgb, np.float32) - px) * (a[lit] * TAIL_DIM)[:, None] + 0.5).astype(img.dtype)
 
 
 _picks: dict = {}
@@ -476,7 +567,8 @@ def draw(img, v, left, t, mapset, data_dir, iss_pos, iss_xy, paths, label_items,
     from display.modules.flags import flag_char, logo_char
     from display.modules.maplabels import name_for
     counts = {}
-    lines = bool(observer) and bool(issmap.overhead_of(mapset).get("lines", True))
+    ways = issmap.overhead_paths(mapset) if observer else ""    # (Satellites Overhead's own trails or lines)
+    lines = ways in ("trails", "lines")
     budget = NAMES_MAX                                       # (satellite names across every layer, for the Pi)
     for key, L in LAYERS.items():
         st = settings(mapset, key)
@@ -516,11 +608,14 @@ def draw(img, v, left, t, mapset, data_dir, iss_pos, iss_xy, paths, label_items,
         except (TypeError, ValueError):
             n_tracks = 0
         tsel = np.zeros(0, np.int64)
-        if lines:                                              # (Satellites Overhead: orbit lines, not these)
+        if lines:                                              # (Satellites Overhead: its own, not these)
             n_tracks = 0
             if L["orbit"] in LINE_SPAN:
-                _lines_onto(img, v, left, key, f, t, LINE_SPAN[L["orbit"]], rgb,     # (as bright as its satellite:
-                            lambda s: np.where(seen[s], bright, bright * outside))  # past the horizon, dimmer)
+                as_bright = lambda s: np.where(seen[s], bright, bright * outside)   # (as its satellite: past the
+                if ways == "trails":                                               #  horizon, dimmer)
+                    _tails_onto(img, v, left, key, f, t, rgb, as_bright)
+                else:
+                    _lines_onto(img, v, left, key, f, t, LINE_SPAN[L["orbit"]], rgb, as_bright)
         if n_tracks and L["orbit"] != "geo":
             tr = load_tracks(key, data_dir)
             if tr and tr[0]["n"] == f[0]["n"]:
@@ -634,6 +729,7 @@ def draw(img, v, left, t, mapset, data_dir, iss_pos, iss_xy, paths, label_items,
                 art = SAT_ART[L["orbit"]]
                 hw_, hh_ = (len(art[0]) // 2 + 1, len(art) // 2 + 1) if icon else (1, 1)
                 names, fl = f[4], flag_char(L["flag"]) if lab.get("flag") else ""
+                own = f[0].get("flags") if lab.get("flag") else None       # (each object's own owner's flag)
                 mark = logo_char(key) if lab.get("logo", True) else ""
                 for i in named:
                     x, y = int(np.rint((wx[i] - left) % v.W)) % v.W, int(np.rint(wy[i]))
@@ -642,7 +738,8 @@ def draw(img, v, left, t, mapset, data_dir, iss_pos, iss_xy, paths, label_items,
                     nm = names[i] if i < len(names) else ""
                     text = name_for(mapset, nm, None)                # (a name of your own stays as you wrote it)
                     text = (text or (_with_logo(_short_name(nm), mark) if mark else _short_name(nm))).upper()
-                    label_items.append({"text": fl + text, "anchor": (x, y),
+                    label_items.append({"text": (flag_char(own[i]) if own and i < len(own) else fl) + text,
+                                        "anchor": (x, y),
                                         "half": (hw_, hh_), "pos": lab.get("pos", "auto"), "prio": 6,
                                         "rgb": rgb if st.get("label") else lab_rgb, "edge": lab.get("edge", "outline"),
                                         "optional": True})

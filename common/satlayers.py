@@ -11,7 +11,11 @@ satellites still up there under the same names, and the catalogue doesn't say wh
 working ones listed in satlists.json ([catalogue number, name to show], as CelesTrak listed and named them in
 November 2026), plus, with ``more``, any launched since: named like this with a higher number than the listed
 ones. When one retires, move its number from its layer's list to ``retired`` there ({layer: [numbers]}): off the
-map, and the rule for newer ones still knows it's been seen."""
+map, and the rule for newer ones still knows it's been seen.
+
+``rest``: everything else in the catalogue of that kind (Space-Track's satellite catalogue says which: a satellite,
+a rocket body, debris), whoever owns it: each object with its owner's flag. Satellites Overhead only (``overhead``),
+and only the ones that come near home: there are some 19,000 of them."""
 
 import json
 import os
@@ -46,5 +50,13 @@ LAYERS = {
                "colour": "#ffd75a", "note": "China's navigation satellites"},
     "goes": {"more": r"GOES (\d+)$", "label": "GOES", "flag": "us", "orbit": "geo", "alt_km": 35786, "mesh": False,
              "colour": "#ffe680", "note": "NOAA's weather satellites, parked over the Americas"},
+    "others": {"rest": "PAYLOAD", "overhead": True, "label": "Other satellites", "flag": "", "orbit": "leo",
+               "alt_km": 800, "mesh": False, "colour": "#e8e8f0",
+               "note": "every other satellite in the catalogue, each with its owner's flag"},
+    "rockets": {"rest": "ROCKET BODY", "overhead": True, "label": "Rocket bodies", "flag": "", "orbit": "leo",
+                "alt_km": 800, "mesh": False, "colour": "#ffa040", "note": "spent upper stages still in orbit"},
+    "debris": {"rest": "DEBRIS", "overhead": True, "label": "Debris", "flag": "", "orbit": "leo", "alt_km": 800,
+               "mesh": False, "colour": "#ff5a5a", "note": "tracked fragments of break-ups and collisions"},
 }
+REST = [k for k, L in LAYERS.items() if L.get("rest")]
 STEP = {"leo": 30, "meo": 120, "geo": 600}          # s between worked-out positions (the display interpolates)
