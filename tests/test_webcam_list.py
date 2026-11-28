@@ -1501,3 +1501,10 @@ def test_a_please_wait_card_counts_as_down_for_webcams_that_ask():
     assert st.black_since == 10.0 and st.blank_on_screen(10.0 + wm.BLACK_SEC) and st.down(10.0 + wm.BLACK_SEC)
     st.check_blank(street, 20.0)                                          # the stream started: back to the video
     assert st.black_since is None
+
+
+def test_a_please_wait_card_with_black_bars_is_still_a_card():
+    card = _wait_card()
+    card[:, :40] = 0                                                      # a crop wider than the picture
+    card[:, -40:] = 0
+    assert wm.is_text_card(card) and not wm.is_text_card(np.zeros((148, 448, 3), np.uint8))

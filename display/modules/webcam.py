@@ -132,7 +132,7 @@ def _card_parts(frame):
     mx, mn = sub.max(axis=1), sub.min(axis=1)
     ground = (b >= r + 8) & (b >= g - 4) & (r * 3 <= b + 24)
     text = (mx - mn <= 40) & (mx >= 110) & ~ground
-    edge = (r <= g + 6) & (g <= b + 6) & ~ground & ~text
+    edge = (mx > 50) & (r <= g + 6) & (g <= b + 6) & ~ground & ~text    # (lit: black bars are no one's edge)
     other = (mx > 50) & ~ground & ~text & ~edge
     med = np.median(sub[ground], axis=0) if ground.any() else np.zeros(3)
     return float(ground.mean()), float(text.mean()), float(edge.mean()), float(other.mean()), med
