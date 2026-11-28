@@ -342,6 +342,11 @@ class Screen:
         self.weather_full = keep("weather_full", (), lambda: WeatherInfoPanel(cfg, loader, full=True))
         self.panels["weather"] = self.weather_half.draw
         self.full_panels["weather_full"] = self.weather_full.draw
+        from display.modules.forecast import ForecastPanel    # now + hours + week on one page, drawn for the wall
+        self.forecast = keep("forecast", (), lambda: ForecastPanel(cfg, loader))
+        self.panels["forecast"] = self.forecast.draw
+        self.full_panels["forecast_full"] = self.forecast.draw
+        self.tall_panels["forecast_tall"] = self.forecast.draw
         from display.modules.bridges import BridgesPanel      # DriveBC stills of the bridges (hub/jobs/bridges.py)
         self.bridges = keep("bridges", ("bridges",), lambda: BridgesPanel(cfg, getattr(loader, "data_dir", None)))
         self.panels["bridges"] = self.bridges.draw

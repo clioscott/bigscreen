@@ -44,6 +44,7 @@ LEGACY = {
 # the data file each panel draws from, for "fresh"
 PANEL_DATA = {"calendar": "calendar", "client_calls_upcoming": "calendar", "client_calls_past": "calendar",
               "headlines": "headlines", "weather": "weather", "weather_full": "weather", "weather_alert": "alerts",
+              "forecast": "weather", "forecast_full": "weather", "forecast_tall": "weather",
               "naad_alert": "naad", "road_alert": "drivebc", "quake_alert": "quakes", "tsunami_alert": "tsunami",
               "fire_alert": "wildfire", "weather_alert_half": "alerts", "naad_alert_half": "naad",
               "road_alert_half": "drivebc", "quake_alert_half": "quakes", "tsunami_alert_half": "tsunami",
