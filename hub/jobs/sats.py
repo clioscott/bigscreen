@@ -88,21 +88,66 @@ def celestrak_down() -> bool:
 
 
 _by_number: dict = {}
+LIST_TTL = 7 * 86400             # s: with Space-Track for the elements, CelesTrak's lists are asked for this often
 
 
 def from_catalog(key, rows, saved):
-    """A layer's [(name, l1, l2)] from Space-Track's catalogue ``rows``: the satellites named for it (not their
-    debris or rockets), or the ``saved`` ones (CelesTrak's list and names) with the catalogue's elements for each
-    it has; None when there's neither to go by."""
+    """A layer from Space-Track's catalogue ``rows``: (its [(name, l1, l2)], the list to save). The satellites named
+    for it (not their debris or rockets); or the ``saved`` ones (CelesTrak's list and names) with the catalogue's
+    elements for each: the ones it no longer has (come down, or lost) stay on the saved list but aren't shown.
+    None when there's neither to go by."""
     pre = LAYERS[key].get("names")
     if pre:
-        return [r for r in rows if r[0].startswith(pre) and " DEB" not in r[0] and "R/B" not in r[0]]
+        got = [r for r in rows if r[0].startswith(pre) and " DEB" not in r[0] and "R/B" not in r[0]]
+        return got, got
     if not saved:
         return None
     hit = _by_number.get("rows")
     if hit is None or hit[0] is not rows:
         hit = _by_number["rows"] = (rows, {a[2:7]: (a, b) for _n, a, b in rows})
-    return [(n, *hit[1].get(a[2:7], (a, b))) for n, a, b in saved]
+    return ([(n, *hit[1][a[2:7]]) for n, a, _b in saved if a[2:7] in hit[1]],
+            [(n, *hit[1].get(a[2:7], (a, b))) for n, a, b in saved])
+
+
+def _save(p, text):
+    tmp = p.with_suffix(".tmp")                             # (whole or not at all: a list cut short would stay)
+    tmp.write_text(text)
+    tmp.replace(p)
+
+
+def _celestrak(key) -> str:
+    """CelesTrak's current list for a layer ("" for one with nothing in orbit yet). Raises when it can't be had; no
+    answer at all also leaves CelesTrak alone for RETRY_AFTER."""
+    try:
+        r = requests.get(f"{CELESTRAK}?{LAYERS[key]['query']}&FORMAT=tle", headers=UA, timeout=FETCH_TIMEOUT)
+        if "No GP data found" in r.text:                    # (CelesTrak says 404)
+            return ""
+        r.raise_for_status()
+        return r.text
+    except (requests.ConnectionError, requests.Timeout):   # (an error for this one layer isn't the others' problem)
+        _down_mark().touch()
+        raise
+
+
+def relist(key, p):
+    """A layer that is CelesTrak's list of satellites, while the elements come from Space-Track: the list is asked
+    for again every LIST_TTL (new satellites, retired ones). One try each time, whatever comes of it."""
+    stamp = cache_dir() / f"{key}.listed"
+    try:
+        if time.time() - stamp.stat().st_mtime < LIST_TTL:
+            return
+    except OSError:                                         # (the first time: the list there is will do for now)
+        stamp.touch()
+        return
+    if celestrak_down():
+        return
+    stamp.touch()
+    try:
+        text = _celestrak(key)
+        if _tles(text):
+            _save(p, text)
+    except Exception:
+        pass
 
 
 def elements(key):
@@ -112,15 +157,16 @@ def elements(key):
     p = cache_dir() / f"{key}.tle"
     if spacetrack.configured():
         got = spacetrack.catalog()
+        named = bool(LAYERS[key].get("names"))
+        if got and p.exists() and not named:
+            relist(key, p)
         saved = _tles(p.read_text()) if p.exists() else []
         rows = from_catalog(key, got[0], saved) if got else None
         if rows is not None:
             if not p.exists() or p.stat().st_mtime < spacetrack.catalog_file().stat().st_mtime:
-                tmp = p.with_suffix(".tmp")                 # (once a catalogue: the layer as of it)
-                tmp.write_text("".join(f"{n}\n{a}\n{b}\n" for n, a, b in rows))
-                tmp.replace(p)
-            return rows
-        if saved or LAYERS[key].get("names"):               # (no catalogue yet: what's saved, if anything)
+                _save(p, "".join(f"{n}\n{a}\n{b}\n" for n, a, b in rows[1]))   # (once a catalogue)
+            return rows[0]
+        if saved or named:                                  # (no catalogue yet: what's saved, if anything)
             if not p.exists():
                 raise RuntimeError("no elements from Space-Track yet" + (f" ({spacetrack.why_down()})"
                                                                          if spacetrack.down() else ""))
@@ -131,17 +177,9 @@ def elements(key):
                 raise RuntimeError("CelesTrak isn't answering and there are no saved elements yet")
         else:
             try:
-                r = requests.get(f"{CELESTRAK}?{LAYERS[key]['query']}&FORMAT=tle", headers=UA, timeout=FETCH_TIMEOUT)
-                if "No GP data found" in r.text:           # a layer with nothing in orbit yet (CelesTrak says 404)
-                    text = ""
-                else:
-                    r.raise_for_status()
-                    text = r.text
-                p.write_text(text)
+                _save(p, _celestrak(key))
                 _down_mark().unlink(missing_ok=True)
-            except Exception as e:                         # (no answer: the mark. An error for this one layer
-                if isinstance(e, (requests.ConnectionError, requests.Timeout)):   # isn't the others' problem)
-                    _down_mark().touch()
+            except Exception:
                 if not p.exists():
                     raise
     return _tles(p.read_text())
