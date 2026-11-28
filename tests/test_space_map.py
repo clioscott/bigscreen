@@ -309,6 +309,68 @@ def test_a_layer_with_nothing_in_orbit_yet_is_empty_not_an_error(tmp_path, monke
     assert sats.elements("lightspeed") == []
 
 
+def test_celestrak_not_answering_is_asked_once_then_left_alone(tmp_path, monkeypatch):
+    """One fetch that fails, and the rest of the layers (and the next runs, for RETRY_AFTER) carry on from their
+    saved elements without waiting for CelesTrak: eleven waits took the job past its time limit."""
+    import os
+    from hub.jobs import sats
+    asked = []
+
+    def get(url, **k):
+        asked.append(url)
+        raise sats.requests.ConnectTimeout("no answer")
+
+    monkeypatch.setattr(sats, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sats.requests, "get", get)
+    old = time.time() - sats.TLE_TTL - 60
+    for k in ("gps", "goes"):
+        (tmp_path / f"{k}.tle").write_text("\n".join(ISS_TLE) + "\n")
+        os.utime(tmp_path / f"{k}.tle", (old, old))
+    assert not sats.celestrak_down()
+    assert [n for n, _a, _b in sats.elements("gps")] == ["ISS (ZARYA)"]       # (the saved ones)
+    assert sats.celestrak_down() and len(asked) == 1
+    assert len(sats.elements("goes")) == 1 and len(asked) == 1               # not asked again
+    with pytest.raises(RuntimeError, match="no saved elements"):             # nothing saved: said, not waited for
+        sats.elements("iridium")
+    assert len(asked) == 1
+    assert sats.elements_age(["gps", "goes", "iridium"]) > sats.TLE_TTL
+
+    # RETRY_AFTER later it's asked again, and an answer clears the mark
+    mark = tmp_path / "celestrak_down"
+    os.utime(mark, (time.time() - sats.RETRY_AFTER - 5,) * 2)
+
+    class R:
+        status_code, text = 200, "\n".join(("NEW SAT",) + ISS_TLE[1:]) + "\n"
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(sats.requests, "get", lambda url, **k: asked.append(url) or R())
+    assert [n for n, _a, _b in sats.elements("gps")] == ["NEW SAT"]
+    assert len(asked) == 2 and not sats.celestrak_down() and not mark.exists()
+
+
+def test_an_error_for_one_layer_doesnt_stop_the_others_being_fetched(tmp_path, monkeypatch):
+    """CelesTrak answering with an error for one layer isn't CelesTrak being away: that layer keeps its saved
+    elements and the rest are still asked for."""
+    import os
+    from hub.jobs import sats
+
+    class R:
+        status_code, text = 500, "Internal Server Error"
+
+        def raise_for_status(self):
+            raise sats.requests.HTTPError("500")
+
+    monkeypatch.setattr(sats, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sats.requests, "get", lambda *a, **k: R())
+    old = time.time() - sats.TLE_TTL - 60
+    (tmp_path / "gps.tle").write_text("\n".join(ISS_TLE) + "\n")
+    os.utime(tmp_path / "gps.tle", (old, old))
+    assert len(sats.elements("gps")) == 1
+    assert not sats.celestrak_down()
+
+
 ISS_TLE = ("ISS (ZARYA)", "1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927",
            "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537")
 TLE_T = 1221923540.0            # (2008-09-20 12:32 UTC: the TLE's epoch)

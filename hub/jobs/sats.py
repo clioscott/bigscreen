@@ -5,7 +5,8 @@ The layers switched on in modules.iss_map.map.sats or modules.sats_overhead.map.
 for the live zoom (hub/spacemap.py) → data/issmap/ov_*.bin + .json.
 
 Only the layers switched on are fetched. CelesTrak's current elements for each (common/satlayers.py: its group or
-name search), at most every TLE_TTL (CelesTrak asks for no more than every couple of hours), are propagated here with
+name search), at most every TLE_TTL (CelesTrak asks for no more than every couple of hours; when it doesn't answer
+it's left alone for RETRY_AFTER and every layer carries on from its saved elements), are propagated here with
 sgp4 for the next HORIZON every few seconds (common/satlayers.STEP: 30 s for low orbits); the display interpolates
 between them, so the Pi never runs sgp4 for thousands of satellites.
 
@@ -41,6 +42,8 @@ from hub.jobs import _harness
 CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php"
 UA = {"User-Agent": "BigScreen/2 (home LED wall; space map)"}
 TLE_TTL = 6 * 3600
+FETCH_TIMEOUT = (5, 30)          # s to connect, s for an answer (the job has 180 s for every layer)
+RETRY_AFTER = 30 * 60            # after a fetch that failed, CelesTrak is left alone this long
 BACK = 120                       # from this long before now (the wall shows the map as filmed, 35 s ago)
 HORIZON = 25 * 60                # … to this long after it (the job runs every 10 min)
 TRAIL_MAX = 30                   # min: the longest trail (map.sats.<layer>.trail) the positions go back for
@@ -66,22 +69,54 @@ def _tles(text):
     return out
 
 
+def _down_mark():
+    return cache_dir() / "celestrak_down"
+
+
+def celestrak_down() -> bool:
+    """Whether a fetch failed within RETRY_AFTER: then nothing is asked of CelesTrak (one layer waiting for an answer
+    that doesn't come is enough: eleven of them took the job past its time limit, every run)."""
+    try:
+        return time.time() - _down_mark().stat().st_mtime < RETRY_AFTER
+    except OSError:
+        return False
+
+
 def elements(key):
-    """[(name, l1, l2)] for a layer, from the cache when it's fresh enough (an old copy when the fetch fails)."""
+    """[(name, l1, l2)] for a layer, from the cache when it's fresh enough (an old copy when the fetch fails, or
+    while CelesTrak is being left alone after a failed one)."""
     p = cache_dir() / f"{key}.tle"
     if not (p.exists() and time.time() - p.stat().st_mtime < TLE_TTL):
-        try:
-            r = requests.get(f"{CELESTRAK}?{LAYERS[key]['query']}&FORMAT=tle", headers=UA, timeout=60)
-            if "No GP data found" in r.text:               # a layer with nothing in orbit yet (CelesTrak says 404)
-                text = ""
-            else:
-                r.raise_for_status()
-                text = r.text
-            p.write_text(text)
-        except Exception:
+        if celestrak_down():
             if not p.exists():
-                raise
+                raise RuntimeError("CelesTrak isn't answering and there are no saved elements yet")
+        else:
+            try:
+                r = requests.get(f"{CELESTRAK}?{LAYERS[key]['query']}&FORMAT=tle", headers=UA, timeout=FETCH_TIMEOUT)
+                if "No GP data found" in r.text:           # a layer with nothing in orbit yet (CelesTrak says 404)
+                    text = ""
+                else:
+                    r.raise_for_status()
+                    text = r.text
+                p.write_text(text)
+                _down_mark().unlink(missing_ok=True)
+            except Exception as e:                         # (no answer: the mark. An error for this one layer
+                if isinstance(e, (requests.ConnectionError, requests.Timeout)):   # isn't the others' problem)
+                    _down_mark().touch()
+                if not p.exists():
+                    raise
     return _tles(p.read_text())
+
+
+def elements_age(keys) -> float:
+    """How old (s) the oldest saved elements of these layers are; 0 with none saved."""
+    now, ages = time.time(), []
+    for k in keys:
+        try:
+            ages.append(now - (cache_dir() / f"{k}.tle").stat().st_mtime)
+        except OSError:
+            pass
+    return max(ages, default=0.0)
 
 
 def propagate(tles, t0, steps, step):
@@ -293,7 +328,9 @@ def run(cfg):
         maps = f"failed: {str(e)[:160]}"
     if not keys:
         return {"ok": True, "skipped": "no satellite layers switched on", "basemaps": maps}
-    return {"ok": not errs or bool(out), **out, **({"failed": errs} if errs else {}), "basemaps": maps,
+    late = ({"degraded": f"CelesTrak isn't answering: elements up to {elements_age(keys) / 3600:.0f} h old"}
+            if celestrak_down() else {})                    # (the Overview's "degraded": hub/scheduler.py)
+    return {"ok": not errs or bool(out), **out, **late, **({"failed": errs} if errs else {}), "basemaps": maps,
             "took": round(time.time() - now, 1)}
 
 
