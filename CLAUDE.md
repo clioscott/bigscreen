@@ -395,6 +395,18 @@ between tzdata versions) and per-zone-size rasters `data/tzmap/<W>x<H>.{idx,line
 - Rotation rule `timechange` (`days_after`): a change is within the warning, or was under N days ago.
 - Panel page "Time zone map": labels, names, places, colours, cities, preview by date, Test once / Hold.
 
+## Forecast
+
+Now, the hours ahead and the week on one page, drawn for the wall (`display/modules/forecast.py`; icons built per size
+in `wx_icons.py`: 13, 17 and 32 px, small clouds and the moon by hand).
+- Panels: `forecast` (one side: now, 8 hours, 7 days), `forecast_full` (now down the left, 12 hours over 7 day cards),
+  `forecast_tall` (above the clock: 24 hours and more current conditions). Preview: `/api/forecast/preview.png?shape=`.
+- Data: `weather.json`: `current` (SWOB, live) and `px` (`hub/jobs/ec_forecast.py`: hours as timestamps, each day's
+  real overnight low from the night periods, sunrise/sunset, the local zone whatever ECCC calls it). v1's parser
+  (`ec_weather.py`) still feeds the older `weather` / `weather_full` screens and is left as it was.
+- The page is rendered once a minute (or when the data changes) and blitted; text is never cut: a long condition drops
+  to a smaller face, then wraps (up to three lines). A forecast older than 3 h says so.
+
 ## Rules
 
 - Display tuning values in `system.display` came from exhaustive hardware testing — don't change them casually.

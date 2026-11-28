@@ -10,6 +10,7 @@ import urllib.request
 PANEL_LABELS = {
     "calendar": "Calendar", "client_calls_upcoming": "Upcoming client calls", "client_calls_past": "Past client calls",
     "headlines": "Headlines", "weather": "Weather info", "weather_full": "Weather info (full width)",
+    "forecast": "Forecast", "forecast_full": "Forecast (full width)", "forecast_tall": "Forecast (above the clock)",
     "map": "Weather map", "map_full": "Weather map (full width)", "weather_alert": "Weather alert (full screen)",
     "blank": "Blank", "quake": "Earthquake warning", "font_specimen": "Font specimen",
     "webcam": "Webcam", "webcam_full": "Webcam (full width)", "webcam_wall": "Webcam (whole wall)",

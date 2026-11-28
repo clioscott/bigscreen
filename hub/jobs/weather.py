@@ -9,7 +9,7 @@ import time
 import requests
 
 from hub import paths
-from hub.jobs import _harness, ec_weather as ec
+from hub.jobs import _harness, ec_forecast, ec_weather as ec
 from hub.util import atomic_write_json, read_json
 
 CACHE = paths.CACHE_DIR / "weather_citypage.json"
@@ -27,12 +27,18 @@ def run(cfg):
     notes = []
 
     cached = read_json(CACHE)
-    if not cached or time.time() - cached.get("_citypage_fetched", 0) > citypage_every:
+    # "px" (ec_forecast: real lows, sun times, hours as timestamps) is what the pixel forecast screen draws
+    if not cached or "px" not in cached or time.time() - cached.get("_citypage_fetched", 0) > citypage_every:
         url = ec._resolve_citypage_url(session, province=province, station=station)
         if url:
             r = session.get(url, timeout=20)
             if r.status_code == 200:
                 cached = ec._parse_citypage(r.content)
+                try:
+                    cached["px"] = ec_forecast.parse(r.content)
+                except Exception as e:                          # the older screens still get their data
+                    cached["px"] = {}
+                    notes.append(f"forecast detail failed: {e}")
                 cached["_citypage_fetched"] = time.time()
                 atomic_write_json(CACHE, cached)
                 notes.append("forecast refreshed")

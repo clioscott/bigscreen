@@ -574,7 +574,7 @@ def features():
     lines.append(f"- **Japan EEW**: {len(quake.THEMES)} themes ({', '.join(t['label'] for t in quake.THEMES.values())}).")
     jobs = []
     for p in sorted((ROOT / "hub" / "jobs").glob("*.py")):
-        if p.stem.startswith("_") or p.stem in ("calendar_service", "ec_weather"):     # libraries, not jobs
+        if p.stem.startswith("_") or p.stem in ("calendar_service", "ec_weather", "ec_forecast"):     # libraries, not jobs
             continue
         doc = re.search(r'^"""(.*?)(?:\n|""")', p.read_text(encoding="utf-8"), re.S)
         what = re.sub(r"^[\w ]+ job: ", "", doc.group(1).strip().rstrip(".")) if doc else ""
