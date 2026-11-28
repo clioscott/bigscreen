@@ -87,7 +87,7 @@ and `assets/data`. Attribution is shown on screen where the provider asks for it
   zone below from [timezonefinder](https://github.com/jannikmi/timezonefinder) (MIT; data © timezone-boundary-builder,
   ODbL), the orbit computed with [sgp4](https://pypi.org/project/sgp4/) (MIT). Pixel flags are drawn in code. The ISS maps'
   coastlines and borders: `assets/maps/world_110m.json`, Natural Earth 1:110m (public domain), built by
-  `tools/build_world_lines.py`. Relay positions (TDRS, Luch-5), Tiangong and the satellite layers from Space-Track too; the working navigation and GOES satellites and their names (`common/satlists.json`) are as [CelesTrak](https://celestrak.org) listed them in November 2026; live signal and
+  `tools/build_world_lines.py`. Relay positions (TDRS, Luch-5), Tiangong and the satellite layers from Space-Track too; which of the other satellites still work: data from [GCAT](https://planet4589.org/space/gcat) (J. McDowell, CC-BY), fetched weekly; the working navigation and GOES satellites and their names (`common/satlists.json`) are as [CelesTrak](https://celestrak.org) listed them in November 2026; live signal and
   telemetry from NASA's public ISS Live feed (via Lightstreamer); docked spacecraft from corquaid's ISS APIs; aurora
   from NOAA SWPC (OVATION); city lights from NASA's Black Marble (VIIRS) via NASA GIBS. Which relay carries the link,
   and the Russian segment's links, are estimated from geometry.

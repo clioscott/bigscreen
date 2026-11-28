@@ -15,7 +15,8 @@ map, and the rule for newer ones still knows it's been seen.
 
 ``rest``: everything else in the catalogue of that kind (Space-Track's satellite catalogue says which: a satellite,
 a rocket body, debris), whoever owns it: each object with its owner's flag. Satellites Overhead only (``overhead``),
-and only the ones that come near home: there are some 19,000 of them."""
+and only the ones that come near home: there are some 19,000 of them. ``active``: only the satellites still
+in use (GCAT's active list, hub/gcat.py, and anything launched in the last few months, which it may not have yet)."""
 
 import json
 import os
@@ -50,9 +51,9 @@ LAYERS = {
                "colour": "#ffd75a", "note": "China's navigation satellites"},
     "goes": {"more": r"GOES (\d+)$", "label": "GOES", "flag": "us", "orbit": "geo", "alt_km": 35786, "mesh": False,
              "colour": "#ffe680", "note": "NOAA's weather satellites, parked over the Americas"},
-    "others": {"rest": "PAYLOAD", "overhead": True, "label": "Other satellites", "flag": "", "orbit": "leo",
-               "alt_km": 800, "mesh": False, "colour": "#e8e8f0",
-               "note": "every other satellite in the catalogue, each with its owner's flag"},
+    "others": {"rest": "PAYLOAD", "active": True, "overhead": True, "label": "Other satellites", "flag": "",
+               "orbit": "leo", "alt_km": 800, "mesh": False, "colour": "#e8e8f0",
+               "note": "every other working satellite, each with its owner's flag (the dead ones left out)"},
     "rockets": {"rest": "ROCKET BODY", "overhead": True, "label": "Rocket bodies", "flag": "", "orbit": "leo",
                 "alt_km": 800, "mesh": False, "colour": "#ffa040", "note": "spent upper stages still in orbit"},
     "debris": {"rest": "DEBRIS", "overhead": True, "label": "Debris", "flag": "", "orbit": "leo", "alt_km": 800,

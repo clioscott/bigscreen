@@ -27,6 +27,7 @@ layer's typical orbit, s), then lat×100 and lon×100 as int16 [steps][n].
 
 from __future__ import annotations
 
+import calendar
 import math
 import re
 import struct
@@ -35,7 +36,7 @@ import time
 
 from common.orbit import julian
 from common.satlayers import LAYERS, REST, STEP, lists as satlists
-from hub import paths, spacetrack
+from hub import gcat, paths, spacetrack
 from hub.jobs import _harness
 
 BACK = 120                       # from this long before now (the wall shows the map as filmed, 35 s ago)
@@ -88,6 +89,17 @@ NEAR_KM = 2500                   # the ``rest`` layers: only objects that come t
 #                                  (the horizon for a low orbit, and some), or as far as the map reaches if that's more
 
 
+NEW_DAYS = 120                   # launched this lately counts as working (GCAT's list may not have it yet)
+
+
+def newly_launched(number, owners, now=None) -> bool:
+    try:
+        y, m, d = (int(x) for x in (owners.get(number) or ("", "", ""))[2].split("-"))
+        return (time.time() if now is None else now) - calendar.timegm((y, m, d, 0, 0, 0)) < NEW_DAYS * 86400
+    except (ValueError, IndexError, TypeError):
+        return False
+
+
 def kind_of(number, name, owners):
     """"PAYLOAD" | "ROCKET BODY" | "DEBRIS" for an object: what Space-Track's satellite catalogue says, else by its
     name (their own naming: debris has DEB in it, rocket bodies R/B)."""
@@ -121,8 +133,12 @@ def from_catalog(key, rows):
             taken = {a[2:7] for k in LAYERS if not LAYERS[k].get("rest") for _n, a, _b in from_catalog(k, rows)}
             hit = _index["taken"] = (rows, taken)
         owners = spacetrack.owners()
-        return [r for r in rows if r[1][2:7] not in hit[1] and r[1][2:7].strip().isdigit()
-                and kind_of(int(r[1][2:7]), r[0], owners) == L["rest"]]
+        got = [r for r in rows if r[1][2:7] not in hit[1] and r[1][2:7].strip().isdigit()
+               and kind_of(int(r[1][2:7]), r[0], owners) == L["rest"]]
+        working = gcat.active() if L.get("active") else None
+        if working is not None:                             # (only the ones still in use, and the newly launched)
+            got = [r for r in got if int(r[1][2:7]) in working or newly_launched(int(r[1][2:7]), owners)]
+        return got
     if L.get("names"):
         fits = re.compile(L["match"]).match if L.get("match") else (lambda n: True)
         return [r for r in rows if r[0].startswith(L["names"]) and not _junk(r[0]) and fits(r[0])]
@@ -453,11 +469,22 @@ def run(cfg):
         maps = spacemap.run(cfg)
     except Exception as e:
         maps = f"failed: {str(e)[:160]}"
+    cut = any(LAYERS[k].get("active") for k in keys)
+    if cut:                                                 # (which satellites still work: weekly, once the layers
+        gcat.refresh()                                      #  are written, for the next run's)
     got = spacetrack.catalog()                              # (as it is now: a layer may have been the one to fetch)
     late = {"elements": f"Space-Track's, {got[1] / 3600:.0f} h old" if got else "none"}
     if not got or spacetrack.down() or not spacetrack.configured():     # (the Overview's "degraded": hub/scheduler.py)
         late["degraded"] = (no_catalog() if not got or not spacetrack.configured() else
                             f"Space-Track isn't answering ({spacetrack.why_down()}): elements {got[1] / 3600:.0f} h old")
+    if cut:
+        a = gcat.age()
+        late["active"] = "no list of the working satellites yet" if a is None else f"GCAT's list, {a / 86400:.0f} d old"
+        if a is None or a > gcat.OLD:                       # (an old list hides the satellites launched since)
+            late["degraded"] = "; ".join(x for x in (late.get("degraded"), (
+                "no list of the working satellites (GCAT): every satellite is shown" if a is None else
+                f"the list of working satellites (GCAT) is {a / 86400:.0f} days old"
+                + (": not used, every satellite is shown" if a > gcat.MAX_AGE else ""))) if x)
     if not keys:                                            # (the catalogue's state all the same: the ISS job's too)
         return {"ok": True, "skipped": "no satellite layers switched on", **late, "basemaps": maps}
     return {"ok": not errs or bool(out), **out, **late, **({"failed": errs} if errs else {}), "basemaps": maps,
