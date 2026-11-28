@@ -9,15 +9,16 @@ Which satellites are a layer's. ``names``: the ones whose names in the catalogue
 ``match``, fit it: Iridium's current generation is numbered 100-199). The navigation fleets and GOES have retired
 satellites still up there under the same names, and the catalogue doesn't say which work, so those layers are the
 working ones listed in satlists.json ([catalogue number, name to show], as CelesTrak listed and named them in
-November 2026: edit it when one retires), plus, with ``more``, any launched since: named like this with a higher
-number than the listed ones."""
+November 2026), plus, with ``more``, any launched since: named like this with a higher number than the listed
+ones. When one retires, move its number from its layer's list to ``retired`` there ({layer: [numbers]}): off the
+map, and the rule for newer ones still knows it's been seen."""
 
 import json
 import os
 
 
 def lists() -> dict:
-    """satlists.json: {layer: [[catalogue number, name], ...]}."""
+    """satlists.json: {layer: [[catalogue number, name], ...], "retired": {layer: [catalogue number, ...]}}."""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "satlists.json"), encoding="utf-8") as f:
         return json.load(f)
 

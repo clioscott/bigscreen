@@ -77,15 +77,17 @@ def catalog_elements(name, pick):
     returns the name to use, or None), kept in the cache as ``name`` for when there's no catalogue."""
     p = cache_dir() / name
     rows = spacetrack.saved()
-    if rows:
-        got = [(nm, a, b) for n, a, b in rows for nm in [pick(n, a)] if nm]
+    got = [(nm, a, b) for n, a, b in rows or [] for nm in [pick(n, a)] if nm]
+    if got:
         tmp = p.with_suffix(".tmp")
         tmp.write_text("".join(f"{n}\n{a}\n{b}\n" for n, a, b in got))
         tmp.replace(p)
         return got
-    if p.exists():
-        return _tles(p.read_text())
-    raise RuntimeError("no elements from Space-Track yet (the satellites job fetches them: hub/spacetrack.py)")
+    kept = _tles(p.read_text()) if p.exists() else []      # (no catalogue, or one without them: the copy stays)
+    if kept:
+        return kept
+    raise RuntimeError("no elements from Space-Track yet (the satellites job fetches them: hub/spacetrack.py)"
+                       if not rows else f"Space-Track's catalogue has nothing for {name}")
 
 
 def _number(l1, want):

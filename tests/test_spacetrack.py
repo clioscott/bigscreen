@@ -217,10 +217,19 @@ def test_a_navigation_fleet_is_its_listed_working_satellites_and_any_launched_si
     #                                             not the retired NAVSTAR 43; the new one, by its number; no debris
     from common import satlayers
     lists = satlayers.lists()
-    assert set(lists) == {"gps", "galileo", "glonass", "beidou", "goes"}
+    retired = lists.pop("retired")
+    assert set(lists) == {"gps", "galileo", "glonass", "beidou", "goes"} and set(retired) <= set(lists)
     assert all(isinstance(i, int) and isinstance(n, str) and n for rows in lists.values() for i, n in rows)
     assert all(len({i for i, _n in rows}) == len(rows) for rows in lists.values())
     assert all(("names" in L) != (k in lists) for k, L in satlayers.LAYERS.items())    # every layer one or the other
+
+    # the newest one retires: off the list and onto ``retired``, and the rule for newer ones doesn't bring it back
+    rows = spacetrack.saved() + [("NAVSTAR 98 (USA 998)", L1.format(n=58001), L2.format(n=58001))]
+    gone = {**lists, "gps": [r for r in lists["gps"] if r[0] != 28190] + [[59001, "GPS NEWEST (PRN 33)"]],
+            "retired": {"gps": [59001]}}
+    gone["gps"] = [r for r in gone["gps"] if r[0] != 59001] + [[28190, "GPS BIIR-11 (PRN 19)"]]
+    monkeypatch.setattr(sats, "satlists", lambda: gone)
+    assert [n for n, _a, _b in sats.from_catalog("gps", rows)] == ["GPS BIIR-11 (PRN 19)"]   # (98 < 99: not newer)
 
 
 def test_without_a_catalogue_a_layer_is_as_last_saved_or_says_why(st):
@@ -253,7 +262,13 @@ def test_the_iss_job_reads_the_station_tiangong_and_the_relays_from_the_same_cat
         ("tdrs", "TDRS 13"), ("luch", "LUCH-5A"), ("luch", "LUCH-5B"), ("tianlian", "TIANLIAN 2-01"),
         ("tianlian", "TIANLIAN 2-05"), None, None, None]
     assert len(_Session.calls) == n
-    spacetrack.catalog_file().unlink()                         # (no catalogue: what it kept)
+    # a catalogue without the station (no elements for it in ten days): the copy it kept, which stays
+    spacetrack.catalog_file().write_text(_three("OBJECT A", 70001))
+    os.utime(spacetrack.catalog_file(), (time.time() + 5,) * 2)
+    assert iss.elements() == (l1, l2) and "25544" in (st / "iss.tle").read_text()
+    with pytest.raises(RuntimeError, match="nothing for nope.tle"):
+        iss.catalog_elements("nope.tle", lambda nm, a: None)
+    spacetrack.catalog_file().unlink()                         # (no catalogue at all: the same)
     spacetrack._parsed.clear()
     assert iss.elements() == (l1, l2)
 
@@ -284,4 +299,7 @@ def test_the_catalogue_is_fetched_even_with_no_layers_switched_on(st, monkeypatc
     monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
     monkeypatch.setattr(sats, "write_home", lambda cfg: None)
     monkeypatch.setattr(sats.paths, "DATA_DIR", st / "data")
-    assert sats.run({"modules": {}}).get("skipped") and spacetrack.saved()   # (the ISS job needs it all the same)
+    got = sats.run({"modules": {}})
+    assert got.get("skipped") and spacetrack.saved() and "degraded" not in got   # (the ISS job needs it all the same)
+    (st / "secrets" / "spacetrack.json").unlink()              # (and it still says when the catalogue's in trouble)
+    assert "no Space-Track login" in sats.run({"modules": {}})["degraded"]

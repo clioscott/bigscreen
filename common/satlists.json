@@ -140,5 +140,6 @@
     [43226, "GOES 17"],
     [51850, "GOES 18"],
     [60133, "GOES 19"]
-  ]
+  ],
+  "retired": {"gps": [], "galileo": [], "glonass": [], "goes": []}
 }

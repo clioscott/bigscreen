@@ -27,7 +27,6 @@ layer's typical orbit, s), then lat×100 and lon×100 as int16 [steps][n].
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import struct
@@ -87,11 +86,12 @@ def from_catalog(key, rows):
         fits = re.compile(L["match"]).match if L.get("match") else (lambda n: True)
         return [r for r in rows if r[0].startswith(L["names"]) and not _junk(r[0]) and fits(r[0])]
     by = _by_number(rows)
-    listed = [(int(i), name) for i, name in satlists().get(key) or []]
+    every = satlists()
+    listed = [(int(i), name) for i, name in every.get(key) or []]
     out = [(name, by[i][1], by[i][2]) for i, name in listed if i in by]     # (one that's come down: not shown)
     if L.get("more"):
         newer = re.compile(L["more"]).match
-        known = {i for i, _n in listed}
+        known = {i for i, _n in listed} | {int(i) for i in (every.get("retired") or {}).get(key) or []}
         top = max((int(m.group(1)) for m in (newer(by[i][0]) for i in known if i in by) if m), default=None)
         if top is not None:
             out += [(n, a, b) for i, (n, a, b) in sorted(by.items())
@@ -356,12 +356,13 @@ def run(cfg):
         maps = spacemap.run(cfg)
     except Exception as e:
         maps = f"failed: {str(e)[:160]}"
-    if not keys:
-        return {"ok": True, "skipped": "no satellite layers switched on", "basemaps": maps}
+    got = spacetrack.catalog()                              # (as it is now: a layer may have been the one to fetch)
     late = {"elements": f"Space-Track's, {got[1] / 3600:.0f} h old" if got else "none"}
     if not got or spacetrack.down() or not spacetrack.configured():     # (the Overview's "degraded": hub/scheduler.py)
         late["degraded"] = (no_catalog() if not got or not spacetrack.configured() else
                             f"Space-Track isn't answering ({spacetrack.why_down()}): elements {got[1] / 3600:.0f} h old")
+    if not keys:                                            # (the catalogue's state all the same: the ISS job's too)
+        return {"ok": True, "skipped": "no satellite layers switched on", **late, "basemaps": maps}
     return {"ok": not errs or bool(out), **out, **late, **({"failed": errs} if errs else {}), "basemaps": maps,
             "took": round(time.time() - now, 1)}
 
