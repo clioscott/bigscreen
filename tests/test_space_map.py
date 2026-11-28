@@ -350,6 +350,27 @@ def test_celestrak_not_answering_is_asked_once_then_left_alone(tmp_path, monkeyp
     assert len(asked) == 2 and not sats.celestrak_down() and not mark.exists()
 
 
+def test_an_error_for_one_layer_doesnt_stop_the_others_being_fetched(tmp_path, monkeypatch):
+    """CelesTrak answering with an error for one layer isn't CelesTrak being away: that layer keeps its saved
+    elements and the rest are still asked for."""
+    import os
+    from hub.jobs import sats
+
+    class R:
+        status_code, text = 500, "Internal Server Error"
+
+        def raise_for_status(self):
+            raise sats.requests.HTTPError("500")
+
+    monkeypatch.setattr(sats, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sats.requests, "get", lambda *a, **k: R())
+    old = time.time() - sats.TLE_TTL - 60
+    (tmp_path / "gps.tle").write_text("\n".join(ISS_TLE) + "\n")
+    os.utime(tmp_path / "gps.tle", (old, old))
+    assert len(sats.elements("gps")) == 1
+    assert not sats.celestrak_down()
+
+
 ISS_TLE = ("ISS (ZARYA)", "1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927",
            "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537")
 TLE_T = 1221923540.0            # (2008-09-20 12:32 UTC: the TLE's epoch)

@@ -100,8 +100,9 @@ def elements(key):
                     text = r.text
                 p.write_text(text)
                 _down_mark().unlink(missing_ok=True)
-            except Exception:
-                _down_mark().touch()
+            except Exception as e:                         # (no answer: the mark. An error for this one layer
+                if isinstance(e, (requests.ConnectionError, requests.Timeout)):   # isn't the others' problem)
+                    _down_mark().touch()
                 if not p.exists():
                     raise
     return _tles(p.read_text())
@@ -327,8 +328,8 @@ def run(cfg):
         maps = f"failed: {str(e)[:160]}"
     if not keys:
         return {"ok": True, "skipped": "no satellite layers switched on", "basemaps": maps}
-    late = ({"celestrak": f"not answering: elements up to {elements_age(keys) / 3600:.0f} h old"}
-            if celestrak_down() else {})
+    late = ({"degraded": f"CelesTrak isn't answering: elements up to {elements_age(keys) / 3600:.0f} h old"}
+            if celestrak_down() else {})                    # (the Overview's "degraded": hub/scheduler.py)
     return {"ok": not errs or bool(out), **out, **late, **({"failed": errs} if errs else {}), "basemaps": maps,
             "took": round(time.time() - now, 1)}
 
