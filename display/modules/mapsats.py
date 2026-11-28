@@ -264,6 +264,15 @@ def _trails_onto(img, v, left, key, f, t, minutes, rgb, now, wx, wy, dim, looks=
 
 _near: dict = {}
 _lines: dict = {}
+VIEWS_KEPT = 6                # a layer's lines are kept for this many views (the wall's zones; a zoom slider in the
+#                               control panel tries hundreds, each a few hundred kB)
+
+
+def _forget(cache, key, vkey):
+    """Drop a layer's entries for all but the last VIEWS_KEPT views (this one among them)."""
+    old = [k for k in cache if k[0] == key and k[1] != vkey]
+    for k in old[:max(0, len(old) - (VIEWS_KEPT - 1))]:
+        del cache[k]
 
 
 def _near_map_at(v, left, key, f, i, pad):
@@ -285,8 +294,9 @@ def _near_map_at(v, left, key, f, i, pad):
 
 def line_times(v, left, f, sel, a0, b1):
     """The ways of satellites ``sel`` across the map between position steps a0 and b1: (x0, y0, x1, y1, which of sel)
-    for every stretch on the map, in map px (cut at its edges), and for each of sel when it comes onto the map and
-    when it leaves it (te, tx; -inf / inf: already on it at a0 / still on it at b1; inf, -inf: never on it)."""
+    for every stretch on the map, in map px (cut at its edges), and when each stretch starts and ends (-inf / inf:
+    already on the map at a0 / still on it at b1). One that never crosses has no stretch; one that crosses twice
+    has stretches a while apart, and is off the map in between."""
     h, la, lo = f[0], f[1], f[2]
     a, o = la[a0:b1 + 1][:, sel], lo[a0:b1 + 1][:, sel]
     good = (a != 32767) & (o != 32767)
@@ -305,13 +315,12 @@ def line_times(v, left, f, sel, a0, b1):
             t1 = np.where(p_ > 0, np.minimum(t1, r), t1)
     ok &= t0 < t1
     T = (h["t0"] + (a0 + np.arange(xa.shape[0])) * h["step"])[:, None]
-    te = np.where(ok, T + t0 * h["step"], np.inf).min(axis=0)
-    tx = np.where(ok, T + t1 * h["step"], -np.inf).max(axis=0)
-    te = np.where(ok[0] & (t0[0] <= 0), -np.inf, te)        # (on the map at either end of what there is: for all
-    tx = np.where(ok[-1] & (t1[-1] >= 1), np.inf, tx)       # we know, it has been or stays)
+    tin, tout = T + t0 * h["step"], T + t1 * h["step"]
+    tin[0] = np.where(t0[0] <= 0, -np.inf, tin[0])          # (on the map at either end of what there is: for all
+    tout[-1] = np.where(t1[-1] >= 1, np.inf, tout[-1])      # we know, it has been or stays)
     j, s = np.nonzero(ok)
     return (xa[j, s] + dx[j, s] * t0[j, s], ya[j, s] + dy[j, s] * t0[j, s],
-            xa[j, s] + dx[j, s] * t1[j, s], ya[j, s] + dy[j, s] * t1[j, s], s), te, tx
+            xa[j, s] + dx[j, s] * t1[j, s], ya[j, s] + dy[j, s] * t1[j, s], s), tin[j, s], tout[j, s]
 
 
 def line_alpha(t, te, tx):
@@ -346,12 +355,16 @@ def _lines_onto(img, v, left, key, f, t, span, rgb, dim):  # dim(sel): how brigh
             for i in [i for i in c[1] if i < a0 or i > b1]:
                 del c[1][i]
         sel = np.flatnonzero(near)
-        segs, te, tx = line_times(v, left, f, sel, a0, b1)
-        hit = _lines[(key, v.key)] = [gk, segs, te, tx, None, None, sel]
-    _gk, segs, te, tx, ak, lit, sel = hit
+        segs, tin, tout = line_times(v, left, f, sel, a0, b1)
+        hit = _lines[(key, v.key)] = [gk, segs, tin, tout, None, None, sel]
+        _forget(_lines, key, v.key)
+        _forget(_near, key, v.key)
+    _gk, segs, tin, tout, ak, lit, sel = hit
     if not segs[0].size:                                      # (none of them crosses it)
         return
-    al = line_alpha(t, te, tx) * dim(sel)
+    al = np.zeros(sel.size)                                  # (each satellite's line: as solid as its stretch
+    np.maximum.at(al, segs[4], line_alpha(t, tin, tout))      # nearest in time, so one that comes back later
+    al *= dim(sel)                                            # isn't lit all the while it's away)
     if np.count_nonzero(al) > LINES_MAX:                      # (the solid ones first)
         al[np.argsort(-al, kind="stable")[LINES_MAX:]] = 0.0
     k = al.astype(np.float32).tobytes()
