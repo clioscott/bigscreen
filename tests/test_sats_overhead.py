@@ -450,3 +450,80 @@ def test_a_moving_space_map_works_out_where_satellites_were_for_where_it_is_now(
     a = mapsats._on_map_at(v, int(v.wx(60.0)) - 100, "starlink", f, 3)
     b = mapsats._on_map_at(v, int(v.wx(60.0)) + 150, "starlink", f, 3)
     assert a[0] and not b[0]
+
+
+def _lines_view():
+    mapsats._near.clear()
+    mapsats._lines.clear()
+    return _view(448, 175, issmap.overhead_of({"overhead": {"radius_km": 200}}))
+
+
+def test_orbit_lines_cross_the_map_for_satellites_on_it_coming_onto_it_or_just_gone(tmp_path):
+    """Satellites Overhead, nothing to set: each satellite's way across the map from edge to edge, solid while it's
+    on the map, fading in before it comes onto it and out after it has left; none for one that never crosses."""
+    crossing = [(HOME[0], HOME[1] - 40 + 4 * s) for s in range(40)]     # (east along home's row; on the map at
+    elsewhere = [(HOME[0] - 30, HOME[1] + s) for s in range(40)]         # steps 9-11, either side of step 10)
+    _moving(tmp_path, [crossing, elsewhere])
+    v = _lines_view()
+    row = int(round(float(v.y(HOME[0]))))
+    ms = {"sats": {"starlink": {"on": True, "mark": "dot", "colour": "#ffffff", "brightness": 1.0, "tracks": 50,
+                                "trail": 10}}, "overhead": {"radius_km": 200}}
+    obs = (HOME[0], HOME[1], 10.0, 0.3)
+
+    def lit(t, mapset=ms):
+        img = np.zeros((175, 448, 3), np.uint8)
+        mapsats.draw(img, v, v.left(), t, mapset, str(tmp_path), None, (0, 0), [], [], {}, (0, 0, 0), [], observer=obs)
+        return img
+
+    f = mapsats.load("starlink", str(tmp_path))
+    (x0, _y0, x1, _y1, who), te, tx = mapsats.line_times(v, v.left(), f, np.array([0, 1]), 0, 39)
+    assert set(who.tolist()) == {0} and x0.min() < 0 and x1.max() > 447          # edge to edge, only the one
+    assert T0 + 200 < te[0] < T0 + 300 < tx[0] < T0 + 400                         # over home at step 10
+    assert te[1] == np.inf and tx[1] == -np.inf
+
+    solid = int(mapsats.LINE_DIM * 255)
+    on = lit((te[0] + tx[0]) / 2)                              # on the map: the whole line, the satellite on it
+    r = on[row].max(axis=1)
+    assert (r >= solid - 2).all() and r.max() == 255
+    assert not np.delete(on, [row - 1, row, row + 1], axis=0).any()   # (and no track or trail of the old kind)
+    assert not lit(te[0] - mapsats.LINE_IN - 5).any()          # too early: nothing
+    coming = lit(te[0] - mapsats.LINE_IN / 2)[row].max(axis=1)  # about to come on: the line, half there
+    assert 0.3 * solid < coming.min() and coming.max() < 0.7 * solid
+    gone = lit(tx[0] + mapsats.LINE_OUT / 2)[row].max(axis=1)   # just left: fading out
+    assert 0.3 * solid < gone.min() and gone.max() < 0.7 * solid
+    assert not lit(tx[0] + mapsats.LINE_OUT + 5).any()
+
+    off = lit((te[0] + tx[0]) / 2, {**ms, "overhead": {"radius_km": 200, "lines": False}})   # switched off: the
+    assert np.delete(off, [row - 1, row, row + 1], axis=0).any() or off[row].max(axis=1).min() < solid - 2  # old ones
+
+
+def test_orbit_lines_are_drawn_again_only_when_one_changes(tmp_path):
+    crossing = [(HOME[0], HOME[1] - 40 + 4 * s) for s in range(40)]
+    _moving(tmp_path, [crossing])
+    v = _lines_view()
+    ms = {"sats": {"starlink": {"on": True, "mark": "dot"}}}
+    obs = (HOME[0], HOME[1], 10.0, 0.3)
+    draw = lambda t: mapsats.draw(np.zeros((175, 448, 3), np.uint8), v, v.left(), t, ms, str(tmp_path), None, (0, 0),
+                                  [], [], {}, (0, 0, 0), [], observer=obs)
+    draw(T0 + 301)
+    A = mapsats._lines[("starlink", v.key)][5][2]
+    draw(T0 + 310)                                             # (still on the map: the same drawing)
+    assert mapsats._lines[("starlink", v.key)][5][2] is A
+    assert mapsats.line_alpha(100.0, np.array([115.0, 90.0, -np.inf, np.inf]), np.array([200.0, 95.0, 77.5, -np.inf])
+                              ).tolist() == [0.5, 1 - round(5 / mapsats.LINE_OUT * 16) / 16, 0.5, 0.0]
+
+
+def test_the_hub_keeps_positions_back_for_the_orbit_lines_of_satellites_overhead():
+    from hub.jobs import sats
+    on = {"sats": {"starlink": {"on": True}, "gps": {"on": True}, "goes": {"on": True}, "oneweb": {"on": False}}}
+    cfg = {"modules": {"sats_overhead": {"map": on}, "iss_map": {"map": {"sats": {"iridium": {"on": True}}}}}}
+    assert sats.line_back(cfg, "starlink") >= mapsats.LINE_SPAN["leo"] + 30
+    assert sats.line_back(cfg, "gps") >= mapsats.LINE_SPAN["meo"] + 120
+    assert sats.line_back(cfg, "goes") == 0 and sats.line_back(cfg, "oneweb") == 0      # (parked; switched off)
+    assert sats.line_back(cfg, "iridium") == 0                                          # (the Space Map has none)
+    cfg["modules"]["sats_overhead"]["map"]["overhead"] = {"lines": False}
+    assert sats.line_back(cfg, "starlink") == 0
+    from hub import config
+    config._validate_sats_overhead({"map": {"overhead": {"lines": False}}})
+    with pytest.raises(Exception):
+        config._validate_sats_overhead({"map": {"overhead": {"lines": "yes"}}})

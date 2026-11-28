@@ -442,7 +442,7 @@ TOP_MIN = 66.0                # an automatic view reaches at least this far nort
 
 
 OVERHEAD_DEFAULTS = {"min_el": 10, "layer": "starlink", "ring": True, "home": True, "outside": 0.3, "margin": 1.08,
-                     "radius_km": 0, "ring_km": 0}
+                     "radius_km": 0, "ring_km": 0, "lines": True}
 OVERHEAD_KM = (10, 8000)      # radius_km's range (0: fit the horizon ring)
 
 
@@ -451,7 +451,8 @@ def overhead_of(mapset) -> dict:
     sizes the ring: the horizon for those satellites), ring, home (the marker), outside (how bright the satellites
     past the horizon are, 0-1), radius_km (the zoom: km from home to the zone's nearer edges, top and bottom on the
     wall; 0 fits the ring), margin (with radius_km 0: room round the ring), ring_km (the ring's radius on the ground;
-    0: the horizon of ``layer`` at ``min_el``. Only the ring and the fit: what counts as seen stays the horizon)."""
+    0: the horizon of ``layer`` at ``min_el``. Only the ring and the fit: what counts as seen stays the horizon),
+    lines (orbit lines: the way across the map of every satellite on it, about to be or just gone: mapsats)."""
     got = (mapset or {}).get("overhead")
     return {**OVERHEAD_DEFAULTS, **(got if isinstance(got, dict) else {})}
 

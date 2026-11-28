@@ -231,6 +231,23 @@ def tracks_wanted(cfg, key):
     return False
 
 
+LINE_BACK = {"leo": 300 + 60, "meo": 1800 + 120}   # s (display/modules/mapsats.py LINE_SPAN, plus a step or two)
+
+
+def line_back(cfg, key) -> int:
+    """How much further back (s) this layer's positions go for Satellites Overhead's orbit lines (map.overhead.lines,
+    on unless switched off: each satellite's way across the map from before it came onto it); 0 without."""
+    so = ((cfg or {}).get("modules") or {}).get("sats_overhead")
+    if not isinstance(so, dict):
+        return 0
+    mp = so.get("map") if isinstance(so.get("map"), dict) else {}
+    st = (mp.get("sats") or {}).get(key)
+    ov = mp.get("overhead") if isinstance(mp.get("overhead"), dict) else {}
+    if not (isinstance(st, dict) and st.get("on")) or ov.get("lines", True) is False:
+        return 0
+    return LINE_BACK.get(LAYERS[key]["orbit"], 0)
+
+
 def trail_back(cfg, key) -> int:
     """How much further back (s) this layer's positions go for its trails: the longest trail either map draws for
     it, plus a minute; 0 without."""
@@ -312,7 +329,7 @@ def run(cfg):
     for k in keys:
         try:
             tles = elements(k)
-            n, m = write(k, tles, now, trail_back(cfg, k))
+            n, m = write(k, tles, now, max(trail_back(cfg, k), line_back(cfg, k)))
             out[k] = f"{n} sats" + (f", {m} links" if m else "")
             if tracks_wanted(cfg, k):
                 write_tracks(k, tles[:MAX_SATS], now)
