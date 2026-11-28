@@ -2162,6 +2162,20 @@ def bridges_preview(shape: str = "full", page: int = 0, scale: int = 3):
     return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/forecast/preview.png")
+def forecast_preview(shape: str = "full", scale: int = 3):
+    """What the wall shows for a Forecast entry (left, right, full or tall), from the last weather job."""
+    from display.modules import forecast as mod
+    zones = _webcam_zones()
+    if shape not in ("left", "right", "full", "tall") or shape not in zones:
+        raise HTTPException(400, "shape must be left, right, full or tall")
+    im = Image.fromarray(mod.render_preview(str(paths.DATA_DIR), tuple(zones[shape])))
+    s = max(1, min(6, scale))
+    out = io.BytesIO()
+    im.resize((im.width * s, im.height * s), Image.NEAREST).save(out, "PNG")
+    return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
 # --- time zone map (hub/jobs/timezones.py, display/modules/tzmap.py) ------------------------------------------------
 @app.get("/api/timezones/state")
 def timezones_state():

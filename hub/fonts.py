@@ -191,6 +191,12 @@ def _usage():
             add(m, "Weather alerts: icons & labels")
     except Exception:
         pass
+    try:
+        from display.modules import forecast
+        for path in forecast.FILES.values():
+            add(path, "Forecast")
+    except Exception:
+        pass
     for role, spec in (config.load().get("fonts") or {}).items():
         if isinstance(spec, dict) and spec.get("file"):
             add(spec["file"], f"Main display: {role}")
