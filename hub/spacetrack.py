@@ -162,8 +162,8 @@ def _satcat_due(now=None) -> bool:
 
 
 def owners() -> dict:
-    """{catalogue number: (owner's code, kind)} from the satellite catalogue as last fetched ("US", "PRC", "CIS"…;
-    "PAYLOAD", "ROCKET BODY", "DEBRIS", "UNKNOWN"); {} without one."""
+    """{catalogue number: (owner's code, kind, launch date)} from the satellite catalogue as last fetched ("US",
+    "PRC", "CIS"…; "PAYLOAD", "ROCKET BODY", "DEBRIS", "UNKNOWN"; "2026-11-02"); {} without one."""
     import csv
     p = satcat_file()
     try:
@@ -178,7 +178,8 @@ def owners() -> dict:
                 for r in csv.DictReader(f):
                     try:
                         got[int(r["NORAD_CAT_ID"])] = ((r.get("COUNTRY") or "").strip().upper(),
-                                                       (r.get("OBJECT_TYPE") or "").strip().upper())
+                                                       (r.get("OBJECT_TYPE") or "").strip().upper(),
+                                                       (r.get("LAUNCH") or "").strip())
                     except (KeyError, ValueError, TypeError):
                         continue
         except OSError:

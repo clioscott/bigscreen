@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from hub import spacetrack
+from hub import gcat, spacetrack
 from hub.jobs import iss, sats
 
 L1 = "1 {n:05d}U 20001A   26332.50000000  .00000000  00000-0  00000-0 0  9990"
@@ -87,6 +87,8 @@ def st(tmp_path, monkeypatch):
     monkeypatch.setattr(spacetrack.paths, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(spacetrack.requests, "Session", _Session)
     monkeypatch.setattr(sats, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(gcat.requests, "get", lambda *a, **k: pytest.fail("GCAT asked"))
+    gcat._parsed.clear()
     monkeypatch.setattr(iss, "cache_dir", lambda: tmp_path)
     spacetrack._parsed.clear()
     spacetrack._tried.clear()
@@ -327,7 +329,7 @@ def test_who_owns_what_is_asked_for_in_the_same_visit_once_a_day(st, monkeypatch
     spacetrack.catalog(QUIET)
     assert [("satcat" in u) for u in _Session.calls] == [False, False, True, False] and _logins() == 1
     own = spacetrack.owners()
-    assert own[58002] == ("CIS", "PAYLOAD") and own[45000] == ("US", "ROCKET BODY") and own[58005] == ("PRC", "DEBRIS")
+    assert own[58002][:2] == ("CIS", "PAYLOAD") and own[45000][:2] == ("US", "ROCKET BODY") and own[58005][:2] == ("PRC", "DEBRIS")
     old = time.time() - spacetrack.TTL - 60                    # (six hours on: the catalogue again, not this)
     os.utime(spacetrack.catalog_file(), (old, old))
     _next_run()
@@ -347,7 +349,7 @@ def test_who_owns_what_is_asked_for_in_the_same_visit_once_a_day(st, monkeypatch
     _next_run()
     spacetrack.catalog()
     assert sum("satcat" in u for u in _Session.calls) == 2 and _logins() == 5
-    assert spacetrack.owners()[58002] == ("CIS", "PAYLOAD")    # (the one it had)
+    assert spacetrack.owners()[58002][:2] == ("CIS", "PAYLOAD")    # (the one it had)
 
 
 def test_everything_else_is_three_layers_by_kind_each_object_with_its_owners_flag(st, monkeypatch):
@@ -390,9 +392,76 @@ def test_only_the_objects_that_come_near_home_are_written_for_the_pi(st, monkeyp
     zoom = lambda km: {"modules": {"sats_overhead": {"home": [45.0, -100.0], "map": {"overhead": {"radius_km": km}}}}}
     assert sats.near_km(zoom(200)) == sats.NEAR_KM             # zoomed in: the horizon and some
     assert sats.NEAR_KM < sats.near_km(zoom(1500)) < sats.near_km(zoom(0)) <= 20000    # further out: the map's corners
+    monkeypatch.setattr(gcat, "refresh", lambda now=None: None)
     monkeypatch.setattr(sats, "write_tracks", lambda *a: pytest.fail("whole orbits for a layer cut to near home"))
     monkeypatch.setattr(sats, "write_home", lambda cfg: None)
     monkeypatch.setattr(sats, "elements", lambda k: tles)
     cfg = {"modules": {"sats_overhead": {"home": [49.0, -123.0], "map": {
         "overhead": {"paths": "none"}, "sats": {"others": {"on": True, "tracks": 50}}}}}}
     assert sats.run(cfg)["others"] == "2 near home of 4"
+
+
+GCAT_HEAD = "#JCAT\tPiece\tName\tLaunchDate\tLState\tOwner\tOwnState\tUNState\tManu\tManuState\tLaunchMass\tDryMass\tClass\tCategory\tTF\tMVR\tPerigee\tApogee\tInc\tGeoLong\tOpOrbit\n# Updated 2026 Nov 28\n"
+
+
+def _gcat_row(number, name, tf="-"):
+    return f"S{number:05d}    \t2002-022A\t{name}\t2002 May  4\tUS\tNASA\tUS\tUS\tTRW\tUS\t1\t1\tC\tSCI\t{tf}\t-\t700\t710\t98.2\t-\tLEO/S\n"
+
+
+def _gcat_text(*rows):
+    return GCAT_HEAD + "".join(_gcat_row(*r) for r in rows) + "".join(_gcat_row(80000 + i, f"FILLER {i}")
+                                                                      for i in range(gcat.MIN_ROWS))
+
+
+def test_the_active_list_is_asked_for_once_a_week_whatever_comes_of_it(st, monkeypatch):
+    asked = []
+
+    class R:
+        status_code, text = 200, _gcat_text((58003, "Aqua"), (24876, "Navstar 43", "Z"))
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(gcat.requests, "get", lambda url, **k: asked.append(url) or R())
+    assert gcat.active() is None
+    gcat.refresh()
+    gcat.refresh()
+    got = gcat.active()
+    assert len(asked) == 1 and 58003 in got and 24876 not in got            # (a zombie: transmitting, long dead)
+    old = time.time() - gcat.TTL - 60
+    os.utime(gcat.active_file(), (old, old))
+    os.utime(st / "cache" / "gcat" / "asked", (old, old))
+
+    def away(url, **k):
+        asked.append(url)
+        raise gcat.requests.ConnectTimeout("no answer")
+
+    monkeypatch.setattr(gcat.requests, "get", away)            # (a week on, it's away: one try, the list kept)
+    gcat.refresh()
+    gcat.refresh()
+    assert len(asked) == 2 and 58003 in gcat.active()
+    R.text = "<html>moved</html>"                               # (not the list: the one it had stays)
+    os.utime(st / "cache" / "gcat" / "asked", (old, old))
+    monkeypatch.setattr(gcat.requests, "get", lambda url, **k: asked.append(url) or R())
+    gcat.refresh()
+    assert len(asked) == 3 and 58003 in gcat.active()
+
+
+def test_other_satellites_are_only_the_ones_still_working_or_just_launched(st, monkeypatch):
+    monkeypatch.setattr(spacetrack, "busy_minute", lambda now=None: False)
+    _with_satcat()
+    lately = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 20 * 86400))
+    _Session.pages["class/satcat"] = (200, _Session.pages["class/satcat"][1].replace(
+        '"2026-001A","58004","PAYLOAD","OBJECT J","TBD"', f'"2026-001A","58004","PAYLOAD","OBJECT J","TBD","{lately}"')
+        .replace("INTLDES,NORAD_CAT_ID,OBJECT_TYPE,SATNAME,COUNTRY\n", "INTLDES,NORAD_CAT_ID,OBJECT_TYPE,SATNAME,COUNTRY,LAUNCH\n"))
+    everything = [n for n, _a, _b in sats.elements("others")]                # (no list yet: nothing is cut)
+    assert "MOLNIYA 1-56" in everything and "AQUA" in everything
+    gcat.active_file().write_text(_gcat_text((58003, "Aqua")), encoding="utf-8")
+    gcat._parsed.clear()
+    sats._index.clear()
+    working = [n for n, _a, _b in sats.elements("others")]
+    assert "AQUA" in working and "MOLNIYA 1-56" not in working and "NAVSTAR 43 (USA 132)" not in working
+    assert "OBJECT J" in working and "OBJECT K" not in working             # (launched three weeks ago: counts)
+    assert [n for n, _a, _b in sats.elements("rockets")] == ["FALCON 9 R/B"]   # (the other layers as they were)
+    assert sats.newly_launched(1, {1: ("US", "PAYLOAD", "2020-01-01")}) is False
+    assert sats.newly_launched(1, {1: ("US", "PAYLOAD")}) is False and sats.newly_launched(2, {}) is False
