@@ -691,3 +691,47 @@ def test_names_wait_for_the_positions_they_belong_to(tmp_path):
     (d / "sats_others.json").write_text(json.dumps({"names": ["A", "B"]}))     # (a file from before this: as it was)
     mapsats._files.clear()
     assert mapsats.load("others", str(tmp_path))[4] == ["A", "B"]
+
+
+def test_satellite_names_with_a_place_of_their_own_stay_there_whatever(tmp_path):
+    """Names set to the right are to the right of every satellite: over each other where satellites are close, off
+    the map's edge where one is at it, never moved to the other side and never left out (auto does all three)."""
+    from display.modules import maplabels
+    close = [(HOME[0], HOME[1]), (HOME[0], HOME[1] + 0.05), (HOME[0] + 0.02, HOME[1] + 0.02)]
+    _starlink(tmp_path, close + [(HOME[0], HOME[1] + 6.3)])            # (three in a huddle, one at the right edge)
+    v = _tails_view()
+
+    def names(pos):
+        items = []
+        mapsats.draw(np.zeros((175, 448, 3), np.uint8), v, v.left(), T0, {"sats": {"starlink": {"on": True}}},
+                     str(tmp_path), None, (0, 0), [], items, {"name": True, "pos": pos}, (200, 200, 200), [],
+                     observer=(HOME[0], HOME[1], 10.0, 0.3))
+        return items, maplabels.place(items, [], 448, 175)
+
+    items, placed = names("right")
+    assert len(items) == 4 and len(placed) == 4                # none left out
+    for it, x, y, _text, _bw in placed:
+        assert x == it["anchor"][0] + it["half"][0] + 2 and y == it["anchor"][1] - maplabels.LH // 2   # right of it
+    edge = max(placed, key=lambda p: p[1])
+    assert edge[1] + edge[4] > 448                             # (runs off the map rather than jumping to the left)
+    img = np.zeros((175, 448, 3), np.uint8)
+    maplabels.draw(img, placed)                                # (and drawing it there is safe)
+    assert img.any()
+    items, placed = names("auto")
+    assert len(placed) < 4 or any(x != it["anchor"][0] + it["half"][0] + 2 for it, x, _y, _t, _b in placed)
+
+
+def test_where_names_cross_the_more_important_one_is_on_top():
+    from display.modules import maplabels
+    iss = {"text": "ISS", "anchor": (100, 50), "half": (2, 2), "pos": "right", "prio": 0, "rgb": (255, 210, 122)}
+    sat = {"text": "STARLINK-1008", "anchor": (98, 51), "half": (1, 1), "pos": "right", "prio": 6, "fixed": True,
+           "optional": True, "rgb": (90, 90, 200)}
+    alone = np.zeros((120, 448, 3), np.uint8)
+    maplabels.draw(alone, maplabels.place([iss], [], 448, 120))
+    both = np.zeros((120, 448, 3), np.uint8)
+    placed = maplabels.place([sat, iss], [], 448, 120)
+    assert len(placed) == 2
+    maplabels.draw(both, placed)
+    ink = (alone == (255, 210, 122)).all(axis=2)
+    assert ink.sum() > 10 and (both[ink] == (255, 210, 122)).all()          # every pixel of the ISS's name still there
+    assert (both == (90, 90, 200)).all(axis=2).any()                         # (and the satellite's round it)

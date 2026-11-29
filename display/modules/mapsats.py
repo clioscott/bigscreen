@@ -741,6 +741,7 @@ def draw(img, v, left, t, mapset, data_dir, iss_pos, iss_xy, paths, label_items,
                     label_items.append({"text": (flag_char(own[i]) if own and i < len(own) else fl) + text,
                                         "anchor": (x, y),
                                         "half": (hw_, hh_), "pos": lab.get("pos", "auto"), "prio": 6,
+                                        "fixed": lab.get("pos", "auto") != "auto",   # (a place of its own: kept)
                                         "rgb": rgb if st.get("label") else lab_rgb, "edge": lab.get("edge", "outline"),
                                         "optional": True})
     return counts
