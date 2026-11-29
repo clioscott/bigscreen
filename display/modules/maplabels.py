@@ -11,7 +11,12 @@ your own for that object (by its usual name).
 
 Auto puts each label where it covers the least: the other labels, the icons, the panels and the caption, and the
 edges of the map. Labels are placed in order of importance (the ISS first), so the busiest places keep the ones
-that matter."""
+that matter.
+
+A satellite layer's names with a place of their own (right, say) stay exactly there (``fixed``): on that side of
+every satellite whatever's in the way, over each other where they're close, off the edge of the map where the
+satellite is at it, and never left out. Names that hop from side to side as things move can't be followed; one that
+stays put can."""
 
 from __future__ import annotations
 
@@ -76,6 +81,12 @@ def place(items, obstacles, w, h):
         X, Y = it["anchor"]
         hw, hh = it.get("half", (2, 2))
         cands = _candidates(int(X), int(Y), hw, hh, bw, it.get("pos", "auto"), it.get("pad"))
+        if it.get("fixed") and it.get("pos", "auto") != "auto":       # there, whatever's in the way
+            x, y = cands[0]
+            placed.append((it, int(x), int(y), text, bw))
+            taken[n] = (x - 1, y, x + bw + 1, y + LH)
+            n += 1
+            continue
         if it.get("pos", "auto") != "auto":                     # a fixed place, or the other side if it's off the
             fits = [(x, y) for x, y in cands if x - 1 >= 0 and x + bw + 1 <= w and y >= 0 and y + LH <= h]
             x, y = fits[0] if fits else cands[0]                # map; kept on the map either way
