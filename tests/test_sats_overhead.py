@@ -719,3 +719,19 @@ def test_satellite_names_with_a_place_of_their_own_stay_there_whatever(tmp_path)
     assert img.any()
     items, placed = names("auto")
     assert len(placed) < 4 or any(x != it["anchor"][0] + it["half"][0] + 2 for it, x, _y, _t, _b in placed)
+
+
+def test_where_names_cross_the_more_important_one_is_on_top():
+    from display.modules import maplabels
+    iss = {"text": "ISS", "anchor": (100, 50), "half": (2, 2), "pos": "right", "prio": 0, "rgb": (255, 210, 122)}
+    sat = {"text": "STARLINK-1008", "anchor": (98, 51), "half": (1, 1), "pos": "right", "prio": 6, "fixed": True,
+           "optional": True, "rgb": (90, 90, 200)}
+    alone = np.zeros((120, 448, 3), np.uint8)
+    maplabels.draw(alone, maplabels.place([iss], [], 448, 120))
+    both = np.zeros((120, 448, 3), np.uint8)
+    placed = maplabels.place([sat, iss], [], 448, 120)
+    assert len(placed) == 2
+    maplabels.draw(both, placed)
+    ink = (alone == (255, 210, 122)).all(axis=2)
+    assert ink.sum() > 10 and (both[ink] == (255, 210, 122)).all()          # every pixel of the ISS's name still there
+    assert (both == (90, 90, 200)).all(axis=2).any()                         # (and the satellite's round it)

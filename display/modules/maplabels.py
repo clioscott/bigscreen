@@ -117,7 +117,8 @@ def _overlaps(boxes, others):
 def draw(img, placed):
     from display.modules.mappanels import draw_text, draw_text_outlined
     h, w = img.shape[:2]
-    for it, x, y, text, bw in placed:
+    for it, x, y, text, bw in reversed(placed):             # (the least important first: where a satellite's name
+        #                                                     kept in its place crosses the ISS's, the ISS's shows)
         edge = it.get("edge", "outline")
         if edge == "outline":
             draw_text_outlined(img, x, y + 1, text, it["rgb"])
