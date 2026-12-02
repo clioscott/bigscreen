@@ -39,6 +39,8 @@ JP_PLACES = {"tokyo": "13", "shinjuku": "13", "shibuya": "13", "minato": "13", "
              "osaka": "27", "yokohama": "14", "kawasaki": "14", "kanagawa": "14", "sapporo": "01", "hokkaido": "01",
              "fukuoka": "40", "saitama": "11", "kyoto": "26", "nagoya": "23", "okinawa": "47", "naha": "47",
              "motobu": "47"}
+# US cities named without their state, and the state
+US_PLACES = {"new york city": "NY", "new york": "NY", "nyc": "NY", "manhattan": "NY", "brooklyn": "NY"}
 TOKYO_WARDS = (35.52, 35.83, 139.56, 139.93)      # lat0, lat1, lon0, lon1: the 23 wards, roughly
 KNOWN_COUNTRIES = set(COUNTRY_NAMES.values()) | set(COUNTRY_TZ.values()) | {"ca", "us"}
 
@@ -56,6 +58,7 @@ def locate(cam: dict) -> tuple[str, str]:
     tz = str(cam.get("tz") or "")
     place = str(cam.get("place") or "")
     tail = place.rsplit(",", 1)[1].strip() if "," in place else ""
+    us_city = US_PLACES.get(place.split(",")[0].strip().lower(), "")     # "New York City": New York state
     if not country:
         if tail.lower() in COUNTRY_NAMES:
             country = COUNTRY_NAMES[tail.lower()]
@@ -65,6 +68,8 @@ def locate(cam: dict) -> tuple[str, str]:
             country, region = "us", region or tail.upper()
         elif len(tail) == 2 and tail.lower() in KNOWN_COUNTRIES:   # "Berlin, DE"
             country = tail.lower()
+        elif us_city and not tail and (not tz or _us_zone(tz)):
+            country = "us"
         elif tz in CA_TZ:
             country = "ca"
         elif _us_zone(tz):
@@ -79,7 +84,7 @@ def locate(cam: dict) -> tuple[str, str]:
         elif country == "ca":
             region = CA_TZ.get(tz, "")
         elif country == "us":
-            region = US_TZ.get(tz, "")
+            region = (us_city if not tail else "") or US_TZ.get(tz, "")
         elif country == "jp":
             low = place.lower()
             region = next((p for name, p in JP_PLACES.items() if name in low), "")

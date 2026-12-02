@@ -30,6 +30,9 @@ from display.modules import webcam_caption as cap
     ({"place": "Sapporo", "tz": "Asia/Tokyo", "region": "1"}, ("jp", "01")),          # prefectures are two digits
     ({"place": "Naha, Okinawa", "tz": "Asia/Tokyo"}, ("jp", "47")),
     ({"place": "Motobu", "tz": "Asia/Tokyo"}, ("jp", "47")),
+    ({"place": "New York City", "tz": "America/New_York"}, ("us", "NY")),          # a city named without its state
+    ({"place": "New York City"}, ("us", "NY")),
+    ({"place": "New York, ON", "tz": "America/Toronto"}, ("ca", "ON")),
     ({"label": "International Space Station", "space": "iss"}, ("", "")),
     ({"place": "", "tz": ""}, ("", "")),
 ])
