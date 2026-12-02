@@ -28,6 +28,11 @@ from display.modules import webcam_caption as cap
     ({"place": "Lima, PE", "tz": "America/Lima"}, ("", "")),                         # not Prince Edward Island
     ({"place": "Indianapolis, IN", "tz": "America/Indiana/Indianapolis"}, ("us", "IN")),
     ({"place": "Sapporo", "tz": "Asia/Tokyo", "region": "1"}, ("jp", "01")),          # prefectures are two digits
+    ({"place": "Naha, Okinawa", "tz": "Asia/Tokyo"}, ("jp", "47")),
+    ({"place": "Motobu", "tz": "Asia/Tokyo"}, ("jp", "47")),
+    ({"place": "New York City", "tz": "America/New_York"}, ("us", "NY")),          # a city named without its state
+    ({"place": "New York City"}, ("us", "NY")),
+    ({"place": "New York, ON", "tz": "America/Toronto"}, ("ca", "ON")),
     ({"label": "International Space Station", "space": "iss"}, ("", "")),
     ({"place": "", "tz": ""}, ("", "")),
 ])
@@ -86,16 +91,18 @@ def test_automatic_flags(cam, want):
 
 @pytest.fixture
 def flag_set(tmp_path, monkeypatch):
-    """Two flags: a 23 px country (solid red, 30 wide) and an 18 px province (solid blue, 26 wide)."""
+    """Two flags: a country (solid red, 28 wide at 18 px) and a province (solid blue, 26 wide at 18 px)."""
     def png(name, w, h, rgb):
         a = np.zeros((h, w, 4), np.uint8)
         a[..., :3], a[..., 3] = rgb, 255
         Image.fromarray(a).save(tmp_path / name)
-    png("ca_23.png", 30, 23, (255, 0, 0))
+    png("ca_18.png", 28, 18, (255, 0, 0))
+    png("ca_23.png", 30, 23, (200, 0, 0))
     png("ca-on_18.png", 26, 18, (0, 0, 255))
     png("ca-on_23.png", 32, 23, (0, 0, 200))
     (tmp_path / "index.json").write_text(json.dumps({"version": 1, "flags": {
-        "ca": {"name": "Canada", "group": "country", "country": "ca", "region": "", "default": 23, "files": {"23": "ca_23.png"}},
+        "ca": {"name": "Canada", "group": "country", "country": "ca", "region": "", "default": 23,
+               "files": {"18": "ca_18.png", "23": "ca_23.png"}},
         "ca-on": {"name": "Ontario", "group": "province", "country": "ca", "region": "ON", "default": 18,
                   "files": {"18": "ca-on_18.png", "23": "ca-on_23.png"}}}}))
     monkeypatch.setattr(cf, "FLAG_DIRS", [str(tmp_path)])
@@ -115,7 +122,7 @@ def _draw(overlay, cam=None):
     from display.gfx import Canvas
     c = Canvas(448, 192)
     c.buf[:] = 60
-    # solid, so the colours are exact; Canada and Ontario at their own sizes in the top left unless a test says
+    # solid, so the colours are exact; Canada and Ontario in the top left ("auto", an old setting: 18 px) unless a test says
     # otherwise ("ids": None: the automatic ones)
     overlay = {**overlay, "flags": {"opacity": 1, "ids": ["ca", "ca-on"], "size": "auto", "corner": "tl",
                                     **overlay.get("flags", {})}}
@@ -147,8 +154,9 @@ def test_a_webcam_with_no_flag_settings_gets_the_bottom_right():
 def test_automatic_flags_sit_on_the_caption(flag_set):
     buf, box = _draw({"corner": "bl", "flags": {"corner": "auto"}})
     red, blue = _where(buf, (255, 0, 0)), _where(buf, (0, 0, 255))
-    assert red and blue                                     # Canada at 23 px, Ontario at 18 px
-    assert red[1] - red[0] == 22 and blue[1] - blue[0] == 17
+    assert red and blue                                     # both at 18 px: a country is no bigger (its "default": 23)
+    assert red[1] - red[0] == 17 and blue[1] - blue[0] == 17
+    assert _where(buf, (200, 0, 0)) is None
     assert red[1] == blue[1]                                # bottoms lined up
     assert red[2] < blue[2]                                 # country first
     capt = _where(buf, (255, 255, 255))                     # the caption's text, below the flags

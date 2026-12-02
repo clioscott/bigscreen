@@ -557,7 +557,7 @@ const G_FLAGS = ["corner", "size", "opacity"];
 const G_FLAG_POSITIONS = [{ value: "tl", label: "Top left" }, { value: "auto", label: "On the caption" },
   { value: "left", label: "Left of caption" }, { value: "right", label: "Right of caption" }, { value: "tc", label: "Top" },
   { value: "tr", label: "Top right" }, { value: "bl", label: "Bottom left" }, { value: "bc", label: "Bottom" }, { value: "br", label: "Bottom right" }];
-const G_FLAG_SIZES = [{ value: "auto", label: "Auto" }, { value: 18, label: "18 px" }, { value: 23, label: "23 px" }];
+const G_FLAG_SIZES = [{ value: 18, label: "18 px" }, { value: 23, label: "23 px" }];
 const G_UP_TO = [{ value: 1080, label: "Up to 1080p" }, { value: 1440, label: "Up to 1440p" }, { value: 2160, label: "Up to 4K" }];
 const globalOf = () => store.draft.modules.webcams?.global || {};
 // does this webcam take the group from the settings for every webcam (they're on, and it doesn't keep its own)?
@@ -654,7 +654,7 @@ const GlobalSettings = {
           <Field label="Show flags"><Toggle v-model="g.flags.show"/></Field>
           <template v-if="g.flags.show">
             <Field label="Position"><Seg v-model="g.flags.corner" :options="G_FLAG_POSITIONS"/></Field>
-            <Field label="Size"><Seg v-model="g.flags.size" :options="G_FLAG_SIZES"/></Field>
+            <Field label="Size"><Seg :modelValue="g.flags.size === 23 ? 23 : 18" @update:modelValue="v => g.flags.size = v" :options="G_FLAG_SIZES"/></Field>
             <Field label="Strength"><div style="width:150px"><Slider v-model="g.flags.opacity" :min="0.1" :max="1" :step="0.05" :format="pct"/></div></Field>
           </template>
         </div>
@@ -1341,7 +1341,7 @@ const WebcamEditor = {
     const FLAG_POSITIONS = [{ value: "tl", label: "Top left" }, { value: "auto", label: "On the caption" },
       { value: "left", label: "Left of caption" }, { value: "right", label: "Right of caption" }, { value: "tc", label: "Top" },
       { value: "tr", label: "Top right" }, { value: "bl", label: "Bottom left" }, { value: "bc", label: "Bottom" }, { value: "br", label: "Bottom right" }];
-    const FLAG_SIZES = [{ value: "auto", label: "Auto" }, { value: 18, label: "18 px" }, { value: 23, label: "23 px" }];
+    const FLAG_SIZES = [{ value: 18, label: "18 px" }, { value: 23, label: "23 px" }];
     const flagQ = ref("");
     const flagGroup = ref("all");
     const flagById = computed(() => Object.fromEntries((flagSet.value?.flags || []).map((f) => [f.id, f])));
@@ -1943,8 +1943,8 @@ const WebcamEditor = {
                 <Field label="Position" hint="On the caption: above it in a bottom corner, below it in a top one (above the Japanese caption, if it's there). Left / right of caption: beside it, lined up with its outer edge (above / below it when there's no room on that side)">
                   <Seg :modelValue="fl.corner || 'br'" @update:modelValue="v => fl.corner = v" :options="FLAG_POSITIONS"/></Field>
                 <div class="row" style="gap:16px; align-items:flex-start">
-                  <Field label="Size" hint="Auto: countries at 23 px, the rest at 18 px">
-                    <Seg :modelValue="fl.size ?? 18" @update:modelValue="v => fl.size = v" :options="FLAG_SIZES"/></Field>
+                  <Field label="Size" hint="Every flag in the row is this size">
+                    <Seg :modelValue="fl.size === 23 ? 23 : 18" @update:modelValue="v => fl.size = v" :options="FLAG_SIZES"/></Field>
                   <Field label="Opacity" hint="Lower lets the video show through"><div style="width:150px">
                     <Slider :modelValue="fl.opacity ?? 0.5" @update:modelValue="v => fl.opacity = v" :min="0.1" :max="1" :step="0.05" :format="v => Math.round(v * 100) + '%'"/></div></Field>
                 </div>
