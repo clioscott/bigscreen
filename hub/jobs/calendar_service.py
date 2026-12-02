@@ -8,9 +8,18 @@ import datetime
 from googleapiclient.discovery import build
 from google.auth.transport.requests import Request
 
+def blocked_words(title, words):
+    """Every blocked word found in an event title (any case, anywhere in it); empty = keep the event.
+    Blank entries are skipped: an empty string is "in" every title and would hide the lot."""
+    low = (title or "").lower()
+    return [w for w in words or [] if isinstance(w, str) and w.strip() and w.strip().lower() in low]
+
+
 class CalendarService:
     def __init__(self, config):
         self.config = config
+        self.blocked = {}
+        self.hidden = 0
         self.creds = None
         self.service = None
         self.color_map = {}  # Map event colorId to RGB tuple
@@ -211,7 +220,11 @@ class CalendarService:
         processed = []
         ep = self.config.get("modules", {}).get("calendar", {}).get("event_processing", {})
         rules = ep.get("title_replacements", [])
-        exclusions = ep.get("exclude_events_containing", [])
+        exclusions = ep.get("exclude_events_containing", []) or []
+        # blocked word -> events it matched in this fetch (0 included, so the panel can tell
+        # "hid nothing" from "not fetched yet"; an event counts under every word it contains)
+        self.blocked = {w: 0 for w in exclusions if isinstance(w, str) and w.strip()}
+        self.hidden = 0
         # New: title-keyword color rules. Each rule is {match_pattern, color: [r,g,b]}.
         # First match wins. Applied AFTER Google's colorId logic so it overrides.
         # We pre-compile regexes once per fetch to skip bad ones quickly.
@@ -291,12 +304,13 @@ class CalendarService:
 
             title = e.get('summary', 'No Title')
 
-            should_exclude = False
-            for exclude_str in exclusions:
-                if exclude_str.lower() in title.lower():
-                    should_exclude = True
-                    break
-            if should_exclude:
+            # Blocked words (the panel's Calendar page): an event whose title contains one is
+            # dropped here, so nothing downstream (calendar, client calls, rules) ever sees it.
+            hits = blocked_words(title, exclusions)
+            if hits:
+                for w in hits:
+                    self.blocked[w] += 1
+                self.hidden += 1
                 continue
             
             for rule in rules:

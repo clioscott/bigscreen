@@ -2308,6 +2308,13 @@ def _save_icon(data, path):
     img.save(path, "PNG")
 
 
+# --- calendar ----------------------------------------------------------------
+@app.get("/api/calendar/blocked")
+def calendar_blocked():
+    """{"ts", "words": {word: events hidden}} from the last calendar fetch."""
+    return read_json(paths.CACHE_DIR / "calendar_blocked.json", {}) or {}
+
+
 # --- headlines ---------------------------------------------------------------
 @app.get("/api/headlines/data")
 def headlines_data():
