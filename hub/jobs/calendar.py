@@ -25,7 +25,7 @@ def run(cfg):
     # How many events each blocked word hid (counts only, no titles), for the panel's Calendar page.
     atomic_write_json(paths.CACHE_DIR / "calendar_blocked.json", {"ts": time.time(), "words": service.blocked})
     colored = sum(1 for e in events if e.get("colorId") is not None)
-    hidden = sum(service.blocked.values())
+    hidden = service.hidden
     return {"ok": True, "message": f"{len(events)} events ({colored} with custom colour"
                                    + (f", {hidden} hidden by blocked words)" if hidden else ")"),
             "files": ["calendar.json"]}

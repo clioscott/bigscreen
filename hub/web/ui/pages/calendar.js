@@ -1,4 +1,4 @@
-import { ref, computed, onMounted, onBeforeUnmount } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { store, api, seed, same, toast, ago } from "../core.js";
 
 const PATH = ["modules", "calendar", "event_processing", "exclude_events_containing"];
@@ -16,11 +16,13 @@ export const Calendar = {
 
     const savedWords = computed(() => PATH.reduce((o, k) => (o == null ? o : o[k]), store.saved) || []);
     const unsaved = computed(() => !same(words.value, savedWords.value));
-    const count = (w) => (savedWords.value.includes(w) ? hidden.value.words?.[w] ?? 0 : null);
+    // a number once the word has been through a fetch; "new" until saved, "…" until that fetch lands
+    const count = (w) => (!savedWords.value.includes(w) ? "new" : hidden.value.words?.[w] ?? "…");
+    watch(() => store.saved?.revision, () => { for (const ms of [3000, 8000]) setTimeout(load, ms); });
     const add = () => {
       const w = entry.value.trim();
       if (!w) return;
-      if (words.value.some((x) => x.trim().toLowerCase() === w.toLowerCase())) { toast(`“${w}” is already blocked`, "bad"); return; }
+      if (words.value.some((x) => String(x).trim().toLowerCase() === w.toLowerCase())) { toast(`“${w}” is already blocked`, "bad"); return; }
       words.value.push(w);
       entry.value = "";
     };
@@ -39,9 +41,9 @@ export const Calendar = {
           <button class="btn" :disabled="!entry.trim()" @click="add"><Icon name="Plus" :size="15"/>Block</button>
         </div>
         <div class="chips" v-if="words.length">
-          <span class="chip" v-for="(w, i) in words" :key="w">{{ w }}
-            <span class="faint mono" v-if="count(w) !== null" :title="count(w) + ' events hidden at the last fetch'">{{ count(w) }}</span>
-            <span class="faint" v-else>new</span>
+          <span class="chip" v-for="(w, i) in words" :key="i + ':' + w">{{ w }}
+            <span class="faint mono" v-if="typeof count(w) === 'number'" :title="count(w) + ' events hidden at the last fetch'">{{ count(w) }}</span>
+            <span class="faint" v-else>{{ count(w) }}</span>
             <button @click="words.splice(i, 1)" title="Stop blocking this"><Icon name="X" :size="13"/></button></span>
         </div>
         <div class="faint" v-else>Nothing is blocked.</div>
