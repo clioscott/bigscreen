@@ -1653,14 +1653,14 @@ def _flag_sizes(e):
 
 @app.get("/api/flags/img/{fid}/{size}")
 def flags_img(fid: str, size: str):
-    """A flag's PNG at 18 or 23 px (its other size when that one is missing; "auto": its own default)."""
+    """A flag's PNG at 18 or 23 px (its other size when that one is missing; "auto": 18, as on the wall)."""
     if not re.fullmatch(r"[a-z0-9-]{2,40}", fid) or size not in ("18", "23", "auto"):
         raise HTTPException(404)
     e = _caption_flags.index().get(fid)
     if not e:
         raise HTTPException(404)
     files = e.get("files") or {}
-    want = str(e.get("default") or 18) if size == "auto" else size
+    want = "18" if size == "auto" else size
     base = os.path.dirname(_caption_flags._index["path"] or "")
     for s in [want] + [x for x in ("18", "23") if x != want]:
         fn = files.get(s)

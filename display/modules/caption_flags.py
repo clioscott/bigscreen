@@ -4,7 +4,8 @@ or beside it. Only at full width and above the clock (FLAG_SIZES_ON_WALL): never
 The flag set itself isn't in the repo (it includes artwork whose licence doesn't allow publishing it): it lives in the
 hub's runtime data, ``<data>/flags/`` (synced to the Pi like the other data), as ``index.json`` and one PNG per flag
 per size, ``<id>_<size>.png``. index.json: {"version": 1, "flags": {id: {name, group, country, region, default,
-files: {"18": file, "23": file}}}}. Countries are drawn at 23 px by default and everything else at 18 px.
+files: {"18": file, "23": file}}}}. Every flag in a row is the same size: 18 px unless the webcam asks for 23 (an
+entry's ``default`` is no longer read, so a country is no bigger than the flags beside it).
 
 ``overlay.flags`` in a webcam's config (DEFAULT_FLAGS fills the gaps):
     on       show flags
@@ -15,7 +16,7 @@ files: {"18": file, "23": file}}}}. Countries are drawn at 23 px by default and 
              right against the caption: above it in a bottom corner, below it in a top one, lined up with its outer
              edge. left / right: beside the caption (and its weather icon), lined up with the caption's outer edge
              (bottoms together in a bottom corner, tops in a top one); with no room on that side, above / below it
-    size     18 (default) | 23 | auto (each flag's own default: countries 23, the rest 18)
+    size     18 (default) | 23, the same for every flag ("auto", from older settings, is 18)
     opacity  0.1-1: how solid the flags are (the video shows through the rest); their outline fades with them
 """
 
@@ -84,13 +85,13 @@ def ids_for(cam: dict, ov: dict) -> list[str]:
 
 
 def image(fid: str, size) -> np.ndarray | None:
-    """The flag as an (h, w, 4) uint8 array at ``size`` (18, 23, or "auto": its own default), the other size when that
-    one is missing; None when it can't be loaded."""
+    """The flag as an (h, w, 4) uint8 array at ``size`` (18 or 23; anything else, like the old "auto", is 18), the
+    other size when that one is missing; None when it can't be loaded."""
     e = index().get(fid)
     if not e:
         return None
     files = e.get("files") or {}
-    want = int(e.get("default") or 18) if size not in SIZES else int(size)
+    want = int(size) if size in SIZES else DEFAULT_FLAGS["size"]
     order = [str(want)] + [str(s) for s in SIZES if s != want]
     for s in order:
         fn = files.get(s)
@@ -168,7 +169,7 @@ def draw(zc, anchor, w, h, ov, ids, box, place, main=None, beside=None):
     except (TypeError, ValueError):
         fop = DEFAULT_FLAGS["opacity"]
     x = bx
-    for a in imgs:                                         # bottoms lined up: a 23 px country beside 18 px regions
+    for a in imgs:                                         # bottoms lined up (a flag that only exists at the other size)
         fh, fw = a.shape[:2]
         y = by + rh - 2 - fh
         for ex, ey, ew, eh in ((x, y, fw + 2, 1), (x, y + fh + 1, fw + 2, 1), (x, y + 1, 1, fh), (x + fw + 1, y + 1, 1, fh)):
