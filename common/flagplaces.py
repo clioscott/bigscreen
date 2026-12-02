@@ -37,7 +37,7 @@ COUNTRY_NAMES = {"canada": "ca", "usa": "us", "united states": "us", "japan": "j
 # Japanese places named in the place text, and their prefectures
 JP_PLACES = {"tokyo": "13", "shinjuku": "13", "shibuya": "13", "minato": "13", "chiyoda": "13", "koto": "13",
              "osaka": "27", "yokohama": "14", "kawasaki": "14", "kanagawa": "14", "sapporo": "01", "hokkaido": "01",
-             "fukuoka": "40", "saitama": "11", "kyoto": "26", "nagoya": "23"}
+             "fukuoka": "40", "saitama": "11", "kyoto": "26", "nagoya": "23", "okinawa": "47", "naha": "47"}
 TOKYO_WARDS = (35.52, 35.83, 139.56, 139.93)      # lat0, lat1, lon0, lon1: the 23 wards, roughly
 KNOWN_COUNTRIES = set(COUNTRY_NAMES.values()) | set(COUNTRY_TZ.values()) | {"ca", "us"}
 
