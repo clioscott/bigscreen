@@ -6,6 +6,7 @@ import { Overview } from "./pages/overview.js";
 import { Rotation } from "./pages/rotation.js";
 import { Ticker } from "./pages/ticker.js";
 import { Headlines } from "./pages/headlines.js";
+import { Calendar } from "./pages/calendar.js";
 import { Maps, MapEditor } from "./pages/maps.js";
 import { Areas, AreaEditor } from "./pages/areas.js";
 import { Colours } from "./pages/colours.js";
@@ -28,6 +29,7 @@ const NAV = [
   { sep: true },
   { id: "ticker", label: "Stock ticker", icon: "TrendingUp" },
   { id: "headlines", label: "Headlines", icon: "Newspaper" },
+  { id: "calendar", label: "Calendar", icon: "CalendarDays" },
   { id: "maps", label: "Weather maps", icon: "Radar" },
   { id: "webcams", label: "Webcams", icon: "Video" },
   { id: "iss-map", label: "Space Map", icon: "Orbit" },
@@ -52,7 +54,7 @@ const NAV = [
 ];
 
 const App = {
-  components: { ...common, PlayingBar, Overview, Rotation, Ticker, Headlines, Maps, MapEditor, Areas, AreaEditor, Colours, DisplaySettings, System, Consoles, Alerts, Quake, Fonts, Naad, Roads, Quakes, Tsunami, Wildfire, Webcams, SpaceMap, SatsOverhead, Bridges, Timezones, Clarity },
+  components: { ...common, PlayingBar, Overview, Rotation, Ticker, Headlines, Maps, MapEditor, Areas, AreaEditor, Colours, DisplaySettings, System, Consoles, Alerts, Quake, Fonts, Naad, Roads, Quakes, Tsunami, Wildfire, Webcams, SpaceMap, SatsOverhead, Bridges, Timezones, Clarity, Calendar },
   setup() {
     const ready = ref(false);
     const err = ref("");
@@ -71,7 +73,7 @@ const App = {
       if (r === "areas" && store.route.params[0]) return "AreaEditor";
       return { overview: "Overview", rotation: "Rotation", ticker: "Ticker", headlines: "Headlines", maps: "Maps", areas: "Areas",
         colours: "Colours", display: "DisplaySettings", system: "System", consoles: "Consoles", alerts: "Alerts", quake: "Quake", fonts: "Fonts",
-        naad: "Naad", roads: "Roads", quakes: "Quakes", tsunami: "Tsunami", wildfire: "Wildfire", webcams: "Webcams", "iss-map": "SpaceMap", "sats-overhead": "SatsOverhead", bridges: "Bridges", timezones: "Timezones", clarity: "Clarity" }[r] || "Overview";
+        naad: "Naad", roads: "Roads", quakes: "Quakes", tsunami: "Tsunami", wildfire: "Wildfire", webcams: "Webcams", "iss-map": "SpaceMap", "sats-overhead": "SatsOverhead", bridges: "Bridges", timezones: "Timezones", clarity: "Clarity", calendar: "Calendar" }[r] || "Overview";
     });
     const feedsBad = computed(() => Object.values(store.status?.jobs || {}).filter((j) => ["stale", "failing"].includes(j.health)).length);
     const disp = computed(() => store.display?.status);

@@ -48,6 +48,7 @@ export const SECTIONS = [
   ["Rotation", ["modules", "layout_cycle"]],
   ["Ticker", ["modules", "finance"]],
   ["Headlines", ["modules", "headlines"]],
+  ["Calendar", ["modules", "calendar"]],
   ["Weather maps", ["modules", "weather_maps"]],
   ["Webcams", ["modules", "webcams"]],
   ["Bridges now", ["modules", "bridges"]],

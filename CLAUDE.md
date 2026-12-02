@@ -29,6 +29,8 @@ happens on a separate server; the Pi only renders. Research and history: `RESEAR
   never make a job a long-lived loop (v1's finance worker leaked to 8.7 GB that way).
 - Job health → `status.json` → the control panel's Overview (also shows the deployed commit). A job is "stale" after 3 missed intervals, and
   "degraded" when its summary has a non-empty `degraded` (it ran, but part of it failed: feeds, symbols, tracks).
+- Calendar blocked words: `modules.calendar.event_processing.exclude_events_containing` (panel's Calendar page).
+  The calendar job drops any event whose title contains one, so the Pi never sees it.
 - Service: `bigscreen-hub` (system unit, user scott). `sudo systemctl restart bigscreen-hub` is passwordless.
   The server exists for the wall: the unit gives the hub no memory cap, keeps the hub's own memory out of swap
   (`MemorySwapMax=0`) and gives it 10× the default CPU/IO weight. Don't cap its memory again: a 1 GB `MemoryMax`
