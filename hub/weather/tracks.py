@@ -7,12 +7,15 @@ Config: modules.weather_maps
     tracks: {id: {label, enabled, area, size: "half"|"full", kind: "loop"|"accumulation",
                   basemap: {source, brightness, contrast, saturation, water, land},
                   layers: [...], window_min | window_hours, step_min, refresh_min,
-                  fps, hold_last_sec, loops, timestamp, legend}}
+                  fps, hold_last_sec, loops, timestamp, legend,
+                  radar_sites: {enabled, dim}}}      (radar maps: coverage shading + site markers, radarsites.py)
     palettes: {name: [[threshold, "#rrggbb"], ...]}   (overrides hub/weather/radar.py PALETTES)
 
 Frame order (loops): basemap → highways → wms imagery (GOES etc.) → coastlines/boundaries/rivers → radar.
 Imagery sits under the map lines (clouds would hide them otherwise); live radar sits on top of everything.
 Totals (accumulation/forecast) go under the coastlines/boundaries, so a wide swath of rain stays placeable.
+With radar_sites on, the map outside the radars' coverage is darkened before any data is drawn and the site
+markers go on last, above the rain.
 
 Loop layers (wms layers drawn in order; radar layers always last):
     {"type": "wms", "layer": "GOES-West_1km_DayVis-NightIR", "style": "", "opacity": 1, "scale": 2,
@@ -35,7 +38,7 @@ from PIL import Image
 
 from hub import paths
 from hub.util import atomic_write_json
-from hub.weather import carto, forecast, radar, wms
+from hub.weather import carto, forecast, radar, radarsites, wms
 from hub.weather.geo import View, alpha_over, render_basemap, shade_day_night
 
 ANIM_DIR = paths.DATA_DIR / "anim"
@@ -101,6 +104,27 @@ def _basemap_for(base, view, track, t, under=None):
     return alpha_over(base, under) if under is not None and under[..., 3].any() else base
 
 
+def _radar_sites(track, view, log=print):
+    """(coverage mask, dim, marker layer) for a track with radar_sites on, else None.
+
+    The coverage is GeoMet's newest (one small request per 6-min step, cached with the other WMS frames) and is
+    used for every frame of the loop; without it, each site's nominal range stands in."""
+    rs = track.get("radar_sites") or {}
+    if not rs.get("enabled"):
+        return None
+    cov = None
+    try:
+        times = wms.layer_times(radarsites.COVERAGE[0])
+        cov = radarsites.coverage_from_wms(_wms_frame(radarsites.COVERAGE[0], view, times[-1] if times else None,
+                                                      radarsites.COVERAGE[1], 2))
+    except Exception as e:
+        log(f"  radar coverage: {type(e).__name__}: {e}")
+    if cov is None or not cov.any():                    # GeoMet down, or an empty answer: don't black the map out
+        cov = radarsites.nominal_coverage(view)
+    dim = min(1.0, max(0.0, float(rs.get("dim", radarsites.DIM))))
+    return cov, dim, radarsites.markers(view)
+
+
 def _legend_spec(pals, live=False):
     """Dual rain/snow legend: rates for live precipitation, totals for accumulated."""
     scales = ((("rain_rate", "Rain", "mm/h"), ("snow_rate", "Snow", "cm/h")) if live else
@@ -140,6 +164,9 @@ def render_track(tid, track, cfg, log=print):
     now = datetime.now(timezone.utc)
     kind = track.get("kind", "loop")
     frames, times = [], []
+    uses_radar = kind == "accumulation" or (kind == "loop" and any(l.get("type") == "radar"
+                                                                   for l in track.get("layers") or []))
+    sites = _radar_sites(track, view, log) if uses_radar else None
 
     if kind == "accumulation":
         hours = float(track.get("window_hours", 24))
@@ -152,9 +179,14 @@ def render_track(tid, track, cfg, log=print):
             if t in show:
                 layer = radar.accumulation_layer(rain_mm, snow_cm, wm.get("palettes"),
                                                  float(track.get("snow_on_top_cm", 0.5)))
-                img = alpha_over(_basemap_for(base, view, track, t, under), layer)
+                img = _basemap_for(base, view, track, t, under)
+                if sites:
+                    img = radarsites.shade(img, sites[0], sites[1])
+                img = alpha_over(img, layer)
                 if overlay is not None:                       # map lines over the totals, so heavy
                     img = alpha_over(img, overlay)            # rain can't hide where it fell
+                if sites:
+                    img = alpha_over(img, sites[2])
                 frames.append(img)
                 times.append(t)
         coverage = f"{(arch[-1] - arch[0]).total_seconds() / 3600:.1f} of {hours:g} h archived"
@@ -246,7 +278,10 @@ def render_track(tid, track, cfg, log=print):
                     missing = missing or l is driver
             if missing:
                 continue
-            # Order: basemap, highways, satellite/forecast imagery, coastlines & boundaries, radar.
+            # Order: basemap, highways, satellite/forecast imagery, coverage shading, coastlines & boundaries,
+            # radar, lightning, site markers.
+            if sites:
+                img = radarsites.shade(img, sites[0], sites[1])
             if overlay is not None:
                 img = alpha_over(img, overlay)
             for rl in radar_layers:
@@ -259,6 +294,8 @@ def render_track(tid, track, cfg, log=print):
                                                                     track.get("lightning_colour", "#ffee33")))
                     except Exception as e:
                         log(f"  {tid}: lightning @ {lc[-1]}: {e}")
+            if sites:
+                img = alpha_over(img, sites[2])
             frames.append(img)
             kept.append(t)
         times = kept

@@ -133,7 +133,9 @@ once (`hold: false`), so the rotation resumes by itself.
 - `hub/weather/`: `geo.py` (areas = centre + km/px → mercator view; XYZ tile basemaps), `carto.py`
   (scale-aware coastlines from a land/water mask, per-scale data sources, pixel-grid simplification,
   land-clipped boundaries), `wms.py` (GeoMet + legend → number decoders), `radar.py` (6-min archive up to 48 h,
-  TV colours, rolling totals with snow-on-top), `tracks.py` (renders packs). Job: `hub/jobs/maps.py` (every 3 min).
+  TV colours, rolling totals with snow-on-top), `radarsites.py` (per-track `radar_sites.enabled`: darkens the map
+  outside ECCC's live radar coverage and marks each radar site; sites in `radar_sites.json`), `tracks.py` (renders
+  packs). Job: `hub/jobs/maps.py` (every 3 min).
 - Packs: `data/anim/<track>.bin|.json` → Pi `/dev/shm/bigscreen/anim`, played by `display/modules/weather_maps.py`.
 - Geodata lives in v1's `~/bigscreen-server/data` (override with `BIGSCREEN_GEODATA`); caches in `~/bigscreen-state/cache`.
 - Config: `modules.weather_maps.{areas,tracks,palettes}`; edited on the panel's Weather tab.
