@@ -177,7 +177,8 @@ export const MapEditor = {
                 <span class="kind"><Icon :name="l.type === 'radar' ? 'Radar' : 'Satellite'" :size="17"/></span>
                 <div class="meta stack" style="gap:8px" v-if="l.type === 'radar'"><div><b>Precipitation (Live)</b><span>Radar: rain, snow, mixed & freezing rain in TV colours</span></div>
                   <ToggleRow :modelValue="!!t.nowcast" @update:modelValue="v => t.nowcast = v" label="Nowcast" hint="Carry the loop about an hour into the future (ECCC radar extrapolation); future frames are labelled +min"/>
-                  <ToggleRow :modelValue="!!t.lightning" @update:modelValue="v => t.lightning = v" label="Lightning" hint="Flashes from the last 10 minutes of each frame, drawn in bright yellow on top"/></div>
+                  <ToggleRow :modelValue="!!t.lightning" @update:modelValue="v => t.lightning = v" label="Lightning" hint="Flashes from the last 10 minutes of each frame, drawn in bright yellow on top"/>
+                  <ToggleRow :modelValue="!!(t.radar_sites && t.radar_sites.enabled)" @update:modelValue="v => t.radar_sites = { ...(t.radar_sites || {}), enabled: v }" label="Radar coverage & sites" hint="Darkens the map where no radar reaches (Environment Canada's live coverage, so a radar that is down shows as a hole) and marks each radar: blue for Canadian, amber for US"/></div>
                 <div class="meta stack" style="gap:6px" v-else>
                   <select class="input" :value="l.layer" @change="pickWms(l, $event.target.value)">
                     <option v-for="w in catalog.wms_layers" :key="w.layer" :value="w.layer">{{ w.label }}</option></select>
@@ -194,6 +195,7 @@ export const MapEditor = {
             <div class="faint" style="font-size:12.5px" v-if="isFc">Each frame shows how much rain and snow Environment Canada's HRDPS model expects between now and that hour, in the same colours as the accumulated maps. Updated with every model run (every 6 h).</div>
             <div class="faint" style="font-size:12.5px" v-else>Each frame shows how much rain and snow has fallen since the start of the window, so heavy, lasting rain builds from green to red. Snow colours take over once a spot's snow passes the threshold below.</div>
             <Field label="Snow colours on top from"><Stepper v-model="t.snow_on_top_cm" :min="0" :max="20" :step="0.1" unit="cm"/></Field>
+            <template v-if="!isFc"><ToggleRow :modelValue="!!(t.radar_sites && t.radar_sites.enabled)" @update:modelValue="v => t.radar_sites = { ...(t.radar_sites || {}), enabled: v }" label="Radar coverage & sites" hint="Darkens the map where no radar reaches (Environment Canada's live coverage, so a radar that is down shows as a hole) and marks each radar: blue for Canadian, amber for US"/></template>
           </template>
         </div></div>
 

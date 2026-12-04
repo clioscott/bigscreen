@@ -69,6 +69,9 @@ and `assets/data`. Attribution is shown on screen where the provider asks for it
 
 - Weather, radar, alerts: [Environment and Climate Change Canada](https://eccc-msc.github.io/open-data/) — MSC
   GeoMet and Datamart, under the ECCC Data Servers End-use Licence ("ECCC" on the map panel).
+- Radar site positions (`hub/weather/radar_sites.json`): US NEXRAD from NOAA NCEI's HOMR station list (public
+  domain); ECCC's radars as listed in the "Canadian weather radar network" article on English Wikipedia
+  (coordinates only).
 - Earthquakes: [USGS](https://earthquake.usgs.gov) (public domain) and [Earthquakes Canada, NRCan](https://www.earthquakescanada.nrcan.gc.ca)
   (Open Government Licence – Canada). Live seismometer channels from the CN (Canadian National Seismograph Network)
   and UW (Pacific Northwest Seismic Network) networks via [EarthScope](https://www.earthscope.org) SeedLink.
