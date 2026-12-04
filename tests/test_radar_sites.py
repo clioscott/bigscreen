@@ -1,6 +1,9 @@
 """Radar coverage shading and site markers on the precipitation maps (hub/weather/radarsites.py)."""
 
+from datetime import datetime, timedelta, timezone
+
 import numpy as np
+import pytest
 
 from hub.weather import radarsites, tracks
 from hub.weather.geo import View
@@ -93,3 +96,92 @@ def test_an_empty_coverage_answer_does_not_black_the_map_out(monkeypatch):
     monkeypatch.setattr(tracks, "_wms_frame", lambda *a: np.zeros((134, 224, 4), np.uint8))
     cov, _, _ = tracks._radar_sites({"radar_sites": {"enabled": True}}, view)
     assert cov.any()
+
+
+def test_a_bad_dim_value_falls_back_to_the_default(monkeypatch):
+    view = View(SOUTH_BC, 224, 134)
+    monkeypatch.setattr(tracks.wms, "layer_times", lambda layer: [])
+    monkeypatch.setattr(tracks, "_wms_frame", lambda *a: np.zeros((134, 224, 4), np.uint8))
+    for bad in (None, "dark"):
+        assert tracks._radar_sites({"radar_sites": {"enabled": True, "dim": bad}}, view, lambda m: None)[1] == radarsites.DIM
+
+
+# --- through render_track -------------------------------------------------------------------------------------------
+CFG = {"layout": {}, "modules": {"weather_maps": {"areas": {"pnw": {"center": [49.2, -123.12], "km_per_px": 6.4}}}}}
+W, H = 224, 130                                   # the half zone of the default layout
+RAIN_COLOUR = (0x11, 0x8a, 0x1e)                  # 3 mm/h on the default rain palette
+
+
+@pytest.fixture
+def render(monkeypatch, tmp_path):
+    """render_track with the network and the archive stubbed: a flat grey basemap, steady 3 mm/h rain everywhere,
+    GeoMet coverage = the left half of the map. Returns frames (n, h, w, 3) for a track."""
+    t0 = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=12)
+    times = [t0, t0 + timedelta(minutes=6)]
+    rain = np.full((H, W), 3.0, np.float32)
+    rain[:, ::2] = 0                              # every other column dry, so the map shows through
+    cov = np.zeros((H, W, 4), np.uint8)
+    cov[:, : W // 2, 3] = 128
+    monkeypatch.setattr(tracks, "ANIM_DIR", tmp_path)
+    monkeypatch.setattr(tracks, "render_basemap", lambda view, style: np.full((view.h, view.w, 3), 100, np.uint8))
+    monkeypatch.setattr(tracks.carto, "render_overlay", lambda *a, **k: None)
+    monkeypatch.setattr(tracks.radar, "archive_times", lambda view: times)
+    monkeypatch.setattr(tracks.radar, "load_frame", lambda view, t, crop=None: (
+        rain, np.zeros_like(rain), np.full(rain.shape, tracks.wms.PT_NONE, np.uint8)))
+    monkeypatch.setattr(tracks.wms, "layer_times", lambda layer: times)
+    asked = []
+
+    def wms_frame(layer, view, t, style, scale):
+        asked.append(layer)
+        return cov
+
+    monkeypatch.setattr(tracks, "_wms_frame", wms_frame)
+    monkeypatch.setattr(tracks.forecast, "precip_forecast", lambda view, hours, step: [
+        (times[-1] + timedelta(hours=1), rain, np.zeros_like(rain))])
+    monkeypatch.setattr(tracks.forecast, "run_times", lambda: [times[-1]])
+    monkeypatch.setattr(tracks.forecast, "prune", lambda: None)
+
+    def go(track):
+        asked.clear()
+        res = tracks.render_track("t", {"area": "pnw", "size": "half", **track}, CFG, log=lambda m: None)
+        assert res["ok"], res
+        return np.fromfile(tmp_path / "t.bin", np.uint8).reshape(-1, H, W, 3), list(asked)
+    return go
+
+
+LOOP = {"kind": "loop", "layers": [{"type": "radar"}], "window_min": 60, "step_min": 6}
+
+
+@pytest.mark.parametrize("track", [LOOP, {"kind": "accumulation", "window_hours": 1, "step_min": 6}])
+def test_switched_off_the_frames_are_exactly_as_before(render, track):
+    plain, asked = render(track)
+    off, _ = render({**track, "radar_sites": {"enabled": False}})
+    assert (plain == off).all() and radarsites.COVERAGE[0] not in asked
+
+
+def test_a_loop_is_shaded_outside_geomets_coverage_under_the_rain_with_markers_on_top(render):
+    plain, _ = render(LOOP)
+    on, asked = render({**LOOP, "radar_sites": {"enabled": True, "dim": 0.5}})
+    assert radarsites.COVERAGE[0] in asked and len(on) == len(plain) == 2
+    marks = radarsites.markers(View(dict(SOUTH_BC), W, H))[..., 3] > 0
+    assert marks.any()
+    fr, was = on[-1], plain[-1]
+    wet = (was == RAIN_COLOUR).all(axis=2)
+    edge_col = W // 2 - 1
+    inside = np.zeros((H, W), bool)
+    inside[:, :edge_col] = True
+    outside = np.zeros((H, W), bool)
+    outside[:, W // 2:] = True
+    assert (fr[inside & ~marks] == was[inside & ~marks]).all()                  # covered: untouched
+    assert (fr[outside & ~wet & ~marks] == 50).all()                            # outside, dry: basemap at half
+    assert (fr[outside & wet & ~marks] == RAIN_COLOUR).all()                    # the rain itself is never dimmed
+    assert (fr[:, edge_col][~wet[:, edge_col] & ~marks[:, edge_col]] == radarsites.EDGE).all()
+    assert (fr[marks] != was[marks]).any(axis=1).all() and not (fr[marks] == RAIN_COLOUR).all(axis=1).any()
+
+
+def test_forecast_maps_and_loops_without_radar_never_get_it(render):
+    for track in ({"kind": "forecast", "window_hours": 2},
+                  {"kind": "loop", "layers": [{"type": "wms", "layer": "X", "time": "static"}]}):
+        plain, _ = render(track)
+        on, asked = render({**track, "radar_sites": {"enabled": True}})
+        assert (plain == on).all() and radarsites.COVERAGE[0] not in asked

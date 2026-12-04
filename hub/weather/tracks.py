@@ -14,8 +14,8 @@ Config: modules.weather_maps
 Frame order (loops): basemap → highways → wms imagery (GOES etc.) → coastlines/boundaries/rivers → radar.
 Imagery sits under the map lines (clouds would hide them otherwise); live radar sits on top of everything.
 Totals (accumulation/forecast) go under the coastlines/boundaries, so a wide swath of rain stays placeable.
-With radar_sites on, the map outside the radars' coverage is darkened before any data is drawn and the site
-markers go on last, above the rain.
+With radar_sites on, everything outside the radars' coverage (basemap and any imagery) is darkened just before
+the map lines and the rain are drawn, and the site markers go on last, above the rain.
 
 Loop layers (wms layers drawn in order; radar layers always last):
     {"type": "wms", "layer": "GOES-West_1km_DayVis-NightIR", "style": "", "opacity": 1, "scale": 2,
@@ -119,9 +119,15 @@ def _radar_sites(track, view, log=print):
                                                       radarsites.COVERAGE[1], 2))
     except Exception as e:
         log(f"  radar coverage: {type(e).__name__}: {e}")
-    if cov is None or not cov.any():                    # GeoMet down, or an empty answer: don't black the map out
+    if cov is not None and not cov.any():               # an empty answer: don't black the whole map out
+        log("  radar coverage: GeoMet's layer is empty for this view; using nominal ranges")
+        cov = None
+    if cov is None:
         cov = radarsites.nominal_coverage(view)
-    dim = min(1.0, max(0.0, float(rs.get("dim", radarsites.DIM))))
+    try:
+        dim = min(1.0, max(0.0, float(rs.get("dim", radarsites.DIM))))
+    except (TypeError, ValueError):                     # a hand-edited config: never fail the render over it
+        dim = radarsites.DIM
     return cov, dim, radarsites.markers(view)
 
 
