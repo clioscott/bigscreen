@@ -2,9 +2,9 @@
 
 Shared by the hub (the panel shows what "auto" picks) and the display. It reads only the webcam's own settings, in
 this order: explicit ``country`` / ``region`` keys; the place text ("Toronto, ON", "Dublin, Ireland", "Osaka"); the
-time zone (America/Vancouver is British Columbia, Asia/Tokyo is Japan, any Australia/… zone is Australia); for Japan, the coordinates when they fall in
-central Tokyo. Countries are lower-case ISO codes ("ca", "jp"); regions are upper-case province / state codes ("BC",
-"MA") or Japanese prefecture numbers ("13" is Tokyo).
+time zone (America/Vancouver is British Columbia, Asia/Tokyo is Japan, any Australia/… zone is Australia);
+for Japan, the coordinates when they fall in central Tokyo. Countries are lower-case ISO codes ("ca", "jp"); regions
+are upper-case province / state codes ("BC", "MA") or Japanese prefecture numbers ("13" is Tokyo).
 """
 
 from __future__ import annotations
