@@ -2,7 +2,7 @@
 
 Shared by the hub (the panel shows what "auto" picks) and the display. It reads only the webcam's own settings, in
 this order: explicit ``country`` / ``region`` keys; the place text ("Toronto, ON", "Dublin, Ireland", "Osaka"); the
-time zone (America/Vancouver is British Columbia, Asia/Tokyo is Japan); for Japan, the coordinates when they fall in
+time zone (America/Vancouver is British Columbia, Asia/Tokyo is Japan, any Australia/… zone is Australia); for Japan, the coordinates when they fall in
 central Tokyo. Countries are lower-case ISO codes ("ca", "jp"); regions are upper-case province / state codes ("BC",
 "MA") or Japanese prefecture numbers ("13" is Tokyo).
 """
@@ -29,7 +29,8 @@ COUNTRY_TZ = {"Asia/Tokyo": "jp", "Europe/Dublin": "ie", "Europe/London": "gb", 
               "Europe/Berlin": "de", "Europe/Madrid": "es", "Europe/Rome": "it", "Europe/Athens": "gr",
               "Europe/Paris": "fr", "Europe/Kyiv": "ua", "Europe/Kiev": "ua", "Asia/Shanghai": "cn",
               "Asia/Seoul": "kr", "Asia/Manila": "ph", "Asia/Bangkok": "th", "America/Mexico_City": "mx",
-              "Pacific/Auckland": "nz", "Pacific/Chatham": "nz"}       # Australia: every Australia/… zone (locate)
+              "Pacific/Auckland": "nz", "Pacific/Chatham": "nz", "NZ": "nz", "NZ-CHAT": "nz"}
+# Australia isn't in the table: every Australia/… zone is Australia (locate)
 COUNTRY_NAMES = {"canada": "ca", "usa": "us", "united states": "us", "japan": "jp", "ireland": "ie", "finland": "fi",
                  "norway": "no", "sweden": "se", "denmark": "dk", "switzerland": "ch", "germany": "de", "spain": "es",
                  "italy": "it", "greece": "gr", "france": "fr", "ukraine": "ua", "china": "cn", "south korea": "kr",

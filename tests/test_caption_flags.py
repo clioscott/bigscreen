@@ -39,6 +39,11 @@ from display.modules import webcam_caption as cap
     ({"place": "Melbourne, AU"}, ("au", "")),
     ({"place": "Queenstown", "tz": "Pacific/Auckland"}, ("nz", "")),
     ({"place": "Wellington, New Zealand"}, ("nz", "")),
+    ({"place": "Adelaide, SA", "tz": "Australia/Adelaide"}, ("au", "")),
+    ({"place": "Perth, WA"}, ("us", "WA")),                                          # no zone: still Washington
+    ({"place": "Auckland, NZ"}, ("nz", "")),
+    ({"place": "Waitangi", "tz": "Pacific/Chatham"}, ("nz", "")),
+    ({"place": "Auckland", "tz": "NZ"}, ("nz", "")),                                 # the zone's old name
     ({"label": "International Space Station", "space": "iss"}, ("", "")),
     ({"place": "", "tz": ""}, ("", "")),
 ])
