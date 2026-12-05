@@ -28,12 +28,14 @@ COUNTRY_TZ = {"Asia/Tokyo": "jp", "Europe/Dublin": "ie", "Europe/London": "gb", 
               "Europe/Oslo": "no", "Europe/Stockholm": "se", "Europe/Copenhagen": "dk", "Europe/Zurich": "ch",
               "Europe/Berlin": "de", "Europe/Madrid": "es", "Europe/Rome": "it", "Europe/Athens": "gr",
               "Europe/Paris": "fr", "Europe/Kyiv": "ua", "Europe/Kiev": "ua", "Asia/Shanghai": "cn",
-              "Asia/Seoul": "kr", "Asia/Manila": "ph", "Asia/Bangkok": "th", "America/Mexico_City": "mx"}
+              "Asia/Seoul": "kr", "Asia/Manila": "ph", "Asia/Bangkok": "th", "America/Mexico_City": "mx",
+              "Pacific/Auckland": "nz", "Pacific/Chatham": "nz"}       # Australia: every Australia/… zone (locate)
 COUNTRY_NAMES = {"canada": "ca", "usa": "us", "united states": "us", "japan": "jp", "ireland": "ie", "finland": "fi",
                  "norway": "no", "sweden": "se", "denmark": "dk", "switzerland": "ch", "germany": "de", "spain": "es",
                  "italy": "it", "greece": "gr", "france": "fr", "ukraine": "ua", "china": "cn", "south korea": "kr",
                  "korea": "kr", "philippines": "ph", "thailand": "th", "mexico": "mx", "uk": "gb",
-                 "united kingdom": "gb", "england": "gb", "scotland": "gb", "wales": "gb", "northern ireland": "gb"}
+                 "united kingdom": "gb", "england": "gb", "scotland": "gb", "wales": "gb", "northern ireland": "gb",
+                 "australia": "au", "new zealand": "nz", "aotearoa": "nz"}
 # Japanese places named in the place text, and their prefectures
 JP_PLACES = {"tokyo": "13", "shinjuku": "13", "shibuya": "13", "minato": "13", "chiyoda": "13", "koto": "13",
              "osaka": "27", "yokohama": "14", "kawasaki": "14", "kanagawa": "14", "sapporo": "01", "hokkaido": "01",
@@ -76,6 +78,8 @@ def locate(cam: dict) -> tuple[str, str]:
             country = "us"
         elif tz in COUNTRY_TZ:
             country = COUNTRY_TZ[tz]
+        elif tz.startswith("Australia/"):                   # "Perth, WA" and "Darwin, NT" land here, by the zone
+            country = "au"
     if not region:
         if country == "ca" and tail.upper() in CA_REGIONS:
             region = tail.upper()

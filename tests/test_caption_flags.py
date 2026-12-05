@@ -33,6 +33,12 @@ from display.modules import webcam_caption as cap
     ({"place": "New York City", "tz": "America/New_York"}, ("us", "NY")),          # a city named without its state
     ({"place": "New York City"}, ("us", "NY")),
     ({"place": "New York, ON", "tz": "America/Toronto"}, ("ca", "ON")),
+    ({"place": "Sydney, Australia", "tz": "Australia/Sydney"}, ("au", "")),
+    ({"place": "Perth, WA", "tz": "Australia/Perth"}, ("au", "")),                   # not Washington state
+    ({"place": "Darwin, NT", "tz": "Australia/Darwin"}, ("au", "")),                 # not the Northwest Territories
+    ({"place": "Melbourne, AU"}, ("au", "")),
+    ({"place": "Queenstown", "tz": "Pacific/Auckland"}, ("nz", "")),
+    ({"place": "Wellington, New Zealand"}, ("nz", "")),
     ({"label": "International Space Station", "space": "iss"}, ("", "")),
     ({"place": "", "tz": ""}, ("", "")),
 ])
@@ -66,7 +72,8 @@ INDEX = {"ca": _entry("Canada", "country", "ca"), "ca-bc": _entry("British Colum
          "jp-27-osaka-city": _entry("Osaka", "city", "jp", "27"),
          "ie": _entry("Ireland", "country", "ie"), "ie-dublin": _entry("Dublin", "city", "ie"),
          "fi": _entry("Finland", "country", "fi"), "gb": _entry("United Kingdom", "country", "gb"),
-         "gb-london": _entry("London", "city", "gb")}
+         "gb-london": _entry("London", "city", "gb"),
+         "au": _entry("Australia", "country", "au"), "nz": _entry("New Zealand", "country", "nz")}
 
 
 @pytest.mark.parametrize("cam, want", [
@@ -84,6 +91,8 @@ INDEX = {"ca": _entry("Canada", "country", "ca"), "ca-bc": _entry("British Colum
     ({"place": "Dublin, Ireland", "tz": "Europe/London"}, ["ie", "ie-dublin"]),
     ({"place": "Kilpisjärvi, Finland", "tz": "Europe/Helsinki"}, ["fi"]),
     ({"place": "London, UK", "tz": "Europe/London"}, ["gb"]),                    # elsewhere: the country alone
+    ({"place": "Perth, WA", "tz": "Australia/Perth"}, ["au"]),
+    ({"place": "Queenstown", "tz": "Pacific/Auckland"}, ["nz"]),
 ])
 def test_automatic_flags(cam, want):
     assert flagplaces.default_ids(cam, INDEX) == want
