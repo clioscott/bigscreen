@@ -1789,9 +1789,10 @@ const WebcamEditor = {
                 <Field label="Position"><div class="wc-corners wc-six">
                   <button v-for="c in POSITIONS" :key="c" type="button" :class="{on: ov.corner === c}" @click="ov.corner = c" :title="c"></button></div></Field>
                 <Field label="Text size" v-if="ov.style !== 'dot'"><Seg v-model="ov.font" :options="FONTS"/></Field>
-                <Field v-if="cam.space" label="Small world map" hint="Coastlines, the ISS and its last 90 minutes; above or below the caption when they share a corner">
+                <Field v-if="cam.space" label="Small world map" hint="The continents, the ISS and its last 90 minutes; above or below the caption when they share a corner">
                   <div class="row nowrap" style="gap:8px"><Toggle :modelValue="!!ov.minimap?.on" @update:modelValue="v => setMinimap('on', v)" title="Small world map"/>
-                    <div v-if="ov.minimap?.on" class="wc-corners"><button v-for="c in ['tl', 'tr', 'bl', 'br']" :key="c" type="button" :class="{on: (ov.minimap?.corner || 'tr') === c}" @click="setMinimap('corner', c)" :title="c"></button></div></div></Field>
+                    <div v-if="ov.minimap?.on" class="wc-corners"><button v-for="c in ['tl', 'tr', 'bl', 'br']" :key="c" type="button" :class="{on: (ov.minimap?.corner || 'tr') === c}" @click="setMinimap('corner', c)" :title="c"></button></div>
+                    <div v-if="ov.minimap?.on" style="width:120px" title="Opacity: how much of the video shows through the map"><Slider :modelValue="ov.minimap?.opacity ?? 1" @update:modelValue="v => setMinimap('opacity', v)" :min="0.1" :max="1" :step="0.05" :format="v => Math.round(v * 100) + '%'"/></div></div></Field>
                 <Field label="Japanese text size" hint="Kana and kanji only; the English keeps the text size" v-if="ov.style !== 'dot'">
                   <Seg :modelValue="ov.jp_font || 'auto'" @update:modelValue="v => ov.jp_font = v" :options="[{ value: 'auto', label: 'Same as text' }, ...FONTS]"/></Field>
               </div>

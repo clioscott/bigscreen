@@ -1305,12 +1305,14 @@ def caption_dropped(cam: dict, shape_zone, wx=None, extra=None) -> list:
 
 
 def draw_small_map(c, zone, cam, data, now, caption_box=None):
-    """The small ISS map in its corner of a webcam in space (``overlay.minimap``: on, corner), off the caption."""
+    """The small ISS map in its corner of a webcam in space (``overlay.minimap``: on, corner, opacity), off the
+    caption."""
     mm = overlay_of(cam).get("minimap")
     if not cam.get("space") or not isinstance(mm, dict) or not mm.get("on"):
         return
     from display.modules import issmap, space
-    issmap.draw_small(c, zone, data, now - space.LAG, mm.get("corner") or "tr", caption_box)
+    issmap.draw_small(c, zone, data, now - space.LAG, mm.get("corner") or "tr", caption_box,
+                      mm.get("opacity", 1.0))
 
 
 def render_preview(cam: dict, frame, shape_zone, elapsed=0.0, wx=None, extra=None, show_map=False) -> np.ndarray:

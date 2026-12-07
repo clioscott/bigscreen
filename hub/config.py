@@ -326,6 +326,9 @@ def _validate_overlay(name, ov):
     if mm is not None and not (isinstance(mm, dict) and isinstance(mm.get("on", False), bool)
                                and mm.get("corner", "tr") in ("tl", "tr", "bl", "br")):
         raise ConfigError(f"webcam {name}: the small map needs on (true or false) and a corner (tl, tr, bl, br)")
+    if mm is not None and "opacity" in mm and not (
+            isinstance(mm["opacity"], (int, float)) and not isinstance(mm["opacity"], bool) and 0.1 <= mm["opacity"] <= 1):
+        raise ConfigError(f"webcam {name}: the small map's opacity must be between 0.1 and 1")
     jc = ov.get("jp_caption")
     if jc is not None:                                     # the separate Japanese caption
         corners = ("auto", "tl", "tc", "tr", "bl", "bc", "br")

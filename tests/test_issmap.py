@@ -158,6 +158,28 @@ def test_in_the_list_a_blank_or_stalled_iss_shows_its_map_instead_of_ending_the_
         assert c.buf.any()                             # the map, not the frozen (here black) frame
 
 
+def test_the_small_map_draws_only_the_big_land_simply_and_can_be_seen_through():
+    from display.gfx import Canvas
+    from hub import config
+    coast = issmap.world_lines()["coast"]
+    simple = issmap.simple_coast(coast, 96 / 360.0, 48 / 180.0)
+    assert 5 <= len(simple) < len(coast) / 4                       # the continents, not every island
+    assert sum(len(p) for p in simple) < sum(len(p) for p in coast) / 10
+    assert all(p[:, 1].max() > issmap.SMALL_SOUTH for p in simple)  # no Antarctica
+    solid, half = Canvas(448, 192), Canvas(448, 192)
+    solid.buf[:] = half.buf[:] = 200
+    issmap.draw_small(solid, (0, 0, 448, 192), _track(), T0 + 600)
+    issmap.draw_small(half, (0, 0, 448, 192), _track(), T0 + 600, opacity=0.5)
+    x, y, sw, sh = issmap.small_box(448, 192, "tr")
+    assert (solid.buf[y - 1, x - 1] == issmap.FRAME).all()
+    assert 95 <= int(half.buf[y - 1, x - 1, 0]) <= 105             # the frame, half over the video
+    assert (half.buf[y - 2, x - 2] == 200).all()                   # nothing outside it
+    assert (half.buf != solid.buf).any() and (half.buf[:y - 1] == solid.buf[:y - 1]).all()
+    config._validate_overlay("x", {"minimap": {"on": True, "corner": "bl", "opacity": 0.4}})
+    with pytest.raises(config.ConfigError):
+        config._validate_overlay("x", {"minimap": {"on": True, "opacity": 3}})
+
+
 def test_the_small_map_stays_inside_small_zones_or_is_left_out():
     from display.gfx import Canvas
     c = Canvas(448, 192)

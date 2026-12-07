@@ -18,7 +18,7 @@ The extras (``cams.<id>.map.extras``, each on/off with its own settings, EXTRAS)
 (NASA Black Marble), the aurora forecast (NOAA OVATION), the track ahead, the trail in sunlight and Earth's shadow,
 Tiangong, the AOS/LOS tag, data moving along the links (the one animation: drawn per frame over the cached map),
 station telemetry (NASA ISS Live) and the docked spacecraft. Zones the full width of the wall get the bigger icons.
-The small map has only coastlines, the trail and a tiny ISS.
+The small map has only the continents' outlines (simple_coast), the trail and a tiny ISS.
 
 Everything is for the moment the video shows (space.LAG behind). The coastlines and borders are Natural Earth's
 1:110m (assets/maps/world_110m.json, tools/build_world_lines.py), drawn once per size; the night shading (with the
@@ -955,6 +955,53 @@ def world_lines():
     return _world["lines"]
 
 
+SMALL_MIN_AREA = 8.0          # the small map: land under this many px² (as it is on the globe) is left out
+SMALL_TOLERANCE = 1.2         # and the rest keeps only the corners that stand this many px off the line
+SMALL_SOUTH = -60.0           # and Antarctica (all the land south of this) is left out: the ISS never gets near
+
+
+def _thin(p, tol):
+    """Douglas-Peucker: the points of the line p (n, 2) that stand more than tol off the line through the rest."""
+    keep = np.zeros(len(p), bool)
+    keep[[0, -1]] = True
+    todo = [(0, len(p) - 1)]
+    while todo:
+        a, b = todo.pop()
+        if b - a < 2:
+            continue
+        d, q = p[b] - p[a], p[a + 1:b] - p[a]
+        n = float(np.hypot(*d))
+        dist = np.abs(d[0] * q[:, 1] - d[1] * q[:, 0]) / n if n > 1e-9 else np.hypot(q[:, 0], q[:, 1])
+        i = int(np.argmax(dist))
+        if dist[i] > tol:
+            keep[a + 1 + i] = True
+            todo += [(a, a + 1 + i), (a + 1 + i, b)]
+    return p[keep]
+
+
+def simple_coast(lines, sx, sy, min_area=SMALL_MIN_AREA, tol=SMALL_TOLERANCE):
+    """The coastlines for a map sx, sy px per degree, much simplified (the small map): only the land that covers
+    min_area px² (weighed by its latitude, so the Arctic's islands don't count for more than they are), each outline
+    down to its main corners, and no Antarctica."""
+    out = []
+    for p in lines:
+        if len(p) < 3:
+            continue
+        q = p * (sx, sy)
+        x, y = q[:, 0], q[:, 1]
+        if np.allclose(p[0], p[-1]):
+            area = abs(float(np.dot(x[:-1], y[1:]) - np.dot(x[1:], y[:-1]))) / 2
+        else:                                              # (cut at the date line: the box round it)
+            area = float(np.ptp(x) * np.ptp(y)) / 2
+        area *= float(np.cos(np.radians(min(89.0, abs(float(p[:, 1].mean()))))))
+        if area < min_area or p[:, 1].max() < SMALL_SOUTH:
+            continue
+        k = _thin(q, tol) / (sx, sy)
+        if len(k) > 3 or not np.allclose(k[0], k[-1]):
+            out.append(k)
+    return out
+
+
 def _polylines(img, v, lines, rgb):
     """Lines of lon/lat points onto the world raster (rows 0..mh, x round the world)."""
     segs = [np.c_[p[:-1], p[1:]] for p in lines if len(p) > 1]
@@ -1099,7 +1146,10 @@ def base(v, full, big=False, russian=True, chinese=False, stations=True, borders
             L = world_lines()
             if full and borders:
                 _polylines(img, v, L["borders"], BORDER)
-            _polylines(img, v, L["coast"], COAST)
+            coast = L["coast"]
+            if v.small:                                    # (a few px a continent: only the big shapes)
+                coast = simple_coast(coast, v.W / 360.0, v.mh / 180.0)
+            _polylines(img, v, coast, COAST)
         icons = np.zeros((v.mh, v.RW, 3), np.uint8)
         mask = np.zeros((v.mh, v.RW), bool)
         if full and stations:
@@ -1918,13 +1968,23 @@ def small_box(w, h, corner="tr", avoid=None, margin=3):
     return x, y, sw, sh
 
 
-def draw_small(c, zone, data, t, corner="tr", avoid=None):
-    """The small map in a corner of the zone, with a dark 1 px frame (off the caption: see small_box)."""
+def draw_small(c, zone, data, t, corner="tr", avoid=None, opacity=1.0):
+    """The small map in a corner of the zone, with a dark 1 px frame (off the caption: see small_box). opacity under
+    1: the video shows through it (frame and all)."""
     zx, zy, w, h = zone
     x, y, sw, sh = small_box(w, h, corner, avoid)
     if not sw:
         return
     buf = c.buf
     X0, Y0 = zx + x - 1, zy + y - 1
-    buf[max(0, Y0):Y0 + sh + 2, max(0, X0):X0 + sw + 2] = FRAME
+    try:
+        a = int(round(max(0.0, min(1.0, float(opacity))) * 256))
+    except (TypeError, ValueError):
+        a = 256
+    y0, x0 = max(0, Y0), max(0, X0)
+    under = buf[y0:Y0 + sh + 2, x0:X0 + sw + 2].copy() if a < 256 else None
+    buf[y0:Y0 + sh + 2, x0:X0 + sw + 2] = FRAME
     c.Blit(cached(sw, sh, data, t, False)[0], zx + x, zy + y)
+    if under is not None:
+        box = buf[y0:Y0 + sh + 2, x0:X0 + sw + 2]
+        box[:] = (box.astype(np.uint16) * a + under.astype(np.uint16) * (256 - a)) >> 8
