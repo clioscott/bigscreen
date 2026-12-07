@@ -188,7 +188,7 @@ once (`hold: false`), so the rotation resumes by itself.
 - ISS maps (`display/modules/issmap.py`): the full map plays in the ISS's turn while its video is unusable (night side
   with `daylight_only`, a blank/plain/frozen picture by when it's on screen — `Stream.blank_on_screen` — or no picture);
   `cams.<id>.map = {when_down (default on: never down/skipped), fixed (off: centred on the ISS), extras}`. The ISS's
-  52° band stays clear of the caption (`View(reserve=)`). Small map: `overlay.minimap = {on, corner}`.
+  52° band stays clear of the caption (`View(reserve=)`). Small map: `overlay.minimap = {on, corner, opacity}` (continents only: `issmap.simple_coast`).
   Links are the real network: NASA = ISS → the newest TDRS that the ISS and a terminal see → White Sands/Guam, drawn
   only at AOS (NASA ISS Live via `hub/iss_live.py`, a hub thread on Lightstreamer's public ISSLIVE feed, served at
   `/api/iss/live`, polled by the Pi while the map is up); Russia (inferred) = straight down to a Russian station,
