@@ -2,10 +2,13 @@
 
 The cities name their views differently; all of them are "<street> <joiner> <street> - <view>":
     Vancouver   "Cambie St and W 30th Av - North"                  (the leg of the intersection)
-    Richmond    "No. 4 Road at Westminster Highway - Eastbound"    (the approach)
+    Richmond    "No. 4 Road at Westminster Highway - Eastbound"    (the traffic it faces: the camera looks west)
     Surrey      "26 Ave & King George Blvd - Camera 1"             (or "- Panorama", "- North")
     Langley     "200 St & 72 Ave - looking north"
 Anything else (DriveBC, SFU) has no second street: the whole name is street 1.
+
+The direction is always where the camera looks. Vancouver, Surrey and Langley name that; Richmond names the traffic
+coming at the camera ("Eastbound" shows eastbound traffic head on), so its word is turned round (checked by eye).
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ DEFAULT_LINES = [["street1"], ["street2"]]          # the direction goes in a co
 _JOINERS = re.compile(r"(?:\s+|(?<=\.))(?:and|&|at|/)\s+", re.I)     # (Vancouver has one "Granville St.and W 41st Av")
 _COMPASS = {"north": "N", "northeast": "NE", "east": "E", "southeast": "SE", "south": "S", "southwest": "SW",
             "west": "W", "northwest": "NW"}
+_OPPOSITE = {"N": "S", "S": "N", "E": "W", "W": "E", "NE": "SW", "SW": "NE", "NW": "SE", "SE": "NW"}
 _DIR = re.compile(r"^(looking\s+)?(north|south|east|west)(east|west)?(bound)?(\s+\w+)?$", re.I)
 _VIEW = re.compile(r"^(?:camera|cam)\s*(\d+)$|^(panorama|pano)$", re.I)
 # street types, long → short (whole words only)
@@ -33,8 +37,9 @@ def short_street(s: str) -> str:
 
 
 def split(name: str) -> dict:
-    """{"street1", "street2", "dir": compass ("N", "NE"…) or "", "bound": True for an approach ("Eastbound"),
-    "looking": True for "looking north", "view": "Camera 2" / "Panorama" / another word or "", "name": the whole name}."""
+    """{"street1", "street2", "dir": where the camera looks, as a compass point ("N", "NE"…) or "", "bound": True when
+    the name gave the traffic it faces ("Eastbound": dir is "W"), "looking": True for "looking north",
+    "view": "Camera 2" / "Panorama" / another word or "", "name": the whole name}."""
     name = re.sub(r"\s+", " ", name or "").strip()
     sep = " - " if " - " in name else " · " if " · " in name else ""     # " · ": the page's DriveBC labels
     main, tail = name.rsplit(sep, 1) if sep else (name, "")
@@ -50,6 +55,8 @@ def split(name: str) -> dict:
     if m:
         out["dir"] = _COMPASS[(m.group(2) + (m.group(3) or "")).lower()]
         out["bound"], out["looking"] = bool(m.group(4)), bool(m.group(1))
+        if out["bound"] and not out["looking"]:                            # "Eastbound": traffic head on, looking west
+            out["dir"] = _OPPOSITE[out["dir"]]
         if m.group(5):                                                     # "West approach", "West exit"
             out["view"] = m.group(5).strip()
     elif tail:
@@ -79,14 +86,14 @@ def place_key(name: str):
 
 
 def dir_text(p: dict, style: str = "short") -> str:
-    """The direction as words: short "EB" (an approach) or "N"; full "Eastbound", "Looking north" or "North"."""
+    """Where the camera looks, as words: short "N"; full "Looking north" or "North"."""
     d = p.get("dir") or ""
     if not d:
         return ""
     if style == "full":
         word = next(k for k, v in _COMPASS.items() if v == d)
-        return ("Looking " + word) if p.get("looking") else (word.capitalize() + ("bound" if p.get("bound") else ""))
-    return d + "B" if p.get("bound") and len(d) == 1 else d
+        return ("Looking " + word) if p.get("looking") else word.capitalize()
+    return d
 
 
 def view_text(p: dict, style: str = "short") -> str:
@@ -113,7 +120,7 @@ def label_lines(name: str, lines=None, short=True, dir_style="short") -> list:
 
 
 def tag_text(name: str, dir_style="short", short=True) -> str:
-    """The corner tag: the direction ("EB", "N"), else the view ("Cam 2", "Pano"); "" when the name has neither."""
+    """The corner tag: the direction ("W", "N"), else the view ("Cam 2", "Pano"); "" when the name has neither."""
     p = split(name)
     if p["view"] == "Camera 1":                       # Surrey's usual single camera: nothing worth a tag
         p = {**p, "view": ""}

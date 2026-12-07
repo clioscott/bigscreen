@@ -189,11 +189,11 @@ def test_camera_names_split_into_streets_and_direction():
     from display.modules import cam_names as cn
     cases = {
         "Cambie St and W 30th Av - North": (["Cambie St", "W 30th Ave"], "N"),
-        "No. 4 Road at Westminster Highway - Eastbound": (["No. 4 Rd", "Westminster Hwy"], "EB"),
+        "No. 4 Road at Westminster Highway - Eastbound": (["No. 4 Rd", "Westminster Hwy"], "W"),      # traffic head on
         "26 Ave & King George Blvd - Camera 2": (["26 Ave", "King George Blvd"], "Cam 2"),
         "26 Ave & King George Blvd - Camera 1": (["26 Ave", "King George Blvd"], ""),
         "200 St & 72 Ave - looking north": (["200 St", "72 Ave"], "N"),
-        "Hazelbridge Way at Cambie Road - Southbound Southbound": (["Hazelbridge Way", "Cambie Rd"], "SB"),
+        "Hazelbridge Way at Cambie Road - Southbound Southbound": (["Hazelbridge Way", "Cambie Rd"], "N"),
         "Massey Tunnel · looking south": (["Massey Tunnel"], "S"),
         "Gaglardi Way intersection": (["Gaglardi Way intersection"], ""),
     }
@@ -201,15 +201,18 @@ def test_camera_names_split_into_streets_and_direction():
         assert cn.label_lines(name) == lines and cn.tag_text(name) == tag, name
     full = "No. 4 Road at Westminster Highway - Eastbound"
     assert cn.label_lines(full, [["street1", "street2"], ["dir"]], short=False, dir_style="full") == \
-        ["No. 4 Road Westminster Highway", "Eastbound"]
+        ["No. 4 Road Westminster Highway", "West"]
+    turned = {"Northbound": "S", "Southbound": "N", "Eastbound": "W", "Westbound": "E"}
+    assert {w: cn.tag_text("A St at B Rd - " + w) for w in turned} == turned
+    assert cn.tag_text("A St and B Av - Northeast") == "NE"                  # only "…bound" is turned round
     assert cn.tag_text("200 St & 72 Ave - looking north", "full") == "Looking north"
 
 
 def test_grid_labels_follow_the_settings():
     g = wm.CameraGrid("http://hub:1", {"cams": [{"name": "No. 4 Road at Westminster Highway - Eastbound", "source": {}}]})
-    assert g._labels_for(73) == [(["No. 4 Rd", "Westminster Hwy"], "EB")]
+    assert g._labels_for(73) == [(["No. 4 Rd", "Westminster Hwy"], "W")]
     g = wm.CameraGrid("http://hub:1", {"cams": g.cams, "label": {"lines": [["street1", "dir"]], "dir": "line"}})
-    assert g._labels_for(73) == [(["No. 4 Rd EB"], "")]
+    assert g._labels_for(73) == [(["No. 4 Rd W"], "")]
     g = wm.CameraGrid("http://hub:1", {"cams": g.cams, "label": {"dir": "off"}})
     assert g._labels_for(73) == [(["No. 4 Rd", "Westminster Hwy"], "")]
     c = Canvas(448, 130)                                   # drawn: names at the bottom, the tag top right
