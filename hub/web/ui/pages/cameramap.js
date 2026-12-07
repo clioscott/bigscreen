@@ -86,7 +86,10 @@ export const CameraMap = {
         .filter(({ p }) => onScreen(p));
     });
     const pickSpot = (s) => { if (dragged()) return; selSpot.value = s; sel.value = null; };
-    const word = (v, i) => (v.name.includes(" - ") ? v.name.split(" - ").pop() : v.look ? `Looking ${v.look}` : `View ${i + 1}`);
+    // where a view looks: Richmond's "Eastbound" is the traffic coming at the camera, so it looks west (cam_names.py)
+    const FACES = { north: "South", south: "North", east: "West", west: "East" };
+    const faces = (w) => w.trim().replace(/^(north|south|east|west)bound(?: \1bound)?(?= |$)/i, (m, d) => FACES[d.toLowerCase()]);
+    const word = (v, i) => (v.name.includes(" - ") ? faces(v.name.split(" - ").pop()) : v.look ? `Looking ${v.look}` : `View ${i + 1}`);
     const credits = computed(() => [...new Set(spots.value.map((s) => s.credit).filter(Boolean))].join(", "));
     const lines = computed(() => [
       ...st.value.events.map((e) => ({ e, col: e.closed ? "#ff3b30" : "#ff8a1f" })),

@@ -955,7 +955,7 @@ const GridTab = {
         <div class="card"><div class="card-head"><Icon name="SlidersHorizontal" :size="16"/><h3>Timing and labels</h3></div>
           <div class="card-body fields">
             <Field label="A new camera every" hint="200 ms is five a second"><Stepper :modelValue="g.interval_ms ?? 200" @update:modelValue="v => g.interval_ms = v" :min="50" :max="5000" :step="50" unit=" ms"/></Field>
-            <Field label="One square per intersection" hint="Its views (NB, SB, EB, WB…) take turns in the same square">
+            <Field label="One square per intersection" hint="Its views (N, E, S, W…) take turns in the same square">
               <Toggle :modelValue="g.group_views !== false" @update:modelValue="v => g.group_views = v"/></Field>
             <Field v-if="g.group_views !== false" label="Next view every" hint="Faster when a square has more views than fit before it's replaced, so every view shows">
               <Stepper :modelValue="g.view_ms ?? 1000" @update:modelValue="v => g.view_ms = v" :min="200" :max="10000" :step="100" unit=" ms"/></Field>
@@ -1046,13 +1046,10 @@ const PlacesTab = {
     const remove = (i) => { s.list.splice(i, 1); sel.value = Math.max(0, Math.min(sel.value, s.list.length - 1)); view.value = 0; };
     const thumbOf = (v) => (v.source.type === "drivebc" ? `/api/webcams/drivebc/${v.source.id}.jpg`
       : /^\/api\/webcams\/city\/[\w-]+\.jpg$/.test(v.thumb || "") ? v.thumb : snap(v.source));
-    // where the view looks: Richmond's "Eastbound" is the traffic coming at the camera, so it looks west
+    // where a view looks: Richmond's "Eastbound" is the traffic coming at the camera, so it looks west (cam_names.py)
     const FACES = { north: "South", south: "North", east: "West", west: "East" };
-    const word = (v) => {
-      const w = v.name.includes(" - ") ? v.name.slice(v.name.lastIndexOf(" - ") + 3) : "";
-      const m = /^(north|south|east|west)bound(?: \1bound)?$/i.exec(w.trim());
-      return m ? FACES[m[1].toLowerCase()] : w;
-    };
+    const faces = (w) => w.trim().replace(/^(north|south|east|west)bound(?: \1bound)?(?= |$)/i, (m, d) => FACES[d.toLowerCase()]);
+    const word = (v) => (v.name.includes(" - ") ? faces(v.name.slice(v.name.lastIndexOf(" - ") + 3)) : "");
     const img = ref("");
     const busy = ref(false);
     let timer = null, url = "", asked = 0;

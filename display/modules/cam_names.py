@@ -55,7 +55,8 @@ def split(name: str) -> dict:
     if m:
         out["dir"] = _COMPASS[(m.group(2) + (m.group(3) or "")).lower()]
         out["bound"], out["looking"] = bool(m.group(4)), bool(m.group(1))
-        if out["bound"] and not out["looking"]:                            # "Eastbound": traffic head on, looking west
+        if out["bound"] and not out["looking"] and out["street2"]:         # an intersection's "Eastbound": traffic
+            # head on, looking west (a highway camera's "Northbound" is left as it is: not checked)
             out["dir"] = _OPPOSITE[out["dir"]]
         if m.group(5):                                                     # "West approach", "West exit"
             out["view"] = m.group(5).strip()

@@ -1021,7 +1021,7 @@ class CameraGrid:
     "cols", "interval_ms", "labels", "hold_sec", "group_views", "view_ms"}): ``rows`` rows (2) of ``cols`` tiles (or
     "auto": as many as keep the tiles a little wider than square, 6 across full width). One tile changes every interval,
     top row left to right then the next, until every camera has appeared; the screen ends ``hold_sec`` after the last
-    one. With ``group_views`` (on) an intersection's views (NB, SB, EB, WB…) share one tile, which loops through them
+    one. With ``group_views`` (on) an intersection's views (N, E, S, W…) share one tile, which loops through them
     every ``view_ms``. Each tile carries its camera's name. The tiles come from the hub in one request, already cropped
     and sized (it fetches the stills); a reader thread loads them so drawing never waits."""
 

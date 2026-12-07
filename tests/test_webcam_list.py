@@ -204,7 +204,8 @@ def test_camera_names_split_into_streets_and_direction():
         ["No. 4 Road Westminster Highway", "West"]
     turned = {"Northbound": "S", "Southbound": "N", "Eastbound": "W", "Westbound": "E"}
     assert {w: cn.tag_text("A St at B Rd - " + w) for w in turned} == turned
-    assert cn.tag_text("A St and B Av - Northeast") == "NE"                  # only "…bound" is turned round
+    assert cn.tag_text("A St and B Av - Northeast") == "NE"                  # only "…bound" is turned round,
+    assert cn.tag_text("Hwy 99 - Northbound") == "N"                         # and only at an intersection
     assert cn.tag_text("200 St & 72 Ave - looking north", "full") == "Looking north"
 
 
