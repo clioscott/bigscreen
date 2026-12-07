@@ -150,7 +150,7 @@ def test_hub_preview_draws_the_chosen_page(monkeypatch):
     r = hub_app.webcams_places_preview({"places": PLACES, "shape": "wall", "scale": 1, "place": 0, "view": 2})
     im = np.asarray(Image.open(io.BytesIO(r.body)).convert("RGB"))
     assert im.shape == (192, 448, 3)
-    assert int(im[60, 100, 0]) == 180 and int(im[30, 380, 0]) == 240          # southbound large, westbound next
+    assert int(im[60, 100, 0]) == 180 and int(im[30, 380, 0]) == 240          # the third view large, the fourth next
     assert hub_app.webcams_places_preview({"places": {}, "shape": "full", "scale": 2}).body[:4] == b"\x89PNG"
     odd = {"places": PLACES, "shape": [1], "scale": "big", "place": "x", "view": [2]}        # nonsense: the defaults
     assert hub_app.webcams_places_preview(odd).body[:4] == b"\x89PNG"

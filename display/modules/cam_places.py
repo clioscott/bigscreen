@@ -1,4 +1,4 @@
-"""Intersections: a handful of chosen intersections, one a page, every view of each (NB, SB, EB, WB…) together.
+"""Intersections: a handful of chosen intersections, one a page, every view of each (N, E, S, W…) together.
 
 ``modules.webcams.places``: {"list": [{"name": "No. 3 Road at Westminster Highway", "city": "Richmond",
 "views": [{"name": "… - Eastbound", "source": {still source}}]}], "view_sec": 5}.
@@ -8,11 +8,11 @@ streets on a shaded band along the bottom of the large one. Every ``view_sec`` t
 one becomes the large one. Once every view of every intersection has been the large one, the screen is done.
 
     +--------------------------+---------+
-    | SOUTHBOUND               |      WB |
+    | NORTH                    |       E |
     |                          +---------+
-    |        (large view)      |      NB |
+    |        (large view)      |       S |
     | No. 3 Rd        RICHMOND +---------+
-    | Westminster Hwy    . . . |      EB |
+    | Westminster Hwy    . . . |       W |
     +--------------------------+---------+
 
 The stills come from the hub already cropped and sized (the camera grid's /api/webcams/grid.bin, one request per tile
@@ -210,7 +210,7 @@ class Intersections:
 
     @staticmethod
     def _heading(name) -> str:
-        """The large view's tag: "SOUTHBOUND", "LOOKING NORTH", "EAST", else "CAMERA 2" / "PANORAMA" (or nothing)."""
+        """The large view's tag, where it looks: "WEST", "LOOKING NORTH", else "CAMERA 2" / "PANORAMA" (or nothing)."""
         p = cam_names.split(name)
         return (cam_names.dir_text(p, "full") or cam_names.view_text(p, "full")).upper()
 

@@ -955,7 +955,7 @@ const GridTab = {
         <div class="card"><div class="card-head"><Icon name="SlidersHorizontal" :size="16"/><h3>Timing and labels</h3></div>
           <div class="card-body fields">
             <Field label="A new camera every" hint="200 ms is five a second"><Stepper :modelValue="g.interval_ms ?? 200" @update:modelValue="v => g.interval_ms = v" :min="50" :max="5000" :step="50" unit=" ms"/></Field>
-            <Field label="One square per intersection" hint="Its views (NB, SB, EB, WB…) take turns in the same square">
+            <Field label="One square per intersection" hint="Its views (N, E, S, W…) take turns in the same square">
               <Toggle :modelValue="g.group_views !== false" @update:modelValue="v => g.group_views = v"/></Field>
             <Field v-if="g.group_views !== false" label="Next view every" hint="Faster when a square has more views than fit before it's replaced, so every view shows">
               <Stepper :modelValue="g.view_ms ?? 1000" @update:modelValue="v => g.view_ms = v" :min="200" :max="10000" :step="100" unit=" ms"/></Field>
@@ -970,7 +970,7 @@ const GridTab = {
             <Toggle :modelValue="g.labels !== false" @update:modelValue="v => g.labels = v" title="Labels on the tiles"/></div>
           <div class="card-body stack" v-if="g.labels !== false">
             <div class="faint" style="font-size:12px">Each camera's name is split into its two streets and its direction
-              (e.g. <i>No. 4 Road at Westminster Highway - Eastbound</i> → <b>No. 4 Rd</b> / <b>Westminster Hwy</b> / <b>EB</b>).</div>
+              (e.g. <i>No. 4 Road at Westminster Highway - Eastbound</i> → <b>No. 4 Rd</b> / <b>Westminster Hwy</b> / <b>W</b>: Richmond names the traffic coming at the camera, so it looks the other way).</div>
             <Field label="Lines" hint="What each line shows, top to bottom; click to add or remove a part">
               <div class="stack" style="gap:6px">
                 <div v-for="(ln, i) in lab.lines" :key="i" class="row nowrap" style="gap:6px">
@@ -990,7 +990,7 @@ const GridTab = {
             <div class="faint" style="font-size:12px; margin-top:-6px" v-if="(lab.dir || 'tag') === 'tag'">The tag sits in the opposite corner ({{ (lab.at || 'bottom') === 'bottom' ? 'top right' : 'bottom right' }}).</div>
             <div class="row" style="gap:16px; align-items:flex-start">
               <Field label="Wording"><Seg :modelValue="lab.short === false ? 'full' : 'short'" @update:modelValue="v => { lab.short = v === 'short'; lab.dir_style = v; }"
-                :options="[{value:'short', label:'Short (Rd, EB)'}, {value:'full', label:'Full (Road, Eastbound)'}]"/></Field>
+                :options="[{value:'short', label:'Short (Rd, W)'}, {value:'full', label:'Full (Road, West)'}]"/></Field>
               <Field label="Text size"><Seg :modelValue="lab.size || 'tiny'" @update:modelValue="v => lab.size = v"
                 :options="[{value:'tiny', label:'Tiny'}, {value:'small', label:'Small'}]"/></Field>
             </div>
@@ -1046,7 +1046,10 @@ const PlacesTab = {
     const remove = (i) => { s.list.splice(i, 1); sel.value = Math.max(0, Math.min(sel.value, s.list.length - 1)); view.value = 0; };
     const thumbOf = (v) => (v.source.type === "drivebc" ? `/api/webcams/drivebc/${v.source.id}.jpg`
       : /^\/api\/webcams\/city\/[\w-]+\.jpg$/.test(v.thumb || "") ? v.thumb : snap(v.source));
-    const word = (v) => (v.name.includes(" - ") ? v.name.slice(v.name.lastIndexOf(" - ") + 3) : "");
+    // where a view looks: Richmond's "Eastbound" is the traffic coming at the camera, so it looks west (cam_names.py)
+    const FACES = { north: "South", south: "North", east: "West", west: "East" };
+    const faces = (w) => w.trim().replace(/^(north|south|east|west)bound(?: \1bound)?(?= |$)/i, (m, d) => FACES[d.toLowerCase()]);
+    const word = (v) => (v.name.includes(" - ") ? faces(v.name.slice(v.name.lastIndexOf(" - ") + 3)) : "");
     const img = ref("");
     const busy = ref(false);
     let timer = null, url = "", asked = 0;

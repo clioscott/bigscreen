@@ -240,8 +240,8 @@ def _unique(views):
 
 # --- City of Richmond intersection cameras ------------------------------------------------------------------------
 # The City's camera map page has a marker per intersection (where, its name, its details page); the details page shows
-# one image per approach ("... Eastbound"), plain JPEGs with an exact Last-Modified. Like Vancouver's, "Eastbound" names
-# the approach, so no direction is claimed. The images are the City's (© City of Richmond), shown as its page shows them.
+# one image per approach ("... Eastbound"), plain JPEGs with an exact Last-Modified. "Eastbound" names the traffic
+# coming at the camera (it looks west): the name keeps the City's word and display/modules/cam_names.py turns it round. The images are the City's (© City of Richmond), shown as its page shows them.
 RMD_BASE = "https://www.richmond.ca/services/transportation/trafficcameras/"
 RMD_IMAGES = "https://www.richmond.ca/trafficcam/"
 _RMD_MARKER = re.compile(r"\[\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\].*?bindPopup\(\"<h6>(.*?)</h6>"
