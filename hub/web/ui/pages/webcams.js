@@ -1041,6 +1041,7 @@ const PlacesTab = {
       s.list.push(clone(p));
       sel.value = s.list.length - 1; view.value = 0;
       toast(`${p.name} added. Save to keep it.`);
+      query.value = "";
     };
     const remove = (i) => { s.list.splice(i, 1); sel.value = Math.max(0, Math.min(sel.value, s.list.length - 1)); view.value = 0; };
     const thumbOf = (v) => (v.source.type === "drivebc" ? `/api/webcams/drivebc/${v.source.id}.jpg`
