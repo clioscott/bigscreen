@@ -380,6 +380,14 @@ class Screen:
         self.full_panels["webcam_grid_full"] = self.webcam.grid.draw
         self.tall_panels["webcam_grid_tall"] = self.webcam.grid.draw
         self.takeover_panels["webcam_grid_wall"] = self.webcam.grid.draw
+        # intersections: a handful of chosen ones, a page each with every view (display/modules/cam_places.py)
+        from display.modules.cam_places import Intersections
+        self.places = keep("places", ("webcams",), lambda: Intersections(
+            self.webcam.hub, (cfg.modules.get("webcams") or {}).get("places") or {}))
+        self.panels["intersections"] = self.places.draw
+        self.full_panels["intersections_full"] = self.places.draw
+        self.tall_panels["intersections_tall"] = self.places.draw
+        self.takeover_panels["intersections_wall"] = self.places.draw
         # a looping clip of ready-made frames (the control panel's Clarity lab: display/modules/clip.py)
         from display.modules import clip
         self.clip = keep("clip", (), lambda: clip.ClipPanel(clip.store_for(getattr(loader, "data_dir", None))))
@@ -411,6 +419,9 @@ class Screen:
             try:
                 eng = self.engines[side]
                 nxt = eng.upcoming(now, ahead=GRID_WARM_AHEAD)     # the camera grid: every tile, well ahead
+                if nxt and str(nxt.get("panel", "")).startswith("intersections"):   # so are the intersections'
+                    self.places.warm(self._zone_of(nxt.get("panel"), side))
+                    continue
                 if not (nxt and str(nxt.get("panel", "")).startswith("webcam_grid")):
                     nxt = eng.upcoming(now)
                 if nxt and str(nxt.get("panel", "")).startswith("webcam"):

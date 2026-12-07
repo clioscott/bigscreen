@@ -834,6 +834,45 @@ def webcams_grid_preview(payload: dict = Body(default={})):
     return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/webcams/places/preview.png")
+def webcams_places_preview(payload: dict = Body(default={})):
+    """One page of the Intersections screen as the wall would show it: {"places": modules.webcams.places, "shape",
+    "scale", "place": which intersection, "view": which of its views is the large one}."""
+    from display.gfx import Canvas
+    from display.modules.cam_places import Intersections
+    def num(key, default=0):
+        try:
+            return int(payload.get(key) or default)
+        except (TypeError, ValueError):
+            return default
+    zones = _webcam_zones()
+    shape = payload.get("shape") if isinstance(payload.get("shape"), str) and payload.get("shape") in zones else "wall"
+    w, h = zones[shape]
+    scr = Intersections("http://127.0.0.1:1", payload.get("places") if isinstance(payload.get("places"), dict) else {})
+    c = Canvas(w, h)
+    if scr.places:
+        pi = max(0, min(len(scr.places) - 1, num("place")))
+        batch = {}
+        for (tw, th), keys in scr.needs(w, h).items():           # this intersection's tiles only
+            keys = [k for k in keys if k[0] == pi]
+            cams = [{"source": scr.places[pi]["views"][vi]["source"]} for _, vi in keys]
+            ok = [_still_ok(c2) for c2 in cams]
+            tiles = _grid_tiles([c2 for c2, good in zip(cams, ok) if good], tw, th, budget=GRID_FETCH_SEC)
+            it = iter(tiles)
+            for key, good in zip(keys, ok):
+                t = next(it) if good else None
+                if t is not None:
+                    batch[(*key, tw, th)] = t
+        steps = [s for s in scr.steps(batch, w, h) if s[0] == pi]
+        if steps:
+            scr.draw_page(c, (0, 0, w, h), batch, *steps[max(0, num("view")) % len(steps)])
+    scale = max(1, min(6, num("scale", 3)))
+    im = Image.fromarray(c.buf.copy()).resize((w * scale, h * scale), Image.NEAREST)
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/bc/roads/cameras")
 def bc_road_cameras():
     """Every DriveBC camera in and around the DriveBC screen's area (where it is, which way it looks), what is on

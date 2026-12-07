@@ -499,6 +499,7 @@ function seedWebcams() {
   seed(["modules", "webcams", "grid"], { cams: [], interval_ms: 200, hold_sec: 3, labels: true });
   seed(["modules", "webcams", "grid", "label"], { lines: [["street1"], ["street2"]], dir: "tag", at: "bottom" });
   seed(["modules", "webcams", "grid", "near"], { on: false, radius: 1, unit: "km", kinds: "city" });
+  seed(["modules", "webcams", "places"], { list: [], view_sec: 5 });
   // the settings for every webcam, all off; the caption's start from the first webcam's (or the defaults)
   const first = Object.values(wc.cams || {})[0]?.overlay || {};
   const fl = first.flags || {};
@@ -999,15 +1000,143 @@ const GridTab = {
   </div>`,
 };
 
-// --- the page: your webcams, the camera grid, and where to find more -------------------------------------------------
+// --- Intersections: a handful of chosen intersections, a page each with every view (display/modules/cam_places.py) ---
+const PLACE_SHAPES = { left: "intersections", right: "intersections", full: "intersections_full", tall: "intersections_tall", wall: "intersections_wall" };
+const PlacesTab = {
+  components: { InRotation },
+  setup() {
+    const s = store.draft.modules.webcams.places;
+    const found = computed(() => rotationEntries((e) => e.panel?.startsWith("intersections")));
+    const shape = ref(found.value[0] ? shapeOfPanel(found.value[0].e, found.value[0].side) : "wall");
+    // every intersection the hub knows: the cities' cameras by intersection, then DriveBC's bridges and tunnels
+    const all = ref([]);
+    const loading = ref(true);
+    onMounted(async () => {
+      try {
+        const d = await api("/api/webcams/traffic");
+        const by = new Map();
+        for (const city of d.cities) for (const c of city.cams.filter(ownCam)) {
+          const key = `${c.city}|${c.caption}`;
+          if (!by.has(key)) by.set(key, { name: c.caption, city: c.city, views: [] });
+          by.get(key).views.push({ name: c.name, source: { ...c.source }, thumb: c.thumb });
+        }
+        all.value = [...by.values(), ...d.crossings.map((x) => ({ name: x.label || x.short, city: "DriveBC",
+          views: x.cams.slice(0, 12).map((c) => ({ name: `${x.label || x.short} - ${c.look ? "looking " + c.look : c.name}`, source: { type: "drivebc", id: c.id } })) }))];
+      } catch (e) { fail(e); }
+      loading.value = false;
+    });
+    const query = ref("");
+    const same = (a, b) => a.name === b.name && a.city === b.city;
+    const has = (p) => s.list.some((x) => same(x, p));
+    const hits = computed(() => {
+      const words = query.value.toLowerCase().split(/\s+/).filter(Boolean);
+      if (!words.length) return [];
+      return all.value.filter((p) => words.every((w) => `${p.name} ${p.city}`.toLowerCase().includes(w))).slice(0, 12);
+    });
+    const sel = ref(0);
+    const view = ref(0);
+    const add = (p) => {
+      if (has(p)) return;
+      if (s.list.length >= 24) return toast("24 intersections at most", "bad");
+      s.list.push(clone(p));
+      sel.value = s.list.length - 1; view.value = 0;
+      toast(`${p.name} added. Save to keep it.`);
+      query.value = "";
+    };
+    const remove = (i) => { s.list.splice(i, 1); sel.value = Math.max(0, Math.min(sel.value, s.list.length - 1)); view.value = 0; };
+    const thumbOf = (v) => (v.source.type === "drivebc" ? `/api/webcams/drivebc/${v.source.id}.jpg`
+      : /^\/api\/webcams\/city\/[\w-]+\.jpg$/.test(v.thumb || "") ? v.thumb : snap(v.source));
+    const word = (v) => (v.name.includes(" - ") ? v.name.slice(v.name.lastIndexOf(" - ") + 3) : "");
+    const img = ref("");
+    const busy = ref(false);
+    let timer = null, url = "", asked = 0;
+    const render = async () => {
+      timer = null;
+      const mine = ++asked;                                  // a slower, older answer never replaces a newer one
+      if (!s.list.length) { img.value = ""; return; }
+      busy.value = true;
+      try {
+        const r = await fetch("/api/webcams/places/preview.png", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ places: clone(s), shape: shape.value, scale: 3, place: sel.value, view: view.value }) });
+        if (!r.ok) throw new Error(await r.text());
+        const blob = await r.blob();
+        if (mine !== asked) return;
+        if (url) URL.revokeObjectURL(url);
+        img.value = url = URL.createObjectURL(blob);
+      } catch (e) { fail(e); } finally { if (mine === asked) busy.value = false; }
+    };
+    watch(() => [JSON.stringify(s.list), shape.value, sel.value, view.value], () => { clearTimeout(timer); timer = setTimeout(render, 400); }, { immediate: true });
+    onBeforeUnmount(() => { clearTimeout(timer); if (url) URL.revokeObjectURL(url); });
+    const views = computed(() => s.list.reduce((n, p) => n + p.views.length, 0));
+    const secs = computed(() => views.value * (s.view_sec || 5));
+    const play = async () => {
+      if (dirty.value.length) await previewOnDisplay(Math.max(120, Math.ceil(secs.value) + 90), { hook: false });
+      playOnDisplay({ panel: PLACE_SHAPES[shape.value], advance: "cycles", cycles: 1, max_sec: Math.max(600, Math.ceil(secs.value) + 60) },
+        { side: SHAPES[shape.value].side, hold: false });
+    };
+    return { PLACE_SHAPES, SHAPES, s, found, shape, loading, query, hits, has, add, remove, thumbOf, word, sel, view, img, busy, views, secs, play, dirty };
+  },
+  template: `<div class="stack">
+    <div class="card"><div class="card-body stack" style="gap:10px">
+      <div class="faint" style="font-size:13px">A handful of intersections you choose, a page each: one view large with its streets, the next views beside it.
+        Every few seconds the views move up one, until every view of every intersection has been the large one; then the rotation moves on.</div>
+      <InRotation :found="found" what="Intersections" :shapes="PLACE_SHAPES"/>
+    </div></div>
+    <div class="two-col">
+      <div class="card"><div class="card-head"><Icon name="TrafficCone" :size="16"/><h3>Intersections</h3>
+          <span class="faint" style="font-size:12px">{{ s.list.length }} · drag to reorder</span><span class="spacer"></span>
+          <ConfirmButton v-if="s.list.length" small label="Remove all" @confirm="s.list.splice(0)"/></div>
+        <div class="card-body stack" style="gap:8px">
+          <input class="input" v-model="query" :placeholder="loading ? 'Loading the cameras…' : 'Add an intersection: type its streets (e.g. no 3 westminster), or a bridge'">
+          <div v-if="query && !loading" class="stack" style="gap:4px">
+            <button v-for="p in hits" :key="p.city + p.name" type="button" class="btn sm ghost" style="justify-content:flex-start" :disabled="has(p)" @click="add(p)">
+              <Icon :name="has(p) ? 'Check' : 'Plus'" :size="13"/><b>{{ p.name }}</b><span class="faint">{{ p.city }} · {{ p.views.length }} view{{ p.views.length === 1 ? '' : 's' }}</span></button>
+            <div class="faint" style="font-size:12.5px" v-if="!hits.length">No intersection matches “{{ query }}”.</div></div>
+          <div class="stack" style="gap:6px" v-sortable="{ list: s.list, handle: '.wc-place' }">
+            <div v-for="(p, i) in s.list" :key="p.city + p.name" class="wc-place row nowrap" :class="{on: sel === i}" @click="sel = i; view = 0"
+                 style="gap:8px; padding:6px 8px; border:1px solid var(--line-2); border-radius:8px; cursor:grab" :style="{borderColor: sel === i ? 'var(--accent)' : ''}">
+              <span class="mono faint" style="width:16px">{{ i + 1 }}</span>
+              <div class="grow" style="min-width:0"><b>{{ p.name }}</b> <span class="faint">{{ p.city }}</span>
+                <div class="row" style="gap:4px; margin-top:4px">
+                  <span v-for="(v, k) in p.views" :key="k" :title="v.name" style="position:relative; width:64px; height:42px; border-radius:5px; overflow:hidden; background:#000">
+                    <img :src="thumbOf(v)" loading="lazy" alt="" style="width:100%; height:100%; object-fit:cover; display:block">
+                    <span v-if="word(v)" style="position:absolute; left:0; right:0; bottom:0; padding:0 3px; background:rgba(0,0,0,.65); color:#ddd; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">{{ word(v) }}</span>
+                    <button v-if="p.views.length > 1" class="x" title="Leave this view out" @click.stop="p.views.splice(k, 1)"
+                            style="position:absolute; right:2px; top:2px; border:none; border-radius:4px; background:rgba(0,0,0,.75); color:#fff; padding:1px; cursor:pointer; display:inline-flex"><Icon name="X" :size="10"/></button></span></div></div>
+              <button class="btn sm ghost icon-only" title="Remove this intersection" @click.stop="remove(i)"><Icon name="X" :size="14"/></button></div>
+          </div>
+          <div class="empty" v-if="!s.list.length">No intersections yet. Search above for one by its streets.</div>
+        </div></div>
+      <div class="stack sticky">
+        <div class="card"><div class="card-head"><span class="live">LIVE</span><h3>On the wall</h3><span class="spacer"></span>
+            <select class="input" v-model="shape" style="width:auto; height:28px"><option v-for="(sh, k) in SHAPES" :key="k" :value="k">{{ sh.label }}</option></select></div>
+          <div class="card-body stack">
+            <div class="led"><img v-if="img" :src="img" alt="" :style="{opacity: busy ? .6 : 1}"><div v-else class="placeholder">{{ busy ? 'Fetching cameras…' : 'Add an intersection to see its page' }}</div></div>
+            <div class="row"><button class="btn sm" @click="view++" :disabled="!s.list.length"><Icon name="ChevronsUp" :size="14"/>Next view</button>
+              <span class="faint" style="font-size:12px">Click an intersection in the list to see its page.</span></div>
+            <div class="row"><button class="btn sm" @click="play" :disabled="!s.list.length"><Icon name="Play" :size="14"/>Play once on the wall</button>
+              <span class="faint" style="font-size:12px">{{ views }} views at {{ s.list.length }} intersection{{ s.list.length === 1 ? '' : 's' }}
+                · takes about {{ Math.round(secs) }} s{{ dirty.length ? ' · shows your unsaved changes' : '' }}.</span></div>
+          </div></div>
+        <div class="card"><div class="card-head"><Icon name="SlidersHorizontal" :size="16"/><h3>Timing</h3></div>
+          <div class="card-body fields">
+            <Field label="Each view large for" hint="Then the views move up one"><Stepper :modelValue="s.view_sec ?? 5" @update:modelValue="v => s.view_sec = v" :min="1" :max="60" unit=" s"/></Field>
+          </div></div>
+      </div>
+    </div>
+  </div>`,
+};
+
+// --- the page: your webcams, the camera grid, the intersections, and where to find more ------------------------------
 const TABS = [{ value: "list", label: "Your webcams", icon: "ListOrdered" }, { value: "grid", label: "Camera grid", icon: "Grid2x2" },
+  { value: "places", label: "Intersections", icon: "TrafficCone" },
   { value: "live", label: "Live YouTube cams", icon: "Youtube" }, { value: "traffic", label: "Intersection & traffic cams", icon: "TrafficCone" }];
 const WebcamList = {
-  components: { PlaylistTab, GridTab, TrafficCams, LiveGallery },
+  components: { PlaylistTab, GridTab, PlacesTab, TrafficCams, LiveGallery },
   setup() {
     const wc = seedWebcams();
     const cams = computed(() => Object.entries(store.draft.modules.webcams.cams || {}));
-    const tab = computed({ get: () => (store.route.params[0] === "~grid" ? "grid" : store.webcamTab || "list"),
+    const tab = computed({ get: () => (store.route.params[0] === "~grid" ? "grid" : store.route.params[0] === "~places" ? "places" : store.webcamTab || "list"),
       set: (v) => { store.webcamTab = v; if (store.route.params[0]) go("webcams"); } });
     const add = (from, open = true) => {
       const all = store.draft.modules.webcams.cams || (store.draft.modules.webcams.cams = {});
@@ -1036,7 +1165,8 @@ const WebcamList = {
     const toGrid = (list) => { store.draft.modules.webcams.grid.cams.push(...list); };
     const find = () => { tab.value = "traffic"; };
     const findForGrid = () => { store.trafficPick = true; tab.value = "traffic"; };
-    const counts = computed(() => ({ list: store.draft.modules.webcams.playlist.length, grid: store.draft.modules.webcams.grid.cams.length }));
+    const counts = computed(() => ({ list: store.draft.modules.webcams.playlist.length, grid: store.draft.modules.webcams.grid.cams.length,
+      places: store.draft.modules.webcams.places.list.length }));
     return { wc, cams, tab, add, haveId, pick, toGrid, find, findForGrid, counts, TABS, store };
   },
   template: `<div class="page">
@@ -1048,9 +1178,10 @@ const WebcamList = {
       <Icon :name="t.icon" :size="15"/>{{ t.label }}<span v-if="counts[t.value] != null" class="n">{{ counts[t.value] }}</span></button></div>
     <PlaylistTab v-if="tab === 'list'" @add="add()" @find="tab = 'live'"/>
     <GridTab v-else-if="tab === 'grid'" @find="findForGrid"/>
+    <PlacesTab v-else-if="tab === 'places'"/>
     <LiveGallery v-else-if="tab === 'live'" :have="haveId" @pick="pick"/>
     <TrafficCams v-else :cams="cams" :grid="wc.grid" @add="add($event, false)" @grid="toGrid"/>
-    <div class="faint" style="font-size:12.5px; margin-top:10px" v-if="tab !== 'grid'">Add by URL takes any YouTube live page, an HLS / MJPEG / RTSP stream,
+    <div class="faint" style="font-size:12.5px; margin-top:10px" v-if="tab !== 'grid' && tab !== 'places'">Add by URL takes any YouTube live page, an HLS / MJPEG / RTSP stream,
       a DriveBC camera number, or any still image that updates.</div>
   </div>`,
 };
@@ -1969,5 +2100,5 @@ const WebcamEditor = {
 export const Webcams = {
   components: { WebcamList, WebcamEditor },
   setup() { return { store }; },
-  template: `<WebcamEditor v-if="store.route.params[0] && store.route.params[0] !== '~grid'"/><WebcamList v-else/>`,
+  template: `<WebcamEditor v-if="store.route.params[0] && !['~grid', '~places'].includes(store.route.params[0])"/><WebcamList v-else/>`,
 };

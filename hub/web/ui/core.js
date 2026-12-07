@@ -215,6 +215,10 @@ export const PANEL_TYPES = {
   webcam_grid_tall: { label: "Camera grid (above the clock)", icon: "Grid2x2", full: true, passes: true, passWord: "pass through every camera", note: "Covers the ticker; the clock and date stay" },
   clip_tall: { label: "Clarity lab clip", icon: "FlaskConical", full: true, lab: true, note: "A test clip from the Clarity lab page, above the clock" },
   webcam_grid_wall: { label: "Camera grid (whole wall)", icon: "Grid2x2", full: true, passes: true, passWord: "pass through every camera", note: "Covers the ticker and clock too" },
+  intersections: { label: "Intersections", icon: "TrafficCone", passes: true, passWord: "pass through every view", note: "Chosen intersections, a page each with every view" },
+  intersections_full: { label: "Intersections (full width)", icon: "TrafficCone", full: true, passes: true, passWord: "pass through every view" },
+  intersections_tall: { label: "Intersections (above the clock)", icon: "TrafficCone", full: true, passes: true, passWord: "pass through every view", note: "Covers the ticker; the clock and date stay" },
+  intersections_wall: { label: "Intersections (whole wall)", icon: "TrafficCone", full: true, passes: true, passWord: "pass through every view", note: "Covers the ticker and clock too" },
   bridges: { label: "Bridges now", icon: "Construction", passes: true, passWord: "pass through every bridge", note: "2×2, paging through the bridges" },
   bridges_full: { label: "Bridges now (full width)", icon: "Construction", full: true, passes: true, passWord: "pass through every bridge" },
   bridges_wall: { label: "Bridges now (whole wall)", icon: "Construction", full: true, passes: true, passWord: "pass through every bridge", note: "Covers the ticker and clock too" },
@@ -330,6 +334,7 @@ export function entryTitle(e) {
   }
   if (e.panel === "weather" || e.panel === "weather_full") return WEATHER_SCREENS[e.weather_screen || "current"] || t?.label;
   if (e.panel?.startsWith("webcam_grid")) return "Camera grid";
+  if (e.panel?.startsWith("intersections")) return "Intersections";
   if (e.panel?.startsWith("webcam")) return !e.cam ? "Webcams" : store.draft?.modules?.webcams?.cams?.[e.cam]?.label || `Webcam: ${e.cam}`;
   if (e.panel === "quake") return "Earthquake warning";
   if (e.panel === "font_specimen") return "Font specimen";
