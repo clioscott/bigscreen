@@ -20,7 +20,8 @@ function entrySub(e) {
   }
   if (isWebcamList(e)) bits.push(`${listCount()} webcams, in the Webcams page's order`);
   if (e.panel.startsWith("webcam_grid")) bits.push(`${store.draft.modules.webcams?.grid?.cams?.length || 0} cameras`);
-  if (PANEL_TYPES[e.panel]?.full) bits.push(["weather_alert", "webcam_wall", "webcam_grid_wall", "bridges_wall", "timezones_wall", "iss_map_wall", "sats_overhead_wall"].includes(e.panel) ? "whole wall"
+  if (e.panel.startsWith("intersections")) bits.push(`${store.draft.modules.webcams?.places?.list?.length || 0} intersections`);
+  if (PANEL_TYPES[e.panel]?.full) bits.push(["weather_alert", "webcam_wall", "webcam_grid_wall", "intersections_wall", "bridges_wall", "timezones_wall", "iss_map_wall", "sats_overhead_wall"].includes(e.panel) ? "whole wall"
     : e.panel.endsWith("_tall") ? "above the clock" : "full width");
   if (e.priority === "next") bits.push("jumps the queue");
   return bits.join(" · ");
@@ -175,7 +176,7 @@ const SlotEditor = {
     <div class="field"><div class="label">Panel</div>
       <div class="type-grid"><button v-for="(pt, id) in PANEL_TYPES" :key="id" v-show="!pt.lab" type="button" class="type-card" :class="{on: e.panel === id}"
         :disabled="id === 'calendar' && side === 'right'" @click="setPanel(id)"><Icon :name="pt.icon" :size="16"/><span style="font-size:12.5px">{{ pt.label }}</span></button></div></div>
-    <div class="fields" v-if="t.sub || e.panel.startsWith('webcam_grid')">
+    <div class="fields" v-if="t.sub || e.panel.startsWith('webcam_grid') || e.panel.startsWith('intersections')">
       <Field v-if="t.sub === 'track'" label="Map"><select class="input" v-model="e.track">
         <option v-for="[id, tr] in tracks" :key="id" :value="id">{{ tr.label }}</option></select></Field>
       <Field v-if="t.sub === 'weather_screen'" label="Screen"><select class="input" v-model="e.weather_screen">
@@ -189,6 +190,8 @@ const SlotEditor = {
           are set on the Webcams page. <a href="#/webcams" class="btn sm" style="margin-left:6px"><Icon name="ArrowUpDown" :size="13"/>Reorder webcams</a></span></div>
       <div v-if="e.panel.startsWith('webcam_grid')" class="callout info" style="font-size:12.5px; grid-column:1 / -1"><Icon name="Grid2x2" :size="14"/>
         <span>The cameras, their order and the speed are set on the Webcams page. <a href="#/webcams/~grid" class="btn sm" style="margin-left:6px"><Icon name="Pencil" :size="13"/>Edit the grid</a></span></div>
+      <div v-if="e.panel.startsWith('intersections')" class="callout info" style="font-size:12.5px; grid-column:1 / -1"><Icon name="TrafficCone" :size="14"/>
+        <span>Which intersections, their order and how long each view shows are set on the Webcams page. <a href="#/webcams/~places" class="btn sm" style="margin-left:6px"><Icon name="Pencil" :size="13"/>Edit the intersections</a></span></div>
     </div>
     <div class="field"><div class="label">When it comes up</div>
       <div class="rule-list">

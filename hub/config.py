@@ -640,6 +640,29 @@ def _validate_webcams(wc):
             v = grid.get(key)
             if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi):
                 raise ConfigError(f"webcams.grid.{key} must be {lo}-{hi}")
+    places = wc.get("places")                             # the Intersections screen (display/modules/cam_places.py)
+    if places is not None:
+        if not isinstance(places, dict) or not isinstance(places.get("list", []), list):
+            raise ConfigError("webcams.places needs a list of intersections")
+        if len(places.get("list", [])) > 24:
+            raise ConfigError("intersections: 24 at most")
+        for i, pl in enumerate(places.get("list", [])):
+            what = f"intersection #{i + 1}"
+            if not isinstance(pl, dict) or not isinstance(pl.get("name", ""), str) or not isinstance(pl.get("city", ""), str):
+                raise ConfigError(f"{what} must be an object with a name")
+            views = pl.get("views")
+            if not isinstance(views, list) or not 1 <= len(views) <= 12:
+                raise ConfigError(f"{what} needs 1-12 views")
+            for v in views:
+                try:
+                    kind, _ = check_source(v.get("source") if isinstance(v, dict) else None)
+                except SourceError as e:
+                    raise ConfigError(f"{what}: {e}")
+                if kind not in ("drivebc", "image"):
+                    raise ConfigError(f"{what}: still cameras only")
+        v = places.get("view_sec")
+        if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool) or not 1 <= v <= 60):
+            raise ConfigError("webcams.places.view_sec must be 1-60")
     per = wc.get("per_turn", 1)
     if per != "all" and (not isinstance(per, int) or isinstance(per, bool) or not 1 <= per <= 50):
         raise ConfigError('webcams.per_turn must be 1-50 or "all"')

@@ -149,6 +149,13 @@ the rotation moves on. An intersection's views (NB, SB, EB, WB…) share one til
 second by default, faster when more views than that fit before the tile is replaced; it can be turned off). Cameras can be picked by hand or added by place: every camera within a radius of a point
 (nearby cameras join by themselves). Cameras that are down are skipped; they stay listed and on the map for a week.
 
+**Intersections**: a handful of intersections you choose (Webcams page → Intersections: search by street), a page
+each. One view is large, with its direction and the intersection's streets; the next views (up to three) are stacked
+beside it. Every few seconds the views move up one, so the top small one becomes the large one, until every view of
+every intersection has been the large one. At any size: a side, full width, above the clock or the whole wall.
+
+<p align="center"><img src="docs/media/intersections.png" alt="Intersections: one view large, the next three beside it" width="896"></p>
+
 ## Gallery
 
 <!-- gen:gallery -->
