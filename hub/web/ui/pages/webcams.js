@@ -1049,18 +1049,21 @@ const PlacesTab = {
     const word = (v) => (v.name.includes(" - ") ? v.name.slice(v.name.lastIndexOf(" - ") + 3) : "");
     const img = ref("");
     const busy = ref(false);
-    let timer = null, url = "";
+    let timer = null, url = "", asked = 0;
     const render = async () => {
       timer = null;
+      const mine = ++asked;                                  // a slower, older answer never replaces a newer one
       if (!s.list.length) { img.value = ""; return; }
       busy.value = true;
       try {
         const r = await fetch("/api/webcams/places/preview.png", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ places: clone(s), shape: shape.value, scale: 3, place: sel.value, view: view.value }) });
         if (!r.ok) throw new Error(await r.text());
+        const blob = await r.blob();
+        if (mine !== asked) return;
         if (url) URL.revokeObjectURL(url);
-        img.value = url = URL.createObjectURL(await r.blob());
-      } catch (e) { fail(e); } finally { busy.value = false; }
+        img.value = url = URL.createObjectURL(blob);
+      } catch (e) { fail(e); } finally { if (mine === asked) busy.value = false; }
     };
     watch(() => [JSON.stringify(s.list), shape.value, sel.value, view.value], () => { clearTimeout(timer); timer = setTimeout(render, 400); }, { immediate: true });
     onBeforeUnmount(() => { clearTimeout(timer); if (url) URL.revokeObjectURL(url); });

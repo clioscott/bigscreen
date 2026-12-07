@@ -642,7 +642,7 @@ def _validate_webcams(wc):
                 raise ConfigError(f"webcams.grid.{key} must be {lo}-{hi}")
     places = wc.get("places")                             # the Intersections screen (display/modules/cam_places.py)
     if places is not None:
-        if not isinstance(places, dict) or not isinstance(places.get("list", []), list):
+        if not isinstance(places, dict) or not isinstance(places.get("list"), list):       # (the panel reads the list)
             raise ConfigError("webcams.places needs a list of intersections")
         if len(places.get("list", [])) > 24:
             raise ConfigError("intersections: 24 at most")
@@ -654,6 +654,8 @@ def _validate_webcams(wc):
             if not isinstance(views, list) or not 1 <= len(views) <= 12:
                 raise ConfigError(f"{what} needs 1-12 views")
             for v in views:
+                if isinstance(v, dict) and not isinstance(v.get("name", ""), str):
+                    raise ConfigError(f"{what}: a view's name must be text")
                 try:
                     kind, _ = check_source(v.get("source") if isinstance(v, dict) else None)
                 except SourceError as e:

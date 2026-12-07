@@ -16,7 +16,7 @@ one becomes the large one. Once every view of every intersection has been the la
     +--------------------------+---------+
 
 The stills come from the hub already cropped and sized (the camera grid's /api/webcams/grid.bin, one request per tile
-size), fetched in the background ahead of the screen's turn and again every two minutes. Views that are down are left
+size), fetched in the background ahead of the screen's turn and again every 50 s while it's up or next. Views that are down are left
 out (their place beside the large view stays empty); an intersection with none up is skipped.
 """
 
@@ -36,8 +36,9 @@ VIEW_SEC = 5                 # each view is the large one this long
 STRIP_MAX = 3                # small views beside the large one
 STRIP_SHARE = 2 / 7          # of the zone's width (128 px of the wall's 448)
 NARROW = 220                 # zones narrower than this (the right side) show the large view only
-REFRESH_SEC = 120.0          # the cities' stills change every minute or two; each fetch downloads every view twice
-GIVE_UP_SEC = 25.0
+REFRESH_SEC = 50.0           # the hub answers with its last build and makes a new one for the next ask, so the
+                             # asks before a turn (it's warmed two minutes ahead) end on pictures under a minute old
+GIVE_UP_SEC = 45.0           # played with no tiles yet (never warmed): a few tile sizes, a slow camera in each
 FONT_DIR = "fonts/alert/"
 NAME_FONTS = ("9x15B", "7x13B", "6x10", "5x8")      # the streets: the biggest that fits
 AMBER, WHITE, GREY, DIM = Color(255, 200, 40), Color(240, 240, 240), Color(150, 150, 150), Color(70, 70, 70)
@@ -49,7 +50,7 @@ def places_of(s) -> list:
     for p in (s.get("list") if isinstance(s, dict) and isinstance(s.get("list"), list) else []):
         if not isinstance(p, dict):
             continue
-        views = [v for v in (p.get("views") if isinstance(p.get("views"), list) else [])
+        views = [{**v, "name": str(v.get("name") or "")} for v in (p.get("views") if isinstance(p.get("views"), list) else [])
                  if isinstance(v, dict) and isinstance(v.get("source"), dict)]
         if views:
             out.append({"name": str(p.get("name") or ""), "city": str(p.get("city") or ""), "views": views})

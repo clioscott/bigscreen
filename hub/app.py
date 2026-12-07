@@ -840,13 +840,18 @@ def webcams_places_preview(payload: dict = Body(default={})):
     "scale", "place": which intersection, "view": which of its views is the large one}."""
     from display.gfx import Canvas
     from display.modules.cam_places import Intersections
+    def num(key, default=0):
+        try:
+            return int(payload.get(key) or default)
+        except (TypeError, ValueError):
+            return default
     zones = _webcam_zones()
-    shape = payload.get("shape") if payload.get("shape") in zones else "wall"
+    shape = payload.get("shape") if isinstance(payload.get("shape"), str) and payload.get("shape") in zones else "wall"
     w, h = zones[shape]
     scr = Intersections("http://127.0.0.1:1", payload.get("places") if isinstance(payload.get("places"), dict) else {})
     c = Canvas(w, h)
     if scr.places:
-        pi = max(0, min(len(scr.places) - 1, int(payload.get("place") or 0)))
+        pi = max(0, min(len(scr.places) - 1, num("place")))
         batch = {}
         for (tw, th), keys in scr.needs(w, h).items():           # this intersection's tiles only
             keys = [k for k in keys if k[0] == pi]
@@ -860,8 +865,8 @@ def webcams_places_preview(payload: dict = Body(default={})):
                     batch[(*key, tw, th)] = t
         steps = [s for s in scr.steps(batch, w, h) if s[0] == pi]
         if steps:
-            scr.draw_page(c, (0, 0, w, h), batch, *steps[max(0, int(payload.get("view") or 0)) % len(steps)])
-    scale = max(1, min(6, int(payload.get("scale") or 3)))
+            scr.draw_page(c, (0, 0, w, h), batch, *steps[max(0, num("view")) % len(steps)])
+    scale = max(1, min(6, num("scale", 3)))
     im = Image.fromarray(c.buf.copy()).resize((w * scale, h * scale), Image.NEAREST)
     out = io.BytesIO()
     im.save(out, "PNG")

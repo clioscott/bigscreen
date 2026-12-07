@@ -152,6 +152,8 @@ def test_hub_preview_draws_the_chosen_page(monkeypatch):
     assert im.shape == (192, 448, 3)
     assert int(im[60, 100, 0]) == 180 and int(im[30, 380, 0]) == 240          # southbound large, westbound next
     assert hub_app.webcams_places_preview({"places": {}, "shape": "full", "scale": 2}).body[:4] == b"\x89PNG"
+    odd = {"places": PLACES, "shape": [1], "scale": "big", "place": "x", "view": [2]}        # nonsense: the defaults
+    assert hub_app.webcams_places_preview(odd).body[:4] == b"\x89PNG"
 
 
 def test_places_validate():
@@ -160,7 +162,9 @@ def test_places_validate():
     config.validate(cfg(PLACES))
     config.validate(cfg({"list": []}))
     video = {"name": "X", "views": [{"name": "X", "source": {"type": "youtube", "url": "https://youtube.com/x"}}]}
-    for bad in ({"list": "x"}, {"list": [{"name": "X", "views": []}]}, {"list": [video]},
+    numbered = {"name": "X", "views": [{"name": 5, "source": _src("x")}]}
+    assert cp.places_of({"list": [numbered]})[0]["views"][0]["name"] == "5"          # (the display copes all the same)
+    for bad in ({"list": "x"}, {"view_sec": 5}, {"list": [numbered]}, {"list": [{"name": "X", "views": []}]}, {"list": [video]},
                 {**PLACES, "view_sec": 0}, {"list": [PLACES["list"][2]] * 25}):
         with pytest.raises(config.ConfigError):
             config.validate(cfg(bad))

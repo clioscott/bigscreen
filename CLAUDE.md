@@ -318,7 +318,7 @@ once (`hold: false`), so the rotation resumes by itself.
   over `/api/webcams/traffic`, grouped by city + caption; DriveBC's crossings too). A page per intersection: one view
   large, the next up to three stacked beside it, moving up one every `view_sec`; "done" once every view was large.
   Tiles come from the camera grid's `/api/webcams/grid.bin`, one request per tile size (large, small), each view named
-  `"<place>:<view>"`; fetched ahead of its turn (`_warm_next`) and every 2 min. Preview: `/api/webcams/places/preview.png`.
+  `"<place>:<view>"`; fetched ahead of its turn (`_warm_next`) and every 50 s. Preview: `/api/webcams/places/preview.png`.
 - Camera grid (`webcam_grid*`): stills only, tiles filling the frame (`rows`, `cols` or auto) revealed one per
   `interval_ms`, an intersection's views sharing one tile that loops through them every `view_ms`, sped up so every view shows
   before the tile is replaced (`group_views`, on;
