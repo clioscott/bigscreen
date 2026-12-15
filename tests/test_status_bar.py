@@ -142,6 +142,11 @@ def test_unknown_widget_types_are_dropped_and_options_filled():
     ({"widgets": [{"type": "next_meeting", "rules": {"alert": {"before_s": -1}}}]}, "alert before_s"),
     ({"widgets": [{"type": "next_meeting", "rules": {"skip_words": "x"}}]}, "list of text"),
     ({"widgets": [{"type": "next_meeting", "rules": {"colour": 1}}]}, "unknown setting"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"skip_prefixes": [" "]}}]}, "blank entry"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"skip_words": ["\ufe0f"]}}]}, "blank entry"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"from": "09:00", "to": "09:00"}}]}, "same time"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"min_minutes": 60, "max_minutes": 30}}]}, "longer than longest"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"lookahead_days": 1.9}}]}, "whole number"),
     ({"widgets": {}}, "must be a list"),
     ({"idle": {"text": "x" * 81}}, "80 characters"),
     ({"pickup_schedule": {"2027-02-30": ["GREEN"]}}, "not a YYYY-MM-DD"),
@@ -842,3 +847,33 @@ def test_preview_draws_the_unsaved_section(hub):
                                 "time": soon.timestamp() - 3})
     img = np.array(Image.open(_io.BytesIO(r.body)).convert("RGB"))
     assert has(img, BORDER_RED)                                        # the start alert at that moment
+
+
+def test_overnight_hours():
+    assert judged(ev("Late", at(19)), **{"from": "18:00", "to": "08:00"})[4]
+    assert judged(ev("Early", at(7)), **{"from": "18:00", "to": "08:00"})[4]
+    assert "outside" in judged(ev("Noon", at(12)), **{"from": "18:00", "to": "08:00"})[5]
+
+
+def test_blank_entries_never_match_everything():
+    r = meetings.rules({"rules": {"skip_prefixes": [" ", "\ufe0f"], "skip_words": [" "], "only_words": [" "]}})
+    assert r["skip_prefixes"] == [] and r["skip_words"] == [] and r["only_words"] == []
+    assert judged(ev("Team sync", at(14)), skip_words=[" "])[4]
+
+
+def test_preview_refuses_bad_numbers(hub):
+    app, _ = hub
+    from fastapi import HTTPException
+    for bad in ({"width": "x"}, {"time": "nan"}, {"time": 1e20}, {"scale": "big"}):
+        with pytest.raises(HTTPException) as e:
+            app.status_bar_preview({"section": {}, **bad})
+        assert e.value.status_code == 400
+
+
+def test_only_one_row_is_marked_shown(hub, monkeypatch, tmp_path):
+    import json as _json
+    app, soon = hub
+    two = [ev("Acme Law - Export", soon, 30), ev("Beta Co - Export", soon, 30)]
+    (tmp_path / "calendar.json").write_text(_json.dumps(two), encoding="utf-8")
+    d = app.status_bar_meetings({"rules": {}})
+    assert d["picked"]["row"] == 0

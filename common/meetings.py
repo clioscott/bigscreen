@@ -67,12 +67,12 @@ def rules(spec: dict | None) -> dict:
         if k == "alert" and isinstance(v, dict):
             out["alert"].update({a: b for a, b in v.items() if a in out["alert"]})
         elif k in LISTS and isinstance(v, list):
-            out[k] = [str(x) for x in v if isinstance(x, (str, int, float)) and str(x) != ""]
+            out[k] = [str(x).strip() for x in v if isinstance(x, (str, int, float)) and _plain(str(x)).strip()]
         elif k in CHOICES and v in CHOICES[k]:
             out[k] = v
         elif k in NUMBERS and isinstance(v, (int, float)) and not isinstance(v, bool):
             lo, hi = NUMBERS[k]
-            out[k] = max(lo, min(hi, int(v)))
+            out[k] = max(lo, min(hi, int(round(v))))
         elif k in ("from", "to") and isinstance(v, str) and (v == "" or _HM.match(v)):
             out[k] = v
         elif k == "video_only" and isinstance(v, bool):
@@ -91,13 +91,15 @@ def problems(raw) -> list[str]:
         if k in LISTS:
             if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
                 out.append(f"Next meeting {k.replace('_', ' ')} must be a list of text")
+            elif any(not _plain(x).strip() for x in v):
+                out.append(f"Next meeting {k.replace('_', ' ')} can't have a blank entry (it would match every title)")
         elif k in CHOICES:
             if v not in CHOICES[k]:
                 out.append(f"Next meeting {k.replace('_', ' ')} must be one of {', '.join(CHOICES[k])}")
         elif k in NUMBERS:
             lo, hi = NUMBERS[k]
-            if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
-                out.append(f"Next meeting {k.replace('_', ' ')} must be a number from {lo} to {hi}")
+            if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+                out.append(f"Next meeting {k.replace('_', ' ')} must be a whole number from {lo} to {hi}")
         elif k in ("from", "to"):
             if not (isinstance(v, str) and (v == "" or _HM.match(v))):
                 out.append(f"Next meeting '{k}' must be a time like 08:30, or empty")
@@ -114,12 +116,17 @@ def problems(raw) -> list[str]:
                         out.append("Next meeting alert on must be true or false")
                 elif a in ALERT_NUMBERS:
                     lo, hi = ALERT_NUMBERS[a]
-                    if isinstance(b, bool) or not isinstance(b, (int, float)) or not lo <= b <= hi:
-                        out.append(f"Next meeting alert {a} must be a number from {lo} to {hi}")
+                    if isinstance(b, bool) or not isinstance(b, int) or not lo <= b <= hi:
+                        out.append(f"Next meeting alert {a} must be a whole number from {lo} to {hi}")
                 else:
                     out.append(f"Next meeting alert has an unknown setting '{a}'")
         else:
             out.append(f"Next meeting rules have an unknown setting '{k}'")
+    if raw.get("from") and raw.get("from") == raw.get("to"):
+        out.append("Next meeting 'from' and 'to' are the same time, so nothing would count")
+    mn, mx = raw.get("min_minutes"), raw.get("max_minutes")
+    if isinstance(mn, int) and isinstance(mx, int) and mn and mx and mn > mx:
+        out.append("Next meeting shortest is longer than longest, so nothing would count")
     return out
 
 
@@ -194,13 +201,14 @@ def judge(e: dict, r: dict, ctx: Context):
         return out("calendar skipped")
     plain = _plain(summary)
     for p in r["skip_prefixes"]:
-        if p and plain.startswith(_plain(p)):
+        if _plain(p).strip() and plain.startswith(_plain(p).strip()):
             return out(f"starts with {p}")
     tl = title.lower()
     for w in r["skip_words"]:
-        if w and w.lower() in tl:
+        if w.strip() and w.strip().lower() in tl:
             return out(f"title has '{w}'")
-    if r["only_words"] and not any(w and w.lower() in tl for w in r["only_words"]):
+    only = [w.strip().lower() for w in r["only_words"] if w.strip()]
+    if only and not any(w in tl for w in only):
         return out("title has none of the words it must")
     attendees = e.get("attendees") if isinstance(e.get("attendees"), list) else []
     me = next((a for a in attendees if isinstance(a, dict) and a.get("self")), None)
@@ -235,7 +243,11 @@ def judge(e: dict, r: dict, ctx: Context):
     if lo is not None or hi is not None:
         d = datetime.datetime.fromtimestamp(st)
         m = d.hour * 60 + d.minute
-        if (lo is not None and m < lo) or (hi is not None and m >= hi):
+        if lo is not None and hi is not None and lo > hi:          # overnight, e.g. 18:00 to 08:00
+            inside = m >= lo or m < hi
+        else:
+            inside = (lo is None or m >= lo) and (hi is None or m < hi)
+        if not inside:
             return out("outside the hours")
     return out("")
 

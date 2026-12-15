@@ -84,9 +84,11 @@ const RulesEditor = {
     const ival = setInterval(load, 60000);
     onBeforeUnmount(() => { clearInterval(ival); clearTimeout(timer); });
     const when = (t) => { const d = new Date(t * 1000); return `${DAYS[d.getDay()]} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
-    const isPicked = (e) => picked.value && picked.value.start === e.start && e.counts;
+    const isPicked = (e, i) => picked.value && picked.value.row === i;
+    // the client calls panel's markers, and any the rules name that it doesn't (so they can be switched off)
+    const markers = computed(() => [...props.meta.markers, ...r.value.markers.filter((m) => !props.meta.markers.includes(m))]);
     const switching = computed({ get: () => r.value.switch_after_min > 0, set: (v) => { r.value.switch_after_min = v ? 10 : 0; } });
-    return { r, has, flip, calOn, markerOn, rows, picked, err, when, isPicked, switching, KIND_STYLE,
+    return { r, has, flip, calOn, markerOn, markers, rows, picked, err, when, isPicked, switching, KIND_STYLE,
       jumpTo: (e) => emit("jump", e.start - 5) };
   },
   template: `<div class="two-col">
@@ -104,7 +106,7 @@ const RulesEditor = {
       <Field label="Skip titles containing" hint="Any case, anywhere in the title."><TagList :list="r.skip_words" placeholder="e.g. lunch"/></Field>
       <Field label="Only titles containing" hint="When there are words here, an event must have one of them to count."><TagList :list="r.only_words" placeholder="e.g. Export"/></Field>
       <Field label="Status markers that take a call off" hint="The client calls panel's markers: a call marked like this isn't shown and doesn't alert.">
-        <div class="chips"><span v-for="m in meta.markers" :key="m" class="chip" :class="{off: !markerOn(m)}" style="cursor:pointer; padding-right:11px" @click="flip(r.markers, m)">{{ m }}</span></div></Field>
+        <div class="chips"><span v-for="m in markers" :key="m" class="chip" :class="{off: !markerOn(m)}" style="cursor:pointer; padding-right:11px" @click="flip(r.markers, m)">{{ m }}</span></div></Field>
       <div class="fields">
         <Field label="Events marked free"><Seg v-model="r.free" :options="[{value:'skip', label:'Skip'}, {value:'count', label:'Count'}]"/></Field>
         <Field label="Not accepted yet" hint="Unanswered or maybe"><Seg v-model="r.tentative" :options="[{value:'count', label:'Count'}, {value:'skip', label:'Skip'}]"/></Field>
@@ -130,16 +132,16 @@ const RulesEditor = {
       </div>
       <div class="faint" style="font-size:12.5px">Events with a word from the calendar's "no alert" list still count but never flash.</div>
     </div>
-    <div class="stack sticky">
+    <div class="stack">
       <div class="section-title">Coming up <span class="faint" style="text-transform:none; letter-spacing:0">(click one to preview its start)</span></div>
       <div class="callout" v-if="err"><Icon name="TriangleAlert" :size="15"/>{{ err }}</div>
       <div class="list" style="max-height: 640px; overflow:auto">
-        <div class="list-row" v-for="e in rows" :key="e.start + e.title" @click="jumpTo(e)" style="cursor:pointer"
-             :style="isPicked(e) ? {background: 'var(--accent-soft)'} : (e.counts ? {} : {opacity: .5})">
+        <div class="list-row" v-for="(e, i) in rows" :key="i + ':' + e.start + e.title" @click="jumpTo(e)" style="cursor:pointer"
+             :style="isPicked(e, i) ? {background: 'var(--accent-soft)'} : (e.counts ? {} : {opacity: .5})">
           <span class="mono" style="width: 80px">{{ when(e.start) }}</span>
           <span class="pill" :style="e.kind && KIND_STYLE[e.kind] ? {background: KIND_STYLE[e.kind], color: '#fff'} : {}">{{ e.kind || 'Meeting' }}</span>
           <span class="ellipsis" style="flex:1; min-width:0">{{ e.title }}</span>
-          <span v-if="isPicked(e)" class="pill accent">{{ picked.mode === 'next' ? 'Showing' : picked.mode === 'now' ? 'On now' : 'Alert' }}</span>
+          <span v-if="isPicked(e, i)" class="pill accent">{{ picked.mode === 'next' ? 'Showing' : picked.mode === 'now' ? 'On now' : 'Alert' }}</span>
           <span v-else-if="e.counts" class="pill ok">Counts</span>
           <span v-else class="faint" style="font-size:12px; text-align:right">{{ e.reason }}</span>
         </div>
@@ -174,7 +176,7 @@ const DraftPreview = {
     let started = Date.now() / 1000;
     watch(() => props.at, () => { started = Date.now() / 1000; draw(); });
     watch(() => JSON.stringify(props.section), () => draw(), { immediate: true });
-    const loop = () => { if (!alive) return; draw(); timer = setTimeout(loop, 500); };
+    const loop = () => { if (!alive) return; if (!document.hidden) draw(); timer = setTimeout(loop, document.hidden ? 2000 : 500); };
     onMounted(loop);
     onBeforeUnmount(() => { alive = false; clearTimeout(timer); if (last) URL.revokeObjectURL(last); });
     return { src, err };

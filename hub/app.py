@@ -1,7 +1,9 @@
 """Control panel HTTP API + static UI (served on hub.panel_port, default 8800)."""
 
 import asyncio
+import datetime
 import io
+import math
 import os
 import re
 import threading
@@ -2377,10 +2379,22 @@ def status_bar_meta():
             "calendars": cals, "markers": markers}
 
 
+_cal_cache = {"key": None, "events": []}
+
+
 def _calendar_events():
-    raw = read_json(paths.DATA_DIR / "calendar.json", []) or []
-    ev = raw if isinstance(raw, list) else (raw.get("events") if isinstance(raw, dict) else None)
-    return ev if isinstance(ev, list) else []
+    """calendar.json's events, read again only when the file changes (the panel's preview asks twice a second)."""
+    p = paths.DATA_DIR / "calendar.json"
+    try:
+        st = p.stat()
+        key = (str(p), st.st_mtime, st.st_size)
+    except OSError:
+        return []
+    if _cal_cache["key"] != key:
+        raw = read_json(p, []) or []
+        ev = raw if isinstance(raw, list) else (raw.get("events") if isinstance(raw, dict) else None)
+        _cal_cache.update(key=key, events=ev if isinstance(ev, list) else [])
+    return _cal_cache["events"]
 
 
 @app.post("/api/status_bar/meetings")
@@ -2396,8 +2410,9 @@ def status_bar_meetings(payload: dict = Body(...)):
     ctx = meetings.Context((config.load().get("modules") or {}).get("calendar"))
     now = time.time()
     horizon = now + r["lookahead_days"] * 86400
+    events = _calendar_events()
     rows = []
-    for e in _calendar_events():
+    for e in events:
         try:
             j = meetings.judge(e, r, ctx)
         except Exception:
@@ -2407,9 +2422,12 @@ def status_bar_meetings(payload: dict = Body(...)):
         rows.append({"start": j[0], "end": j[1], "kind": j[2], "title": j[3], "counts": j[4], "reason": j[5],
                      "no_alert": j[6], "calendar": e.get("_source_calendar")})
     rows.sort(key=lambda x: x["start"])
-    picked = meetings.pick(meetings.counted(_calendar_events(), r, ctx), r, now)
-    return {"now": now, "events": rows[:80], "picked": None if picked is None else
-            {"mode": picked[0], "start": picked[1], "kind": picked[3]}}
+    rows = rows[:80]
+    picked = meetings.pick(meetings.counted(events, r, ctx), r, now)
+    row = None if picked is None else next((i for i, x in enumerate(rows) if x["counts"] and x["start"] == picked[1]
+                                            and x["kind"] == picked[3]), None)
+    return {"now": now, "events": rows, "picked": None if picked is None else
+            {"mode": picked[0], "start": picked[1], "kind": picked[3], "row": row}}
 
 
 class _PreviewLoader:
@@ -2448,8 +2466,15 @@ def status_bar_preview(payload: dict = Body(...)):
         raise HTTPException(400, "; ".join(probs))
     cfg = config.load()
     cfg = {**cfg, "modules": {**(cfg.get("modules") or {}), "status_bar": section or {}}}
-    width = max(60, min(448, int(payload.get("width") or 278)))
-    t = float(payload["time"]) if payload.get("time") else time.time() + float(payload.get("at") or 0)
+    try:
+        width = max(60, min(448, int(payload.get("width") or 278)))
+        t = float(payload["time"]) if payload.get("time") else time.time() + float(payload.get("at") or 0)
+        k = max(1, min(6, int(payload.get("scale") or 3)))
+        if not math.isfinite(t) or abs(t - time.time()) > 400 * 86400:
+            raise ValueError
+        datetime.datetime.fromtimestamp(t)
+    except (TypeError, ValueError, OverflowError, OSError):
+        raise HTTPException(400, "width, scale and time must be numbers (time within a year or so of now)")
     loader = _PreviewLoader(t - time.time())
     for name in ("calendar", "weather"):                # what the health check looks at
         loader.get_data(name)
@@ -2458,7 +2483,6 @@ def status_bar_preview(payload: dict = Body(...)):
     c = Canvas(width, 16)
     r.render(c, 0, 1, width, 14, now=t)
     frame = c.buf
-    k = max(1, min(6, int(payload.get("scale") or 3)))
     img = Image.fromarray(frame).resize((frame.shape[1] * k, frame.shape[0] * k), Image.NEAREST)
     bio = io.BytesIO()
     img.save(bio, "PNG", compress_level=1)
