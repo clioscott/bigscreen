@@ -32,6 +32,9 @@ class _Ctx:
 
 
 class StatusBarRenderer(ModuleRenderer):
+    TYPES = {"calendar": sw.InProgressWidget, "weather": sw.WeatherWidget, "sun": sw.SunWidget,
+             "clock": sw.ClockWidget, "market": sw.MarketWidget}
+
     def __init__(self, config, loader=None):
         super().__init__(config)
         self.loader = loader
@@ -62,8 +65,8 @@ class StatusBarRenderer(ModuleRenderer):
                 w = sw.PickupWidget(self, spec, st["pickup_schedule"])
             elif t == "next_meeting":
                 w = sw.NextMeetingWidget(self, spec)
-            elif t == "calendar":
-                w = sw.InProgressWidget(self, spec)
+            elif t in self.TYPES:
+                w = self.TYPES[t](self, spec)
             else:
                 continue
             self.widgets.append((spec.get("place", "taskbar"), w))
@@ -130,6 +133,13 @@ class StatusBarRenderer(ModuleRenderer):
                 break
             if it in items:
                 items.remove(it)
+        # 4. room freed by the slot or by leaving widgets out goes back to full forms, highest priority first
+        for it in items:
+            while it["form"] > 0:
+                it["form"] -= 1
+                if need() > width:
+                    it["form"] += 1
+                    break
         if filler is not None and filler not in items:
             filler = None
         return items, slot, filler, need()

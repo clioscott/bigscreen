@@ -40,6 +40,7 @@ def at(h, m=0, s=0.0, day=TUE):
 
 
 EXPORT = ev("Acme Law - Export", at(14), 60)
+BASE = {"widgets": [{"type": "next_meeting"}, {"type": "pickup", "place": "tray"}]}     # the layout tests' bar
 WED_EXPORT = ev("Acme Law - Export", WED.replace(hour=14), 60)
 
 
@@ -110,7 +111,8 @@ def ctx(now):
 def test_defaults_when_the_config_has_no_section():
     st = sb.settings(None)
     assert [(w["type"], w["place"], w["on"]) for w in st["widgets"]] == [
-        ("next_meeting", "taskbar", True), ("pickup", "tray", True), ("calendar", "taskbar", False)]
+        ("next_meeting", "taskbar", True), ("weather", "taskbar", True), ("sun", "taskbar", True),
+        ("pickup", "tray", True), ("clock", "tray", True), ("market", "taskbar", False), ("calendar", "taskbar", False)]
     assert st["widgets"][0]["show"] == "all"
     assert st["idle"]["text"] == "System Online"
     assert st["pickup_schedule"]["2026-12-16"] == ["GARBAGE", "RECYCLE", "GREEN"]
@@ -171,31 +173,31 @@ def test_next_call_skips_process_prep_and_other_blocks(make):
               ev("Focus", at(13, 30), 60, etype="focusTime"),
               ev("Home", at(13, 30), 60, etype="workingLocation"),
               EXPORT]
-    assert state(make(None, events)) == ("next", "14:00", "Export")
+    assert state(make(BASE, events)) == ("next", "14:00", "Export")
 
 
 def test_next_meeting_now_and_calls_only(make):
     events = [ev("Team sync", at(13, 30), 30), EXPORT]
-    assert state(make(None, events)) == ("next", "13:30", None)
-    assert state(make(None, events, now=at(13, 40))) == ("now", "13:30", None)
-    calls = {"widgets": [{"type": "next_meeting", "show": "calls"}]}
+    assert state(make(BASE, events)) == ("next", "13:30", None)
+    assert state(make(BASE, events, now=at(13, 40))) == ("now", "13:30", None)
+    calls = {"widgets": [{"type": "next_meeting", "show": "calls"}]}  # noqa
     assert state(make(calls, events, now=at(13, 40))) == ("next", "14:00", "Export")
 
 
 def test_nothing_further_than_a_week(make):
-    assert state(make(None, [ev("Far - Export", at(14) + datetime.timedelta(days=8))])) is None
+    assert state(make(BASE, [ev("Far - Export", at(14) + datetime.timedelta(days=8))])) is None
 
 
 def test_start_alert_window(make):
-    assert state(make(None, [EXPORT], now=at(13, 59, 49)))[0] == "next"       # 11 s before: not yet
+    assert state(make(BASE, [EXPORT], now=at(13, 59, 49)))[0] == "next"       # 11 s before: not yet
     for s in (-10, 0, 29, 31, 120):
-        assert state(make(None, [EXPORT], now=at(14, 0, s)))[0] == "alert", s
-    assert state(make(None, [EXPORT], now=at(14, 2, 1)))[0] == "now"
+        assert state(make(BASE, [EXPORT], now=at(14, 0, s)))[0] == "alert", s
+    assert state(make(BASE, [EXPORT], now=at(14, 2, 1)))[0] == "now"
 
 
 @pytest.mark.parametrize("s, burst", [(-5, False), (1, True), (28, True), (35, False), (100, False)])
 def test_start_alert_cadence(make, s, burst):
-    r = make(None, [EXPORT], now=at(14, 0, s))
+    r = make(BASE, [EXPORT], now=at(14, 0, s))
     frames = []
     for dt in (0.01, 0.06, 0.51):
         make.set_now(at(14, 0, s + dt))
@@ -207,35 +209,35 @@ def test_start_alert_cadence(make, s, burst):
 
 
 def test_suppressed_events_dont_alert(make):
-    r = make(None, [EXPORT], now=at(14, 0, 5),
+    r = make(BASE, [EXPORT], now=at(14, 0, 5),
              calendar={"event_processing": {"suppress_alerts_containing": ["Acme"]}})
     assert state(r)[0] == "now"
 
 
 def test_start_alert_fills_the_free_room(make):
-    red = cols(draw(make(None, [EXPORT], now=at(14, 0, 40))), BORDER_RED)
+    red = cols(draw(make(BASE, [EXPORT], now=at(14, 0, 40))), BORDER_RED)
     assert red[0] == 0 and red[-1] == W - 1
 
 
 def test_start_alert_leaves_the_tray_alone(make):
-    strip = draw(make(None, [WED_EXPORT], now=WED.replace(hour=14, second=40)))
+    strip = draw(make(BASE, [WED_EXPORT], now=WED.replace(hour=14, second=40)))
     red, brown = cols(strip, BORDER_RED), cols(strip, GARBAGE_BROWN)
     assert len(brown) and red[-1] < brown[0] - 3                   # the labels keep their place, a line between
 
 
 # --- layout --------------------------------------------------------------------
 def test_idle_message_only_when_nothing_shows(make):
-    assert lit(draw(make(None, [])))[0] == 2
-    strip = draw(make(None, [EXPORT]))
+    assert lit(draw(make(BASE, [])))[0] == 2
+    strip = draw(make(BASE, [EXPORT]))
     assert has(strip, EXPORT_BLUE) and not strip[:, 120:].any()
 
 
 def test_empty_idle_message_leaves_the_bar_dark(make):
-    assert lit(draw(make({"idle": {"text": ""}}, []))) is None
+    assert lit(draw(make({**BASE, "idle": {"text": ""}}, []))) is None
 
 
 def test_pickup_in_the_tray_sits_at_the_right(make):
-    first, last = lit(draw(make(None, [], now=WED)))
+    first, last = lit(draw(make(BASE, [], now=WED)))
     assert last == W - 1 and first > W // 3
 
 
@@ -257,7 +259,7 @@ def test_a_line_between_neighbours(make):
 
 
 def test_compact_form_then_left_out_when_space_is_short(make):
-    r = make(None, [WED_EXPORT], now=WED)
+    r = make(BASE, [WED_EXPORT], now=WED)
     full, narrow = draw(r), draw(r, 190)                           # labels + a full Export chip won't fit in 190
     assert has(narrow, GARBAGE_BROWN) and has(narrow, EXPORT_BLUE)
     assert len(cols(narrow, EXPORT_BLUE)) < len(cols(full, EXPORT_BLUE))      # EXP instead of EXPORT
@@ -267,7 +269,7 @@ def test_compact_form_then_left_out_when_space_is_short(make):
 
 def test_shared_slot_takes_turns(make):
     from display.modules import status
-    r = make(None, [WED_EXPORT], now=WED)
+    r = make(BASE, [WED_EXPORT], now=WED)
     r.feed.refresh(WED.timestamp())
     items, slot, _filler, need = r.layout(ctx(WED), 165)
     assert len(slot) == 2 and need <= 165
@@ -364,3 +366,122 @@ def test_the_start_alert_takes_the_room_even_below_in_progress(make):
     strip = draw(r)
     red = cols(strip, BORDER_RED)
     assert red.max() - red.min() > 150                            # the alert box spans most of the bar
+
+# --- weather, sun, clocks ------------------------------------------------------
+def weather(**cur):
+    now = TUE.timestamp()
+    c = {"temp_c": 7.6, "icon_code": 0, "is_night": False, "weather_text": "Sunny", **cur}
+    return {"_fetched_utc": now - 600, "current": c, "daily": [{"hi": 8, "lo": 2}],
+            "px": {"utc_offset_h": -7.0, "sunrise_min": 541, "sunset_min": 1034,
+                   "hours": [{"t": now + 3600 * k, "code": 12 if k == 3 else 0, "pop": 70 if k == 3 else 0}
+                             for k in range(1, 8)]}}
+
+
+def widget(make, kind, data, now=TUE, **opts):
+    from display.modules import status
+    r = make({"widgets": [{"type": kind, **opts}]}, [], now=now)
+    r.loader.data.update(data)
+    return r, next(w for _, w in r.widgets)
+
+
+def test_weather_text_and_forms(make):
+    r, w = widget(make, "weather", {"weather": weather()})
+    forms = w.forms(ctx(TUE))
+    assert len(forms) == 2 and forms[0] > forms[1]
+    hh = (TUE + datetime.timedelta(hours=3)).hour
+    assert w.data["temp"] == "8" and w.data["l1"] == f"RAIN {hh % 12 or 12}{'AM' if hh < 12 else 'PM'}"
+    assert w.data["l2"] == "H8 L2"
+    assert lit(draw(r)) is not None
+    r, w = widget(make, "weather", {"weather": weather()}, text="temp")
+    assert len(w.forms(ctx(TUE))) == 1
+
+
+def test_weather_hidden_when_stale_or_missing(make):
+    old = weather()
+    old["_fetched_utc"] -= 4 * 3600
+    for data in ({"weather": old}, {}, {"weather": {"current": {}}}):
+        r, w = widget(make, "weather", data)
+        assert w.forms(ctx(TUE)) == []
+
+
+def test_weather_icon_moves(make):
+    from display.modules.status_widgets import anim_frames
+    for kind, night in (("clear", False), ("clear", True), ("rain", False), ("snow", False), ("cloudy", False)):
+        frames = anim_frames(kind, night)
+        assert len(frames) == 4
+        assert any(not np.array_equal(frames[0][0], f[0]) for f in frames[1:]), kind
+
+
+@pytest.mark.parametrize("minute, which, time_", [(13 * 60, "SET", "17:14"), (18 * 60, "RISE", "09:01"),
+                                                  (8 * 60, "RISE", "09:01")])
+def test_sun_next_rise_or_set(make, minute, which, time_):
+    now = datetime.datetime(2026, 12, 15, minute // 60, minute % 60, tzinfo=datetime.timezone(datetime.timedelta(hours=-7)))
+    r, w = widget(make, "sun", {"weather": weather()}, now=now)
+    w.forms(ctx(now))
+    assert w.data == (which, time_)
+
+
+def test_second_clock(make):
+    r, w = widget(make, "clock", {}, zone="london")
+    forms = w.forms(ctx(TUE))
+    assert w.text == TUE.astimezone(datetime.timezone.utc).strftime("%H:%M") and len(forms) == 1
+
+
+@pytest.mark.parametrize("ny, expect", [
+    ((2026, 12, 15, 10, 0), (True, "BELL 6:00")),
+    ((2026, 12, 15, 9, 0), (False, "OPENS 0:30")),
+    ((2026, 12, 15, 17, 0), (False, "OPENS WED")),        # more than 12 h away: the day
+    ((2026, 12, 18, 17, 0), None),                        # Friday evening: Monday
+])
+def test_market_clock(make, ny, expect):
+    from zoneinfo import ZoneInfo
+    now = datetime.datetime(*ny, tzinfo=ZoneInfo("America/New_York"))
+    r, w = widget(make, "market", {}, now=now)
+    w.forms(ctx(now))
+    if expect is None:
+        assert w.data == (False, "OPENS MON")
+    else:
+        assert w.data == expect
+
+
+def test_market_hidden_at_weekends_unless_asked(make):
+    from zoneinfo import ZoneInfo
+    sat = datetime.datetime(2026, 12, 19, 12, tzinfo=ZoneInfo("America/New_York"))
+    r, w = widget(make, "market", {}, now=sat)
+    assert w.forms(ctx(sat)) == []
+    r, w = widget(make, "market", {}, now=sat, weekends="show")
+    w.forms(ctx(sat))
+    assert w.data == (False, "OPENS MON")
+
+
+def test_the_default_bar_fits_with_everything_on(make):
+    """The defaults on a garbage day with a call coming, weather and the sun: all of it on the bar at once."""
+    r = make(None, [WED_EXPORT], now=WED)
+    r.loader.data["weather"] = weather()
+    r.loader.data["weather"]["_fetched_utc"] = WED.timestamp()
+    c = ctx(WED)
+    r.feed.refresh(c.now)
+    items, slot, filler, need = r.layout(c, W)
+    assert need <= W and len(items) == 5
+
+
+def test_room_freed_goes_back_to_full_forms(make):
+    """A crowded garbage day: whatever ends up shown is as full as the room allows, highest priority first."""
+    r = make(None, [WED_EXPORT], now=WED)
+    r.loader.data["weather"] = weather()
+    r.loader.data["weather"]["_fetched_utc"] = WED.timestamp()
+    c = ctx(WED)
+    r.feed.refresh(c.now)
+    items, slot, _f, need = r.layout(c, W)
+    for it in items:
+        if it["form"] > 0:                              # it couldn't be any wider
+            it["form"] -= 1
+            assert r.layout.__self__ is r and _need(items, slot) > W
+            it["form"] += 1
+
+
+def _need(items, slot):
+    from display.modules.status import SEP
+    shown = [it for it in items if it not in slot]
+    n = len(shown) + (1 if slot else 0)
+    return sum(it["forms"][it["form"]] for it in shown) + SEP * (n - 1) + (max(it["forms"][it["form"]] for it in slot) if slot else 0)
