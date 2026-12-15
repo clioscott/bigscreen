@@ -335,9 +335,9 @@ def _validate_overlay(name, ov):
         if not isinstance(jc, dict) or not isinstance(jc.get("text", ""), str) or len(jc.get("text", "")) > 400 \
                 or jc.get("face", "k8x12") not in JP_FACES or jc.get("corner", "auto") not in corners \
                 or not isinstance(jc.get("size", 12), (int, float)) or isinstance(jc.get("size", 12), bool) \
-                or not 1 <= jc.get("size", 12) <= 64:
+                or not 1 <= jc.get("size", 12) <= 64 or not isinstance(jc.get("vertical", False), bool):
             raise ConfigError(f"webcam {name}: the Japanese caption needs text (up to 400 characters), a Japanese "
-                              "font, a size and a position")
+                              "font, a size, a position and vertical (true or false)")
     fl = ov.get("flags")
     if fl is not None:                                     # the row of flags (display/modules/caption_flags.py)
         ids = fl.get("ids") if isinstance(fl, dict) else None

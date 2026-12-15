@@ -86,7 +86,8 @@ DEFAULT_OVERLAY = {"style": "tag", "corner": "bl", "when": "always", "font": "sm
                    "show_sec": 12, "every_min": 3, "custom_text": "", "headline": "name", "lines": "auto",
                    "separator": "space", "uppercase": False, "order": list(ORDER), "jp_font": "auto",
                    "jp_face": "auto", "place_beside": False, "wx_beside": False, "wx_beside_box": False, "temp_icon": False,
-                   "jp_caption": {"on": False, "text": "", "face": "k8x12", "size": 12, "corner": "auto"},
+                   "jp_caption": {"on": False, "text": "", "face": "k8x12", "size": 12, "corner": "auto",
+                                  "vertical": False},
                    "show": {"name": True, "place": True, "time": True, "date": False, "offset": False,
                             "daynight": False, "weather": True, "sun": False, "age": False, "live": True,
                             "credit": False, "custom": False, "shield": False, "over": True,
@@ -967,11 +968,20 @@ def _jp_caption(zc, main, w, h, ov, font_for):
     if 0x41 not in f.glyphs:                              # a font without Latin: the caption's own for those
         f.fallback = f.fallback or with_japanese(font_for(FONTS["small"]))
     pad = int(_num(ov.get("pad"), 2, 0, 10))
-    lh = f.height + 1
-    room = w - 2 * pad - 2
-    lines = [_clip(f, s, room) if s else "" for s in lines]
-    bw = 2 * pad + max(_tw(f, s) for s in lines)
-    bh = 2 * pad + lh * len(lines) - 1
+    vertical = jc.get("vertical") is True
+    if vertical:                                          # tategaki: each line a column, the first on the right
+        em = _v_em(f)
+        rows_fit = max(1, (h - 2 * pad - 2) // f.height)
+        cols_fit = max(1, (w - 2 * pad - 2 + 1) // (em + 1))
+        lines = [s[:rows_fit] for s in lines[:cols_fit]]
+        bw = 2 * pad + len(lines) * (em + 1) - 1
+        bh = 2 * pad + f.height * max(1, max(len(s) for s in lines))
+    else:
+        lh = f.height + 1
+        room = w - 2 * pad - 2
+        lines = [_clip(f, s, room) if s else "" for s in lines]
+        bw = 2 * pad + max(_tw(f, s) for s in lines)
+        bh = 2 * pad + lh * len(lines) - 1
     corner = jc.get("corner")
     if corner not in ("tl", "tc", "tr", "bl", "bc", "br"):
         corner = None
@@ -987,12 +997,69 @@ def _jp_caption(zc, main, w, h, ov, font_for):
     bx, by = max(0, min(bx, w - bw)), max(0, min(by, h - bh))
     _box(zc, bx, by, bw, bh, _hex(ov.get("bg"), (0, 0, 0)), _num(ov.get("opacity"), 0.7, 0.0, 1.0))
     color = Color(*_hex(ov.get("text"), (255, 255, 255)))
+    if vertical:
+        for i, s in enumerate(lines):
+            x = bx + bw - pad - (i + 1) * (em + 1) + 1
+            for j, ch in enumerate(s):
+                if not ch.isspace():
+                    zc.BlitMask(_v_cell(f, ch), x, by + pad + j * f.height, color)
+        return bx, by, bx + bw, by + bh
     right = (corner or own)[1:] == "r"
     for i, s in enumerate(lines):
         if s:
             x = bx + bw - pad - _tw(f, s) if right else bx + pad
             graphics.DrawText(zc, f, x, by + pad + i * lh + f.baseline, color, s)
     return bx, by, bx + bw, by + bh
+
+
+# Vertical Japanese (tategaki): characters stand upright one under another, each centred in a cell the font's height
+# tall and its full-width advance wide. As in vertical type, the long vowel mark, dashes, tildes, ellipses and
+# brackets turn a quarter clockwise (ー becomes a bar, 「 opens downward), and the comma and full stop (、。) and the
+# small kana move to the top right of their cell.
+V_TURN = set("ー－-‐―—–～〜~…‥（）()「」『』【】〔〕［］[]｛｝{}〈〉《》<>＜＞=＝:：;；→←")
+V_TOP_RIGHT = set("、。，．,.､｡")
+V_SMALL = set("ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ")
+_v_cells: dict = {}
+
+
+def _v_em(f):
+    """The width of a vertical column: the font's full-width advance (あ), else its widest character."""
+    em = f.CharacterWidth(0x3042)
+    if em <= 0:
+        em = max((g.device_width for g in f.glyphs.values()), default=f.height)
+    return max(1, em)
+
+
+def _v_cell(f, ch):
+    """One character's cell (f.height × em bool mask) for vertical text, turned or moved as V_TURN / V_TOP_RIGHT /
+    V_SMALL say. Cached."""
+    key = (id(f), id(f.glyphs), ch)
+    hit = _v_cells.get(key)
+    if hit is not None:
+        return hit
+    H, em = f.height, _v_em(f)
+    mask, top, adv = f.text_mask(ch)
+    side = max(H, em, adv)                               # a square to turn in, the glyph centred on the cell's centre
+    sq = np.zeros((side, side), bool)
+    ox, oy = (side - em) // 2 + (em - adv) // 2, (side - H) // 2 + f.baseline + top
+    mh, mw = mask.shape
+    y0, x0 = max(0, oy), max(0, ox)
+    y1, x1 = min(side, oy + mh), min(side, ox + mw)
+    if y1 > y0 and x1 > x0:
+        sq[y0:y1, x0:x1] = mask[y0 - oy:y1 - oy, x0 - ox:x1 - ox]
+    if ch in V_TURN:
+        sq = np.rot90(sq, -1)                            # a quarter turn clockwise
+    elif ch in V_TOP_RIGHT or ch in V_SMALL:
+        dx, dy = (em // 2, H // 2) if ch in V_TOP_RIGHT else (max(1, em // 8), max(1, H // 8))
+        moved = np.zeros_like(sq)
+        moved[:side - dy, dx:] = sq[dy:, :side - dx]
+        sq = moved
+    cy, cx = (side - H) // 2, (side - em) // 2
+    cell = np.ascontiguousarray(sq[cy:cy + H, cx:cx + em])
+    if len(_v_cells) > 2000:
+        _v_cells.clear()
+    _v_cells[key] = cell
+    return cell
 
 
 def _flag_set_stamp():

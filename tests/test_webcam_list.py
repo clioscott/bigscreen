@@ -877,6 +877,46 @@ def test_a_separate_japanese_caption():
             config.validate(cfg)
 
 
+def test_a_vertical_japanese_caption():
+    import pytest
+
+    from display.gfx import graphics
+    from display.modules import webcam_caption as cap
+    from hub import config
+    frame = np.full((130, 448, 3), 120, np.uint8)
+    cam = {"label": "Kabukicho", "place": "Tokyo", "tz": "Asia/Tokyo"}
+
+    def render(**jc):
+        cap._memo.clear(), cap._layers.clear()
+        ov = {"opacity": 1.0, "style": "none", "corner": "tr",
+              "jp_caption": {"on": True, "face": "k8x12", "size": 12, "vertical": True, **jc}}
+        return wm.render_preview({**cam, "overlay": ov}, frame, (448, 130), elapsed=3)
+
+    def box(img):
+        ys, xs = np.nonzero((img != frame).any(axis=2))
+        return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+    one = box(render(text="歌舞伎町"))
+    assert one[3] - one[1] >= 4 * 12 and one[2] - one[0] < 20           # one column, four 12 px cells tall
+    two = box(render(text="歌舞伎町\n東京"))
+    assert two[2] == one[2] and two[0] < one[0] - 6                      # the second line is a column to its left
+    assert box(render(text="歌舞伎町", vertical=False))[3] - one[1] < 20   # (horizontal: one short row)
+    f = graphics.Font()
+    f.LoadFont("fonts/alert/jp-k8x12.bdf")
+    bar = cap._v_cell(f, "ー")
+    ys, xs = np.nonzero(bar)
+    assert np.ptp(ys) > np.ptp(xs)                                            # the long vowel mark stands up
+    dot = cap._v_cell(f, "。")
+    ys, xs = np.nonzero(dot)
+    assert ys.max() < f.height // 2 + 1 and xs.min() >= cap._v_em(f) // 2 - 1   # 。 at the top right
+    base = {"system": {}, "layout": {}, "modules": {"webcams": {"cams": {"a": {
+        "label": "A", "source": {"type": "image", "url": "https://x.example/a.jpg"},
+        "overlay": {"jp_caption": {"on": True, "text": "東京", "vertical": True}}}}}}}
+    config.validate(base)
+    base["modules"]["webcams"]["cams"]["a"]["overlay"]["jp_caption"]["vertical"] = "yes"
+    with pytest.raises(config.ConfigError):
+        config.validate(base)
+
+
 def test_the_place_beside_the_name():
     from display.modules import webcam_caption as cap
     frame = np.zeros((130, 448, 3), np.uint8)
