@@ -32,19 +32,29 @@ ALERT_BEFORE, ALERT_AFTER, BURST = 10, 120, 30     # the calendar's start alert:
                                                    # fast flashing (20 Hz) for the first 30 s after the start
 
 PICKUP_COLORS = {"GARBAGE": (70, 45, 25), "RECYCLE": (0, 40, 80), "GREEN": (0, 70, 35)}
+# a call marked like this (the client calls panel's status markers) isn't happening as booked: not shown, no alert
+CALL_OFF = {"done", "postponed", "on hold", "rescheduled", "no show", "pushed"}
 
 
-_WIDTHS = {}
+def style(kind):
+    """(chip colour, full label, compact label) for a call type (None: a meeting). A call type the table doesn't
+    know (a new title suffix) still shows as a call, in slate."""
+    if kind in KINDS:
+        return KINDS[kind]
+    word = str(kind).upper()
+    return (60, 66, 100), word[:8], word[:3]
 
 
 def text_w(font, text):
-    """Width of ``text`` in ``font``, remembered (the bar asks for the same few strings every frame)."""
-    key = (id(font), text)
-    w = _WIDTHS.get(key)
+    """Width of ``text`` in ``font``, remembered on the font (the bar asks for the same few strings every frame)."""
+    cache = getattr(font, "_sb_widths", None)
+    if cache is None:
+        cache = font._sb_widths = {}
+    w = cache.get(text)
     if w is None:
-        if len(_WIDTHS) > 2000:
-            _WIDTHS.clear()
-        w = _WIDTHS[key] = sum(font.CharacterWidth(ord(c)) for c in text)
+        if len(cache) > 500:
+            cache.clear()
+        w = cache[text] = sum(font.CharacterWidth(ord(c)) for c in text)
     return w
 
 
@@ -79,17 +89,16 @@ class CalendarFeed:
 
     def _kind(self, title):
         for s in self.suffixes:
-            if title.endswith(s):
-                word = s.replace(" - ", "").strip()
-                return word if word in KINDS else None
+            if isinstance(s, str) and s and title.endswith(s):
+                return s.replace(" - ", "").strip() or None
         return None
 
     def refresh(self, now):
         raw = self.loader.get_data("calendar") if self.loader else None
-        events = raw if isinstance(raw, list) else (raw.get("events", []) if isinstance(raw, dict) else [])
         if raw is not self._raw:
             self._raw = raw
-            self._parse(events)
+            events = raw if isinstance(raw, list) else (raw.get("events") if isinstance(raw, dict) else None)
+            self._parse(events if isinstance(events, list) else [])
             self._now_on_at = 0.0
         if now - self._now_on_at >= 5.0:
             self._now_on_at = now
@@ -98,33 +107,41 @@ class CalendarFeed:
     def _parse(self, events):
         meetings, timed = [], []
         for e in events:
-            if not isinstance(e, dict):
-                continue
-            s, en = e.get("start"), e.get("end")
-            if not isinstance(s, dict) or not isinstance(en, dict) or "dateTime" not in s or "dateTime" not in en:
-                continue                                   # all-day or malformed
             try:
-                st = datetime.datetime.fromisoformat(s["dateTime"].replace("Z", "+00:00")).timestamp()
-                et = datetime.datetime.fromisoformat(en["dateTime"].replace("Z", "+00:00")).timestamp()
-            except (TypeError, ValueError):
+                self._one(e, meetings, timed)
+            except Exception:                              # one odd event never takes the bar down
                 continue
-            summary = e.get("summary") or ""
-            title = e.get("summary_clean") or summary
-            low = summary.lower()
-            etype = e.get("eventType", "default")
-            background = etype in ("focusTime", "outOfOffice") or any(k in low for k in self.background)
-            timed.append((st, et, {"title": title, "focus": background, "suppress": any(k in low for k in self.suppress)}))
-            if background or etype not in ("default", None):
-                continue
-            if e.get("transparency") == "transparent" or _plain(summary).startswith(sb.PROCESS_PREFIXES):
-                continue
-            if any(a.get("self") and a.get("responseStatus") == "declined" for a in e.get("attendees") or []
-                   if isinstance(a, dict)):
-                continue
-            meetings.append((st, et, self._kind(title), any(k in low for k in self.suppress)))
         meetings.sort(key=lambda m: m[0])
         self.meetings = meetings
         self._timed = sorted(timed, key=lambda t: t[0])
+
+    def _one(self, e, meetings, timed):
+        if not isinstance(e, dict):
+            return
+        s, en = e.get("start"), e.get("end")
+        if not isinstance(s, dict) or not isinstance(en, dict):
+            return
+        if not isinstance(s.get("dateTime"), str) or not isinstance(en.get("dateTime"), str):
+            return                                         # all-day or malformed
+        st = datetime.datetime.fromisoformat(s["dateTime"].replace("Z", "+00:00")).timestamp()
+        et = datetime.datetime.fromisoformat(en["dateTime"].replace("Z", "+00:00")).timestamp()
+        summary = e.get("summary") if isinstance(e.get("summary"), str) else ""
+        title = e.get("summary_clean") if isinstance(e.get("summary_clean"), str) and e["summary_clean"] else summary
+        low = summary.lower()
+        etype = e.get("eventType", "default")
+        background = etype in ("focusTime", "outOfOffice") or any(k in low for k in self.background)
+        timed.append((st, et, {"title": title, "focus": background, "suppress": any(k in low for k in self.suppress)}))
+        if background or etype not in ("default", None):
+            return
+        if e.get("transparency") == "transparent" or _plain(summary).startswith(sb.PROCESS_PREFIXES):
+            return
+        attendees = e.get("attendees") if isinstance(e.get("attendees"), list) else []
+        if any(isinstance(a, dict) and a.get("self") and a.get("responseStatus") == "declined" for a in attendees):
+            return
+        ov = e.get("_status_overlay")
+        if isinstance(ov, dict) and str(ov.get("name", "")).strip().lower() in CALL_OFF:
+            return
+        meetings.append((st, et, self._kind(title), any(k in low for k in self.suppress)))
 
     def _update_now_on(self, now):
         out = []
@@ -139,11 +156,14 @@ class NextMeetingWidget:
     """``EXPORT TUE 14:00``: the next call or meeting, NOW while it's on, and the start alert, which fills the room
     the other widgets leave: a red box flashing at the calendar's cadence with ``STARTS IN 0:08`` / ``STARTED 0:42``."""
 
+    FILL_FIRST = True
+
     def __init__(self, bar, spec):
         self.bar = bar
         self.calls_only = spec.get("show") == "calls"
         self._state_at = -1.0
         self._state = None
+        self.burst = False
 
     def _pick(self, now):
         """(mode, start, end, kind): "alert" | "now" | "next", or None. Worked out at most every 0.25 s."""
@@ -151,13 +171,15 @@ class NextMeetingWidget:
             return self._state
         self._state_at = now
         alert = cur = nxt = None
+        self.burst = False
         for st, et, kind, suppressed in self.bar.feed.meetings:
             if st - now > LOOKAHEAD_SEC:
                 break
-            if not suppressed and -ALERT_AFTER <= st - now <= ALERT_BEFORE:
-                alert = (st, et, kind)                       # the latest start in the window wins
             if self.calls_only and kind is None:
                 continue
+            if not suppressed and -ALERT_AFTER <= st - now <= ALERT_BEFORE:
+                alert = (st, et, kind)                       # the latest start in the window wins
+                self.burst = self.burst or -BURST < st - now <= 0     # any start in the last 30 s: fast flashing
             if st <= now < et and cur is None:
                 cur = (st, et, kind)
             elif st > now and nxt is None:
@@ -173,7 +195,7 @@ class NextMeetingWidget:
         if st is None:
             return []
         mode, start, _end, kind = st
-        _col, full, short = KINDS[kind]
+        _col, full, short = style(kind)
         f, tt = self.bar.font, self.bar.tiny
         if mode == "alert":
             return [self._alert_need(ctx, start, full)]
@@ -205,7 +227,7 @@ class NextMeetingWidget:
         if st is None:
             return
         mode, start, _end, kind = st
-        col, full, short = KINDS[kind]
+        col, full, short = style(kind)
         bar, f, tt = self.bar, self.bar.font, self.bar.tiny
         if mode == "alert":
             self._draw_alert(canvas, x, y, w, h, ctx, start, col, full)
@@ -224,9 +246,7 @@ class NextMeetingWidget:
 
     def _draw_alert(self, canvas, x, y, w, h, ctx, start, col, label):
         bar, f, tt = self.bar, self.bar.font, self.bar.tiny
-        u = start - ctx.now
-        burst = -BURST < u <= 0
-        on = int(ctx.now * 20) % 2 == 0 if burst else int(ctx.now * 2) % 2 == 0
+        on = int(ctx.now * 20) % 2 == 0 if self.burst else int(ctx.now * 2) % 2 == 0
         canvas.FillRect(x, y, w, h, DARK_RED if on else (0, 0, 0))
         for rx, ry, rw, rh in ((x, y, w, 1), (x, y + h - 1, w, 1), (x, y, 1, h), (x + w - 1, y, 1, h)):
             canvas.FillRect(rx, ry, rw, rh, RED)

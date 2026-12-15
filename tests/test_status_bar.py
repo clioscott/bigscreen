@@ -286,3 +286,81 @@ def test_in_progress_text_stops_at_the_tray(make):
     brown = cols(strip, GARBAGE_BROWN)
     gap = strip[:, brown[0] - 7:brown[0]]
     assert not (gap == 255).all(axis=2).any() and not has(gap, (0, 0, 100))  # nothing of the event in the gap
+
+
+# --- review fixes --------------------------------------------------------------
+@pytest.mark.parametrize("bad", [
+    {"events": None}, {"events": "x"}, 42,
+    [ev("A - Export", at(14)) | {"start": {"dateTime": None}, "end": {"dateTime": None}}],
+    [ev("A - Export", at(14)) | {"summary": 7, "summary_clean": ["x"]}],
+    [ev("A - Export", at(14)) | {"attendees": "nobody"}, {"start": "x"}, None],
+])
+def test_a_malformed_calendar_never_breaks_the_bar(make, bad):
+    r = make(None, [])
+    r.loader.data["calendar"] = bad
+    draw(r)                                                       # no exception
+
+
+def test_a_widget_that_raises_is_left_off(make):
+    r = make({"widgets": [{"type": "next_meeting"}]}, [EXPORT])
+
+    class Boom:
+        def forms(self, ctx):
+            raise RuntimeError("boom")
+    r.widgets.insert(0, ("taskbar", Boom()))
+    assert has(draw(r), EXPORT_BLUE)
+
+
+def test_calls_only_has_no_alert_for_a_plain_meeting(make):
+    calls = {"widgets": [{"type": "next_meeting", "show": "calls"}]}
+    assert state(make(calls, [ev("Team sync", at(14), 30)], now=at(14, 0, 5))) is None
+    assert state(make(calls, [EXPORT], now=at(14, 0, 5)))[0] == "alert"
+
+
+def test_fast_flashing_while_any_start_is_recent(make):
+    """A started 20 s ago, B starts in 5 s: still 20 Hz, as the old calendar alert did."""
+    a = ev("Acme Law - Export", at(14), 30)
+    b = ev("Beta Co - Review", at(14, 0, 25), 30)
+    r = make(None, [a, b], now=at(14, 0, 20))
+    frames = []
+    for dt in (0.01, 0.06):
+        make.set_now(at(14, 0, 20 + dt))
+        frames.append(has(draw(r), DARK_RED))
+    assert frames[0] != frames[1]
+
+
+def test_calls_marked_off_are_skipped(make):
+    off = ev("Acme Law - Export", at(14), 60, _status_overlay={"name": "Postponed", "label_text": "POSTPONED"})
+    later = ev("Beta Co - Review", at(15), 60)
+    assert state(make(None, [off, later])) == ("next", "15:00", "Review")
+    delayed = ev("Acme Law - Export", at(14), 60, _status_overlay={"name": "Delayed"})
+    assert state(make(None, [delayed])) == ("next", "14:00", "Export")
+
+
+def test_a_new_call_type_still_counts_as_a_call(make):
+    cal = {"event_processing": {"client_call_title_suffixes": [" - Export", " - Intake"]}}
+    calls = {"widgets": [{"type": "next_meeting", "show": "calls"}]}
+    r = make(calls, [ev("Acme Law - Intake", at(14), 30)], calendar=cal)
+    assert state(r) == ("next", "14:00", "Intake")
+    assert lit(draw(r)) is not None
+
+
+def test_the_filler_is_dropped_first_when_it_is_lowest_priority(make):
+    """Next meeting, Garbage day, In progress (lowest): In progress goes before Next meeting does."""
+    sec = {"widgets": [{"type": "next_meeting"}, {"type": "pickup"}, {"type": "calendar", "on": True}]}
+    r = make(sec, [ev("Team sync", at(9), 60, day=WED), WED_EXPORT], now=WED.replace(hour=9, minute=10))
+    from display.modules.status import _Ctx
+    c = _Ctx()
+    c.now, c.today = WED.replace(hour=9, minute=10).timestamp(), WED.date().isoformat()
+    r.feed.refresh(c.now)
+    items, slot, filler, need = r.layout(c, 90)
+    kinds = [type(it["w"]).__name__ for it in items]
+    assert "NextMeetingWidget" in kinds and "InProgressWidget" not in kinds
+
+
+def test_the_start_alert_takes_the_room_even_below_in_progress(make):
+    sec = {"widgets": [{"type": "calendar", "on": True}, {"type": "next_meeting"}]}
+    r = make(sec, [ev("Team sync", at(13, 30), 60), EXPORT], now=at(14, 0, 5))
+    strip = draw(r)
+    red = cols(strip, BORDER_RED)
+    assert red.max() - red.min() > 150                            # the alert box spans most of the bar

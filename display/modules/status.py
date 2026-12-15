@@ -13,6 +13,7 @@ neighbours.
 
 import os
 import time
+import traceback
 from datetime import date
 
 from common import status_bar as sb
@@ -85,11 +86,17 @@ class StatusBarRenderer(ModuleRenderer):
         (if any) takes the room left over."""
         items = []
         for place, w in self.widgets:
-            forms = w.forms(ctx)
+            try:
+                forms = [int(f) for f in w.forms(ctx) if f > 0]
+                fill = bool(forms and getattr(w, "fill", None) and w.fill(ctx))
+            except Exception:
+                self._failed(w)
+                continue
             if forms:
-                items.append({"place": place, "w": w, "forms": forms, "form": 0,
-                              "fill": bool(getattr(w, "fill", None) and w.fill(ctx))})
-        filler = next((it for it in items if it["fill"]), None)
+                items.append({"place": place, "w": w, "forms": forms, "form": 0, "fill": fill})
+        # the start alert wins the room left over even when In progress is listed above it
+        fills = [it for it in items if it["fill"]]
+        filler = next((it for it in fills if getattr(it["w"], "FILL_FIRST", False)), fills[0] if fills else None)
         for it in items:
             if it is not filler:
                 it["fill"] = False
@@ -103,14 +110,15 @@ class StatusBarRenderer(ModuleRenderer):
                 total += max(it["forms"][it["form"]] for it in slot)
             return total
 
-        # 1. compact forms, lowest priority first (a filling widget keeps its form)
+        # 1. compact forms, lowest priority first
         for it in reversed(items):
-            while need() > width and it["form"] < len(it["forms"]) - 1 and not it["fill"]:
+            while need() > width and it["form"] < len(it["forms"]) - 1:
                 it["form"] += 1
-        # 2. the shared slot: lowest-priority widgets take turns in one place (it needs two to be worth it)
-        movable = [it for it in reversed(items) if not it["fill"]]
+        # 2. the shared slot: lowest-priority widgets take turns in one place (it needs two to be worth it; the
+        #    filling widget keeps a place of its own)
+        movable = list(reversed(items))
         if need() > width:
-            for it in movable:
+            for it in (m for m in movable if m is not filler):
                 slot.append(it)
                 if len(slot) >= 2 and need() <= width:
                     break
@@ -125,6 +133,12 @@ class StatusBarRenderer(ModuleRenderer):
         if filler is not None and filler not in items:
             filler = None
         return items, slot, filler, need()
+
+    def _failed(self, w):
+        """A widget that raised is left off the bar (logged once) rather than taking the frame down."""
+        if not getattr(w, "_logged_failure", False):
+            w._logged_failure = True
+            print(f"[STATUS] {type(w).__name__} failed, left off the bar:\n{traceback.format_exc()}")
 
     # -- drawing --------------------------------------------------------------
     def render(self, canvas, x, y, width, height, *_legacy):
@@ -179,7 +193,10 @@ class StatusBarRenderer(ModuleRenderer):
         sx = bx - x0
         s.buf[:, max(0, sx):sx + bw] = 0
         for it, at in draws:
-            it["w"].draw(s, at - x0, 0, bw, h, ctx, it["form"])
+            try:
+                it["w"].draw(s, at - x0, 0, bw, h, ctx, it["form"])
+            except Exception:
+                self._failed(it["w"])
         canvas.Blit(s.buf[:, max(0, sx):sx + bw], bx, y)
 
     def _draw_slot(self, canvas, slot, bx, y, bw, h, ctx, x0):
