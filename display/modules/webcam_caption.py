@@ -969,12 +969,19 @@ def _jp_caption(zc, main, w, h, ov, font_for):
         f.fallback = f.fallback or with_japanese(font_for(FONTS["small"]))
     pad = int(_num(ov.get("pad"), 2, 0, 10))
     vertical = jc.get("vertical") is True
+    corner = jc.get("corner")
+    if corner not in ("tl", "tc", "tr", "bl", "bc", "br"):
+        corner = None
+    own = str(ov.get("corner") or "bl")
     if vertical:                                          # tategaki: each line a column, the first on the right
-        em = _v_em(f)
-        rows_fit = max(1, (h - 2 * pad - 2) // f.height)
-        cols_fit = max(1, (w - 2 * pad - 2 + 1) // (em + 1))
+        cw = _v_col(f, lines)
+        room = h - 2
+        if corner is None and main:                       # next to the caption: only the room above / below it
+            room = main[1] - 1 if own[:1] != "t" else h - main[3] - 1
+        rows_fit = max(1, (room - 2 * pad) // f.height)
+        cols_fit = max(1, (w - 2 * pad - 2 + 1) // (cw + 1))
         lines = [s[:rows_fit] for s in lines[:cols_fit]]
-        bw = 2 * pad + len(lines) * (em + 1) - 1
+        bw = 2 * pad + len(lines) * (cw + 1) - 1
         bh = 2 * pad + f.height * max(1, max(len(s) for s in lines))
     else:
         lh = f.height + 1
@@ -982,10 +989,6 @@ def _jp_caption(zc, main, w, h, ov, font_for):
         lines = [_clip(f, s, room) if s else "" for s in lines]
         bw = 2 * pad + max(_tw(f, s) for s in lines)
         bh = 2 * pad + lh * len(lines) - 1
-    corner = jc.get("corner")
-    if corner not in ("tl", "tc", "tr", "bl", "bc", "br"):
-        corner = None
-    own = str(ov.get("corner") or "bl")
     if corner is None and main:                           # next to the caption
         x0, y0, x1, y1 = main
         side = own[1:] if own[1:] in ("l", "c", "r") else "l"
@@ -998,11 +1001,16 @@ def _jp_caption(zc, main, w, h, ov, font_for):
     _box(zc, bx, by, bw, bh, _hex(ov.get("bg"), (0, 0, 0)), _num(ov.get("opacity"), 0.7, 0.0, 1.0))
     color = Color(*_hex(ov.get("text"), (255, 255, 255)))
     if vertical:
+        from display.gfx import COLOR_GLYPHS
         for i, s in enumerate(lines):
-            x = bx + bw - pad - (i + 1) * (em + 1) + 1
+            x = bx + bw - pad - (i + 1) * (cw + 1) + 1
             for j, ch in enumerate(s):
-                if not ch.isspace():
-                    zc.BlitMask(_v_cell(f, ch), x, by + pad + j * f.height, color)
+                y = by + pad + j * f.height
+                pic = COLOR_GLYPHS.get(ord(ch))
+                if pic is not None:                       # a colour picture (a flag), centred in its cell
+                    zc.Blit(pic, x + (cw - pic.shape[1]) // 2, y + (f.height - pic.shape[0]) // 2)
+                elif not ch.isspace():
+                    zc.BlitMask(_v_cell(f, ch, cw), x, y, color)
         return bx, by, bx + bw, by + bh
     right = (corner or own)[1:] == "r"
     for i, s in enumerate(lines):
@@ -1013,9 +1021,10 @@ def _jp_caption(zc, main, w, h, ov, font_for):
 
 
 # Vertical Japanese (tategaki): characters stand upright one under another, each centred in a cell the font's height
-# tall and its full-width advance wide. As in vertical type, the long vowel mark, dashes, tildes, ellipses and
-# brackets turn a quarter clockwise (ー becomes a bar, 「 opens downward), and the comma and full stop (、。) and the
-# small kana move to the top right of their cell.
+# tall and its full-width advance wide (wider when a turned character needs it). As in vertical type, the long vowel
+# mark, dashes, tildes, ellipses and brackets turn a quarter clockwise (ー becomes a bar, 「 opens downward), and the
+# comma and full stop (、。) and the small kana move to the top right of their cell. Glyphs are placed by their ink
+# (a kanji's centred in the cell), not by the font's baseline, which some fonts (JIS Kan) give wrongly.
 V_TURN = set("ー－-‐―—–～〜~…‥（）()「」『』【】〔〕［］[]｛｝{}〈〉《》<>＜＞=＝:：;；→←")
 V_TOP_RIGHT = set("、。，．,.､｡")
 V_SMALL = set("ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ")
@@ -1023,39 +1032,71 @@ _v_cells: dict = {}
 
 
 def _v_em(f):
-    """The width of a vertical column: the font's full-width advance (あ), else its widest character."""
+    """The font's full-width advance (あ), else its widest character."""
     em = f.CharacterWidth(0x3042)
     if em <= 0:
         em = max((g.device_width for g in f.glyphs.values()), default=f.height)
     return max(1, em)
 
 
-def _v_cell(f, ch):
-    """One character's cell (f.height × em bool mask) for vertical text, turned or moved as V_TURN / V_TOP_RIGHT /
+def _ink_rows(f, ch):
+    """The rows (top, bottom) of a character's ink relative to the baseline, or None."""
+    mask, top, _ = f.text_mask(ch)
+    rows = np.flatnonzero(mask.any(axis=1))
+    return (top + rows[0], top + rows[-1] + 1) if rows.size else None
+
+
+def _v_col(f, lines):
+    """The width of a vertical column: the full-width advance, or more when a turned character's ink is taller."""
+    cw = _v_em(f)
+    for ch in {c for s in lines for c in s if c in V_TURN}:
+        ink = _ink_rows(f, ch)
+        if ink:
+            cw = max(cw, ink[1] - ink[0])
+    return cw
+
+
+def _v_base(f):
+    """Where the baseline sits in a vertical cell: a kanji's ink centred in the cell's height."""
+    ink = _ink_rows(f, "東") or _ink_rows(f, "あ")
+    return f.baseline if ink is None else (f.height - (ink[1] - ink[0])) // 2 - ink[0]
+
+
+def _v_cell(f, ch, cw=None):
+    """One character's cell (f.height × cw bool mask) for vertical text, turned or moved as V_TURN / V_TOP_RIGHT /
     V_SMALL say. Cached."""
-    key = (id(f), id(f.glyphs), ch)
+    cw = cw or _v_em(f)
+    key = (id(f), id(f.glyphs), id(f.fallback), ch, cw)
     hit = _v_cells.get(key)
     if hit is not None:
         return hit
-    H, em = f.height, _v_em(f)
+    H = f.height
     mask, top, adv = f.text_mask(ch)
-    side = max(H, em, adv)                               # a square to turn in, the glyph centred on the cell's centre
+    side = max(H, cw, adv, mask.shape[0]) + 2            # a square to turn in, the cell on its centre
     sq = np.zeros((side, side), bool)
-    ox, oy = (side - em) // 2 + (em - adv) // 2, (side - H) // 2 + f.baseline + top
+    cy, cx = (side - H) // 2, (side - cw) // 2
+    ox, oy = cx + (cw - adv) // 2, cy + _v_base(f) + top
     mh, mw = mask.shape
     y0, x0 = max(0, oy), max(0, ox)
     y1, x1 = min(side, oy + mh), min(side, ox + mw)
     if y1 > y0 and x1 > x0:
         sq[y0:y1, x0:x1] = mask[y0 - oy:y1 - oy, x0 - ox:x1 - ox]
     if ch in V_TURN:
-        sq = np.rot90(sq, -1)                            # a quarter turn clockwise
+        sq = np.rot90(sq, -1)                            # a quarter turn clockwise, then nudged into the cell
+        ys, xs = np.nonzero(sq)
+        if ys.size:
+            dx = min(0, cx + cw - 1 - xs.max()) or max(0, cx - xs.min())
+            dy = min(0, cy + H - 1 - ys.max()) or max(0, cy - ys.min())
+            sq = np.roll(sq, (dy, dx), axis=(0, 1))      # (the square has room: nothing wraps)
     elif ch in V_TOP_RIGHT or ch in V_SMALL:
-        dx, dy = (em // 2, H // 2) if ch in V_TOP_RIGHT else (max(1, em // 8), max(1, H // 8))
-        moved = np.zeros_like(sq)
-        moved[:side - dy, dx:] = sq[dy:, :side - dx]
-        sq = moved
-    cy, cx = (side - H) // 2, (side - em) // 2
-    cell = np.ascontiguousarray(sq[cy:cy + H, cx:cx + em])
+        ys, xs = np.nonzero(sq[cy:cy + H, cx:cx + cw])
+        if ys.size:                                      # up and right, as far as the cell allows
+            want = (cw // 2, H // 2) if ch in V_TOP_RIGHT else (max(1, cw // 8), max(1, H // 8))
+            dx, dy = max(0, min(want[0], cw - 1 - xs.max())), max(0, min(want[1], ys.min()))
+            moved = np.zeros_like(sq)
+            moved[:side - dy, dx:] = sq[dy:, :side - dx]
+            sq = moved
+    cell = np.ascontiguousarray(sq[cy:cy + H, cx:cx + cw])
     if len(_v_cells) > 2000:
         _v_cells.clear()
     _v_cells[key] = cell

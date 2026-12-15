@@ -886,9 +886,9 @@ def test_a_vertical_japanese_caption():
     frame = np.full((130, 448, 3), 120, np.uint8)
     cam = {"label": "Kabukicho", "place": "Tokyo", "tz": "Asia/Tokyo"}
 
-    def render(**jc):
+    def render(style="none", corner="tr", **jc):
         cap._memo.clear(), cap._layers.clear()
-        ov = {"opacity": 1.0, "style": "none", "corner": "tr",
+        ov = {"opacity": 1.0, "style": style, "corner": corner,
               "jp_caption": {"on": True, "face": "k8x12", "size": 12, "vertical": True, **jc}}
         return wm.render_preview({**cam, "overlay": ov}, frame, (448, 130), elapsed=3)
 
@@ -908,6 +908,17 @@ def test_a_vertical_japanese_caption():
     dot = cap._v_cell(f, "。")
     ys, xs = np.nonzero(dot)
     assert ys.max() < f.height // 2 + 1 and xs.min() >= cap._v_em(f) // 2 - 1   # 。 at the top right
+    for ch in "「（":                                                     # turned brackets keep every pixel, even
+        cw = cap._v_col(f, [ch])                                          # in a font narrower than it is tall
+        assert cap._v_cell(f, ch, cw).sum() == f.text_mask(ch)[0].sum()
+    jis = graphics.Font()
+    jis.LoadFont("fonts/alert/jp-jiskan16.bdf")                           # its baseline is 4 px off: placed by ink
+    for ch in "東、。":
+        assert cap._v_cell(jis, ch).sum() == jis.text_mask(ch)[0].sum() > 0
+    plain = render(style="tag", corner="bl", on=False)
+    long = render(style="tag", corner="bl", text="歌舞伎町一番街から新宿駅までの長い長い看板の文字")
+    top = np.flatnonzero((plain != frame).any(axis=(1, 2)))[0]          # the caption's top row
+    assert (long[:top] != plain[:top]).any() and (long[top:] == plain[top:]).all()   # stops above it, never on it
     base = {"system": {}, "layout": {}, "modules": {"webcams": {"cams": {"a": {
         "label": "A", "source": {"type": "image", "url": "https://x.example/a.jpg"},
         "overlay": {"jp_caption": {"on": True, "text": "東京", "vertical": True}}}}}}}
