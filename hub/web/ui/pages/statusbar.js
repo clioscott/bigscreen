@@ -74,7 +74,7 @@ function fillKinds(w, defs) {
     }
     for (const [f, v] of Object.entries(d)) if (k[f] === undefined) k[f] = clone(v);
   }
-  for (const k of w.kinds) if (/^k\d+$/.test(k.id)) {
+  for (const k of w.kinds) if (/^k\d{1,4}$/.test(k.id)) {
     for (const [f, v] of Object.entries({ name: "", words: [], label: "", short: "", icon: "", look: "chip", color: "#5a5a5a", text: "" }))
       if (k[f] === undefined) k[f] = clone(v);
   }
@@ -141,8 +141,16 @@ const KindsEditor = {
     };
     watch(() => JSON.stringify([props.w.kinds, props.w.font, props.w.small_font, props.look]), () => { clearTimeout(timer); timer = setTimeout(draw, 200); }, { immediate: true });
     onBeforeUnmount(() => { clearTimeout(timer); if (last) URL.revokeObjectURL(last); });
-    const own = computed(() => props.w.kinds.filter((k) => /^k\d+$/.test(k.id)));
-    const builtIn = computed(() => props.w.kinds.filter((k) => !/^k\d+$/.test(k.id)));
+    const own = computed(() => props.w.kinds.filter((k) => /^k\d{1,4}$/.test(k.id)));
+    const builtIn = computed(() => props.w.kinds.filter((k) => !/^k\d{1,4}$/.test(k.id)));
+    // going plain, a dark chip colour becomes a lighter one, so the icon still shows on the black bar
+    const setLook = (k, v) => {
+      if (v === "plain" && k.look === "chip") {
+        const n = parseInt(k.color.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255];
+        if (Math.max(...c) < 140) k.color = "#" + c.map((x) => Math.round(x + (255 - x) * 0.5).toString(16).padStart(2, "0")).join("");
+      }
+      k.look = v;
+    };
     const ordered = computed(() => [...own.value, ...builtIn.value]);
     const name = (k) => props.meta.kind_names[k.id] || k.name || "Your kind";
     const def = (k) => props.meta.kinds_defaults.find((d) => d.id === k.id);
@@ -162,7 +170,7 @@ const KindsEditor = {
     const changed = (k) => def(k) && ["label", "short", "icon", "look", "color", "text"].some((f) => k[f] !== def(k)[f]);
     const upper = (k, f, v) => { k[f] = v.toUpperCase().slice(0, 12); };
     const otherHint = "Empty: the call type's own name";
-    return { src, err, own, ordered, name, add, remove, move, reset, changed, upper, def, otherHint };
+    return { src, err, own, ordered, name, add, remove, move, reset, changed, upper, def, otherHint, setLook };
   },
   template: `<div class="stack" style="gap:12px">
     <div class="section-title">Labels</div>
@@ -179,11 +187,11 @@ const KindsEditor = {
         <Field label="Text" :hint="k.id === 'other' ? otherHint : ''"><input class="input mono" style="width:110px" :value="k.label" @input="upper(k, 'label', $event.target.value)" maxlength="12"></Field>
         <Field label="Short"><input class="input mono" style="width:70px" :value="k.short" @input="upper(k, 'short', $event.target.value)" maxlength="12"></Field>
         <Field label="Icon"><IconPick v-model="k.icon" :icons="meta.icons"/></Field>
-        <Field label="Look"><Seg v-model="k.look" :options="[{value:'chip', label:'Chip'}, {value:'plain', label:'Plain'}]"/></Field>
+        <Field label="Look"><Seg :modelValue="k.look" @update:modelValue="v => setLook(k, v)" :options="[{value:'chip', label:'Chip'}, {value:'plain', label:'Plain'}]"/></Field>
         <Field :label="k.look === 'chip' ? 'Chip' : 'Icon'"><ColorPick v-model="k.color"/></Field>
         <Field label="Text colour"><div class="row nowrap"><ColorPick :modelValue="k.text || look.text" @update:modelValue="v => k.text = v"/>
           <button v-if="k.text" class="btn sm ghost icon-only" title="The bar's text colour" @click="k.text = ''"><Icon name="RotateCcw" :size="13"/></button></div></Field>
-        <Field v-if="!def(k)" label="Titles containing" style="min-width: 260px"><TagList :list="k.words" placeholder="e.g. standup"/></Field>
+        <Field v-if="!def(k)" label="Titles containing" :hint="k.words.length ? '' : 'Add a word: until then it matches nothing'" style="min-width: 260px"><TagList :list="k.words" placeholder="e.g. standup"/></Field>
         <span class="spacer"></span>
         <div class="row nowrap" style="padding-top: 18px">
           <template v-if="!def(k)">

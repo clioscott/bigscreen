@@ -2,7 +2,7 @@
 
 The widget's ``kinds`` setting is a list, checked top to bottom. The built-in kinds are the call types (Export,
 Consult, Review), ``other`` (a call type the calendar settings add) and ``meeting`` (everything else). Your own kinds
-(``id`` starting ``k``) match by words in the title and win over the built-in ones, so "1:1" or "standup" can get an
+(``id`` ``k1``, ``k2``…) match by words anywhere in the title (no words: it matches nothing yet) and win over the built-in ones, so "1:1" or "standup" can get an
 icon and colour of their own. Matching only changes the label: whether an event counts is still the rules'
 business (common/meetings.py).
 
@@ -52,9 +52,9 @@ def kinds(spec: dict | None) -> list[dict]:
     out, seen = [], set()
     if isinstance(raw, list):
         for k in raw:
-            if not isinstance(k, dict) or k.get("id") in seen:
+            kid = k.get("id") if isinstance(k, dict) else None
+            if not isinstance(kid, str) or kid in seen:
                 continue
-            kid = k.get("id")
             if kid in defaults:
                 base = dict(defaults[kid])
             elif isinstance(kid, str) and _ID.fullmatch(kid):
@@ -65,7 +65,7 @@ def kinds(spec: dict | None) -> list[dict]:
             for f in ("label", "short", "name"):
                 if isinstance(k.get(f), str):
                     base[f] = k[f].strip().upper()[:MAX_TEXT] if f != "name" else k[f].strip()[:40]
-            if k.get("icon") in ICONS or k.get("icon") == "":
+            if isinstance(k.get("icon"), str) and (k["icon"] in ICONS or k["icon"] == ""):
                 base["icon"] = k["icon"]
             if k.get("look") in LOOKS:
                 base["look"] = k["look"]
@@ -94,7 +94,7 @@ def classify(title: str, kind, ks: list[dict]) -> dict:
     (``kind`` from the rules: a call type or None)."""
     tl = (title or "").lower()
     for k in ks:
-        if k["id"].startswith("k") and any(w.lower() in tl for w in k["words"]):
+        if k["id"].startswith("k") and k["words"] and any(w.lower() in tl for w in k["words"]):
             return k
     want = kind if kind in ("Export", "Consult", "Review") else ("meeting" if kind is None else "other")
     return next(k for k in ks if k["id"] == want)
@@ -122,11 +122,12 @@ def problems(raw) -> list[str]:
             out.append(f"{where} must be an object")
             continue
         kid = k.get("id")
-        if not (kid in BUILT_IN or (isinstance(kid, str) and _ID.fullmatch(kid))):
+        if not isinstance(kid, str) or not (kid in BUILT_IN or _ID.fullmatch(kid)):
             out.append(f"{where}: id must be one of {', '.join(BUILT_IN)} or k1, k2, …")
         elif kid in seen:
             out.append(f"{where}: {kid} is listed twice")
-        seen.add(kid)
+        if isinstance(kid, str):
+            seen.add(kid)
         for f in k:
             if f not in FIELDS:
                 out.append(f"{where}: unknown setting {f!r}")
@@ -135,7 +136,7 @@ def problems(raw) -> list[str]:
                 out.append(f"{where}: {f} must be text, {MAX_TEXT} characters at most")
         if "name" in k and not isinstance(k["name"], str):
             out.append(f"{where}: name must be text")
-        if "icon" in k and k["icon"] != "" and k["icon"] not in ICONS:
+        if "icon" in k and not (isinstance(k["icon"], str) and (k["icon"] == "" or k["icon"] in ICONS)):
             out.append(f"{where}: unknown icon {k['icon']!r}")
         if "look" in k and k["look"] not in LOOKS:
             out.append(f"{where}: look must be chip or plain")
@@ -147,8 +148,6 @@ def problems(raw) -> list[str]:
             ws = k["words"]
             if not isinstance(ws, list) or not all(isinstance(w, str) and w.strip() for w in ws):
                 out.append(f"{where}: words must be a list of words (no blanks)")
-        if isinstance(kid, str) and kid.startswith("k") and not (k.get("words") or []):
-            out.append(f"{where}: your own kinds need at least one title word to match")
     return out
 
 

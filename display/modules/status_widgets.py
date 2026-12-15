@@ -179,7 +179,7 @@ class NextMeetingWidget:
         colour, ink = sb.hex_rgb(k["color"]), sb.hex_rgb(k["text"], fs.ink)     # text "": the bar's text colour
         top, ch = chip or (fs.chip_top, fs.chip_h)
         cx = x
-        if k["look"] == "chip":
+        if k["look"] == "chip" or not (icon or text):          # nothing to show: a swatch of the colour
             canvas.FillRect(x, y + top, w, ch, colour)
             cx += 3
             icol = ink

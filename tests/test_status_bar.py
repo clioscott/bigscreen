@@ -1027,7 +1027,8 @@ def test_other_call_types_use_their_own_name():
 @pytest.mark.parametrize("kinds, msg", [
     ("x", "must be a list"),
     ([{"id": "Party"}], "id must be"),
-    ([{"id": "k1", "words": []}], "at least one title word"),
+    ([{"id": ["x"]}], "id must be"),
+    ([{"id": "Export", "icon": {"a": 1}}], "unknown icon"),
     ([{"id": "Export", "icon": "rocket"}], "unknown icon"),
     ([{"id": "Export", "label": "A" * 13}], "12 characters"),
     ([{"id": "Export", "look": "neon"}], "chip or plain"),
@@ -1050,3 +1051,18 @@ def test_kinds_preview_and_coming_up_labels(hub):
     d = app.status_bar_meetings({"rules": {}, "kinds": ks})
     ids = {e["title"]: e["shows_as"]["id"] for e in d["events"]}
     assert ids["Team sync"] == "k1" and ids["Acme Law - Export"] == "Export"
+
+
+def test_odd_kinds_never_crash():
+    ks = mk.kinds({"kinds": [{"id": ["x"]}, {"id": {"a": 1}}, {"id": "Export", "icon": ["x"]}, 5, {"id": "k1", "words": []}]})
+    assert [k["id"] for k in ks][:2] == ["Export", "k1"] and ks[0]["icon"] == ""
+    assert mk.classify("anything", None, ks)["id"] == "meeting"        # a kind with no words matches nothing
+
+
+def test_kinds_preview_bad_input(hub):
+    app, _ = hub
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as e:
+        app.status_bar_kinds_preview({"widget": {}, "scale": "big"})
+    assert e.value.status_code == 400
+    assert app.status_bar_kinds_preview({"widget": {"on": False}, "scale": 1}).status_code == 200

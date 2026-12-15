@@ -2504,7 +2504,11 @@ def status_bar_kinds_preview(payload: dict = Body(...)):
     from display.modules.status import StatusBarRenderer
     from display.modules.status_widgets import NextMeetingWidget
     w = payload.get("widget") if isinstance(payload.get("widget"), dict) else {}
-    section = {"widgets": [{**w, "type": "next_meeting"}], "style": payload.get("style") or {}}
+    section = {"widgets": [{**w, "type": "next_meeting", "on": True}], "style": payload.get("style") or {}}
+    try:
+        scale = max(1, min(6, int(payload.get("scale") or 3)))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "scale must be a whole number")
     probs = status_bar.problems(section)
     if probs:
         raise HTTPException(400, "; ".join(probs))
@@ -2524,8 +2528,7 @@ def status_bar_kinds_preview(payload: dict = Body(...)):
         for v in vs:
             nm._draw_label(c, cx, i * 16 + 1, v)
             cx += v[3] + 8
-    k = max(1, min(6, int(payload.get("scale") or 3)))
-    img = Image.fromarray(c.buf).resize((c.buf.shape[1] * k, c.buf.shape[0] * k), Image.NEAREST)
+    img = Image.fromarray(c.buf).resize((c.buf.shape[1] * scale, c.buf.shape[0] * scale), Image.NEAREST)
     bio = io.BytesIO()
     img.save(bio, "PNG", compress_level=1)
     return Response(bio.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
