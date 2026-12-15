@@ -25,6 +25,8 @@ function fillDefaults(meta) {
     if (!sb.idle) sb.idle = { text: typeof sb.default_message === "string" ? sb.default_message : d.idle.text };
     if (!sb.idle.look) sb.idle.look = "message";
     if (!sb.pickup_schedule) sb.pickup_schedule = clone(d.pickup_schedule);
+    if (!sb.style || typeof sb.style !== "object") sb.style = {};
+    for (const [k, v] of Object.entries(meta.style_defaults)) if (sb.style[k] === undefined) sb.style[k] = v;
   }
   return store.draft.modules.status_bar;
 }
@@ -150,6 +152,83 @@ const RulesEditor = {
     </div></div>`,
 };
 
+// A font picker: the fonts that fit the bar (``small``: only the small ones), labelled with their height.
+const FontSelect = {
+  props: { modelValue: String, fonts: Array, small: Boolean, none: String },
+  emits: ["update:modelValue"],
+  setup(props) {
+    const list = computed(() => props.fonts.filter((f) => !props.small || f.small));
+    const label = (f) => {
+      const dup = props.fonts.filter((g) => g.name === f.name).length > 1;
+      return `${dup ? f.path.replace(/\.bdf$/, "") : f.name} · ${f.height} px`;
+    };
+    return { list, label };
+  },
+  template: `<select class="input" :value="modelValue || ''" @change="$emit('update:modelValue', $event.target.value)">
+    <option v-if="none" value="">{{ none }}</option>
+    <option v-for="f in list" :key="f.path" :value="f.path">{{ label(f) }}</option></select>`,
+};
+
+// The whole bar's look: fonts, colours, separators and the shared slot's timing.
+const LookEditor = {
+  components: { FontSelect },
+  props: { st: Object, meta: Object },
+  setup(props) {
+    const reset = () => Object.assign(props.st, clone(props.meta.style_defaults));
+    const changed = computed(() => Object.entries(props.meta.style_defaults).some(([k, v]) => props.st[k] !== v));
+    const wallFont = computed(() => `The wall's bar font (${(props.meta.bar_font || "5x7").replace(/\.bdf$/, "")})`);
+    return { reset, changed, wallFont };
+  },
+  template: `<div class="stack">
+    <div class="fields">
+      <Field label="Font" hint="Every label, time and temperature."><FontSelect v-model="st.font" :fonts="meta.fonts" :none="wallFont"/></Field>
+      <Field label="Small font" hint="Weekdays, TMRW, compact labels. 7 px or shorter; weather's two lines need 6 px or shorter."><FontSelect v-model="st.small_font" :fonts="meta.fonts" small/></Field>
+      <Field label="Text"><ColorPick v-model="st.text"/></Field>
+      <Field label="Dim text" hint="Weekdays, city, high/low"><ColorPick v-model="st.dim"/></Field>
+      <Field label="Background"><ColorPick v-model="st.background"/></Field>
+    </div>
+    <div class="fields">
+      <Field label="Lines between widgets"><ToggleRow label="Show them" v-model="st.separators"/></Field>
+      <Field v-if="st.separators" label="Line colour"><ColorPick v-model="st.separator"/></Field>
+      <Field label="Space each side" hint="Between neighbours"><Stepper v-model="st.gap" :min="1" :max="8" unit="px"/></Field>
+      <Field label="Shared slot: each widget" hint="When the bar is full"><Stepper v-model="st.dwell_s" :min="2" :max="60" unit="s"/></Field>
+      <Field label="Slide to the next"><Stepper v-model="st.slide_s" :min="0" :max="2" :step="0.25" unit="s"/></Field>
+    </div>
+    <div class="row"><span class="faint" style="font-size:12.5px">Fonts are approved Latin fonts no taller than the 14-px strip, drawn at their own size and centred in it. The preview above shows the result before you save.</span>
+      <span class="spacer"></span><button class="btn sm" :disabled="!changed" @click="reset"><Icon name="RotateCcw" :size="14"/>Back to the standard look</button></div>
+  </div>`,
+};
+
+// One widget's own fonts and colours (empty: the bar's).
+const WidgetLook = {
+  components: { FontSelect },
+  props: { w: Object, meta: Object },
+  setup(props) {
+    const defs = computed(() => props.meta.types[props.w.type]?.colors || {});
+    const get = (k) => (props.w.colors && props.w.colors[k]) || defs.value[k][1];
+    const set = (k, v) => {
+      if (v.toLowerCase() === defs.value[k][1].toLowerCase()) { if (props.w.colors) clear(k); return; }
+      if (!props.w.colors) props.w.colors = {};
+      props.w.colors[k] = v;
+    };
+    const own = (k) => !!(props.w.colors && props.w.colors[k]);
+    function clear(k) { delete props.w.colors[k]; if (!Object.keys(props.w.colors).length) delete props.w.colors; }
+    // no font pickers for widgets that draw no text
+    const texty = computed(() => props.w.type !== "alert_icons" && !(props.w.type === "pickup" && props.w.style === "icons"));
+    const setFont = (k, v) => { if (v) props.w[k] = v; else delete props.w[k]; };
+    return { defs, get, set, own, clear, setFont, texty };
+  },
+  template: `<div class="stack" style="gap:10px">
+    <div class="section-title">Look</div>
+    <div class="fields">
+      <Field v-if="texty" label="Font"><FontSelect :modelValue="w.font" @update:modelValue="v => setFont('font', v)" :fonts="meta.fonts" none="The bar's font"/></Field>
+      <Field v-if="texty" label="Small font"><FontSelect :modelValue="w.small_font" @update:modelValue="v => setFont('small_font', v)" :fonts="meta.fonts" small none="The bar's small font"/></Field>
+      <Field v-for="(d, k) in defs" :key="k" :label="d[0]">
+        <div class="row nowrap"><ColorPick :modelValue="get(k)" @update:modelValue="v => set(k, v)"/>
+          <button v-if="own(k)" class="btn sm ghost icon-only" title="Back to the standard colour" @click="clear(k)"><Icon name="RotateCcw" :size="13"/></button></div></Field>
+    </div></div>`,
+};
+
 // The bar with the page's unsaved settings, drawn on the hub by the display's own code, at a chosen moment.
 const DraftPreview = {
   props: { section: Object, at: Number },        // at: a timestamp to show, or null for now
@@ -217,7 +296,7 @@ const StripView = {
 };
 
 export const StatusBar = {
-  components: { StripView, DraftPreview, RulesEditor },
+  components: { StripView, DraftPreview, RulesEditor, LookEditor, WidgetLook },
   setup() {
     const meta = ref(null);
     // Save and Discard replace store.draft (and a save store.saved): fill the new copies in before they're drawn,
@@ -305,10 +384,13 @@ export const StatusBar = {
               <Field v-for="(o, k) in meta.types[w.type].options" :key="k" :label="o.label">
                 <select class="input" v-model="w[k]"><option v-for="c in o.choices" :key="c[0]" :value="c[0]">{{ c[1] }}</option></select></Field></div>
             <RulesEditor v-if="meta.types[w.type]?.rules" :w="w" :meta="meta" @jump="jumpEvent"/>
-            <div v-if="!Object.keys(meta.types[w.type]?.options || {}).length && !meta.types[w.type]?.rules" class="faint">Nothing else to set for this one.</div>
+            <WidgetLook :w="w" :meta="meta"/>
           </div>
         </div>
       </div></div>
+
+    <div class="card"><div class="card-head"><Icon name="Palette" :size="16"/><h3>Look</h3></div>
+      <div class="card-body"><LookEditor :st="sb.style" :meta="meta"/></div></div>
 
     <div class="card"><div class="card-head"><Icon name="MessageSquare" :size="16"/><h3>When nothing shows</h3></div>
       <div class="card-body stack">

@@ -31,6 +31,7 @@ KINDS = {
     "Review": ((22, 82, 51), "REVIEW", "REV"),
     None: ((70, 70, 70), "MEETING", "MTG"),
 }
+KIND_KEYS = {"Export": "export", "Consult": "consult", "Review": "review", None: "meeting"}   # colour settings
 DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
 PICKUP_COLORS = {"GARBAGE": (70, 45, 25), "RECYCLE": (0, 40, 80), "GREEN": (0, 70, 35)}
@@ -127,6 +128,8 @@ class NextMeetingWidget:
 
     def __init__(self, bar, spec):
         self.bar = bar
+        self.fs = bar.fontset(spec)
+        self.col = bar.colours(spec)
         self.rules = meetings.rules(spec)
         self.weekday = self.rules["weekday"]
         self._events = None
@@ -153,7 +156,7 @@ class NextMeetingWidget:
         return self._state
 
     def _chip_w(self, label):
-        return text_w(self.bar.font, label) + 6
+        return text_w(self.fs.main, label) + 6
 
     def forms(self, ctx):
         st = self._pick(ctx.now)
@@ -161,7 +164,7 @@ class NextMeetingWidget:
             return []
         mode, start, _end, kind = st
         _col, full, short = style(kind)
-        f, tt = self.bar.font, self.bar.tiny
+        f, tt = self.fs.main, self.fs.small
         if mode == "alert":
             return [self._alert_need(ctx, start, full)]
         if mode == "now":
@@ -192,7 +195,7 @@ class NextMeetingWidget:
 
     def _alert_need(self, ctx, start, label):
         main, val = self._alert_text(ctx, start)
-        return 2 + self._chip_w(label) + 4 + text_w(self.bar.tiny, main) + 3 + text_w(self.bar.font, val) + 6
+        return 2 + self._chip_w(label) + 4 + text_w(self.fs.small, main) + 3 + text_w(self.fs.main, val) + 6
 
     def draw(self, canvas, x, y, w, h, ctx, form):
         st = self._pick(ctx.now)
@@ -200,42 +203,44 @@ class NextMeetingWidget:
             return
         mode, start, _end, kind = st
         col, full, short = style(kind)
-        bar, f, tt = self.bar, self.bar.font, self.bar.tiny
+        col = self.col.get(KIND_KEYS.get(kind, "other"), col)
+        bar, f, tt = self.bar, self.fs.main, self.fs.small
         if mode == "alert":
             self._draw_alert(canvas, x, y, w, h, ctx, start, col, full)
             return
         label = full if form == 0 else short
         cw = self._chip_w(label)
-        canvas.FillRect(x, y + 1, cw, 12, col)
-        graphics.DrawText(canvas, f, x + 3, y + 10, bar.c(WHITE), label)
+        canvas.FillRect(x, y + self.fs.chip_top, cw, self.fs.chip_h, col)
+        graphics.DrawText(canvas, f, x + 3, y + self.fs.base, bar.c(self.fs.ink), label)
         cx = x + cw + 3
         if mode == "now":
-            graphics.DrawText(canvas, f, cx, y + 10, bar.c(ALERT_RED), "NOW")
+            graphics.DrawText(canvas, f, cx, y + self.fs.base, bar.c(self.col["now"]), "NOW")
             return
         day, at = self._when(start, ctx.now)
         if day:
-            cx += graphics.DrawText(canvas, tt, cx, y + 10, bar.c(GREY), day + " ")
-        graphics.DrawText(canvas, f, cx, y + 10, bar.c(WHITE), at)
+            cx += graphics.DrawText(canvas, tt, cx, y + self.fs.base, bar.c(self.fs.dim), day + " ")
+        graphics.DrawText(canvas, f, cx, y + self.fs.base, bar.c(self.fs.ink), at)
 
     def _draw_alert(self, canvas, x, y, w, h, ctx, start, col, label):
-        bar, f, tt = self.bar, self.bar.font, self.bar.tiny
+        bar, f, tt = self.bar, self.fs.main, self.fs.small
         on = int(ctx.now * 20) % 2 == 0 if self.burst else int(ctx.now * 2) % 2 == 0
-        canvas.FillRect(x, y, w, h, DARK_RED if on else (0, 0, 0))
+        border = self.col["alert_border"]
+        canvas.FillRect(x, y, w, h, self.col["alert_fill"] if on else bar.bg)
         for rx, ry, rw, rh in ((x, y, w, 1), (x, y + h - 1, w, 1), (x, y, 1, h), (x + w - 1, y, 1, h)):
-            canvas.FillRect(rx, ry, rw, rh, RED)
+            canvas.FillRect(rx, ry, rw, rh, border)
         cw = self._chip_w(label)
-        canvas.FillRect(x + 2, y + 2, cw, 10, col)
-        graphics.DrawText(canvas, f, x + 5, y + 10, bar.c(WHITE), label)
+        canvas.FillRect(x + 2, y + max(2, self.fs.chip_top + 1), cw, min(10, self.fs.chip_h - 2), col)
+        graphics.DrawText(canvas, f, x + 5, y + self.fs.base, bar.c(self.fs.ink), label)
         main, val = self._alert_text(ctx, start)
-        ink = bar.c(WHITE if on else RED)
+        ink = bar.c(self.fs.ink if on else border)
         cx = x + 2 + cw + 4
-        cx += graphics.DrawText(canvas, tt, cx, y + 9, ink, main) + 3
-        graphics.DrawText(canvas, f, cx, y + 10, ink, val)
+        cx += graphics.DrawText(canvas, tt, cx, y + self.fs.tbase, ink, main) + 3
+        graphics.DrawText(canvas, f, cx, y + self.fs.base, ink, val)
         need = self._alert_need(ctx, start, label)
         _day, at = self._when(start)
         tl = text_w(f, at)
         if w - need > tl + 8:
-            graphics.DrawText(canvas, f, x + w - tl - 4, y + 10, bar.c((255, 190, 190) if on else (176, 24, 24)), at)
+            graphics.DrawText(canvas, f, x + w - tl - 4, y + self.fs.base, bar.c(self.col["alert_time"] if on else tuple(int(v * 0.8) for v in border)), at)
 
 
 BIN_ART = (".#####.",
@@ -258,6 +263,8 @@ class PickupWidget:
 
     def __init__(self, bar, spec, schedule):
         self.bar = bar
+        self.fs = bar.fontset(spec)
+        self.col = bar.colours(spec)
         self.schedule = schedule
         self.icons = spec.get("style") == "icons"
         self.eve = spec.get("evening", "on") == "on"
@@ -279,7 +286,7 @@ class PickupWidget:
         return self._bins, self._tmrw
 
     def _lead(self):
-        return text_w(self.bar.tiny, "TMRW") + 3 if self._tmrw else 0
+        return text_w(self.fs.small, "TMRW") + 3 if self._tmrw else 0
 
     def _labels_w(self, font, pad):
         return sum(text_w(font, b) + pad for b in self._bins) + 2 * (len(self._bins) - 1)
@@ -290,29 +297,29 @@ class PickupWidget:
             return []
         if self.icons:
             return [self._lead() + len(bins) * len(BIN_ART[0]) + 2 * (len(bins) - 1)]
-        return [self._lead() + self._labels_w(self.bar.font, 4), self._lead() + self._labels_w(self.bar.tiny, 4)]
+        return [self._lead() + self._labels_w(self.fs.main, 4), self._lead() + self._labels_w(self.fs.small, 4)]
 
     def draw(self, canvas, x, y, w, h, ctx, form):
         bins, tmrw = self._bins, self._tmrw
         cursor = x
         if tmrw:
-            graphics.DrawText(canvas, self.bar.tiny, cursor, y + 9, self.bar.c(GREY), "TMRW")
+            graphics.DrawText(canvas, self.fs.small, cursor, y + self.fs.tbase, self.bar.c(self.fs.dim), "TMRW")
             cursor += self._lead()
         if self.icons:
             for b in bins:
-                canvas.BlitMask(BIN_MASK, cursor, y + 3, BIN_COLORS.get(b, (150, 150, 150)))
+                canvas.BlitMask(BIN_MASK, cursor, y + 3, self.col.get(b.lower() + "_icon", (150, 150, 150)))
                 cursor += BIN_MASK.shape[1] + 2
             return
         big = form == 0
-        font = self.bar.font if big else self.bar.tiny
+        font = self.fs.main if big else self.fs.small
         for b in bins:
             bw = text_w(font, b) + 4
             if big:
-                canvas.FillRect(cursor, y + 1, bw, 12, PICKUP_COLORS.get(b, (50, 50, 50)))
-                graphics.DrawText(canvas, font, cursor + 2, y + 10, self.bar.c(WHITE), b)
+                canvas.FillRect(cursor, y + self.fs.chip_top, bw, self.fs.chip_h, self.col.get(b.lower(), (50, 50, 50)))
+                graphics.DrawText(canvas, font, cursor + 2, y + self.fs.base, self.bar.c(self.fs.ink), b)
             else:
-                canvas.FillRect(cursor, y + 2, bw, 9, PICKUP_COLORS.get(b, (50, 50, 50)))
-                graphics.DrawText(canvas, font, cursor + 2, y + 9, self.bar.c(WHITE), b)
+                canvas.FillRect(cursor, y + self.fs.schip_top, bw, self.fs.schip_h, self.col.get(b.lower(), (50, 50, 50)))
+                graphics.DrawText(canvas, font, cursor + 2, y + self.fs.tbase, self.bar.c(self.fs.ink), b)
             cursor += bw + 2
 
 
@@ -324,6 +331,8 @@ class InProgressWidget:
 
     def __init__(self, bar, spec):
         self.bar = bar
+        self.fs = bar.fontset(spec)
+        self.col = bar.colours(spec)
         self.page_index = 0
         self.page_start_time = time.time()
         self.anim_start_time = 0.0
@@ -331,7 +340,7 @@ class InProgressWidget:
 
     def forms(self, ctx):
         msgs = self.bar.feed.now_on
-        return [min(60, text_w(self.bar.font, _msg(msgs[0])[0]) + 4)] if msgs else []
+        return [min(60, text_w(self.fs.main, _msg(msgs[0])[0]) + 4)] if msgs else []
 
     def fill(self, ctx):
         return bool(self.bar.feed.now_on)
@@ -340,7 +349,7 @@ class InProgressWidget:
         msgs = self.bar.feed.now_on
         if not msgs:
             return
-        bar, font, now = self.bar, self.bar.font, ctx.now
+        bar, font, now = self.bar, self.fs.main, ctx.now
         if len(msgs) > 1 and now - self.page_start_time > self.PAGE_SEC and not self.is_animating:
             self.is_animating, self.anim_start_time = True, now
         if self.is_animating:
@@ -352,14 +361,14 @@ class InProgressWidget:
             else:
                 cur, _ = _msg(msgs[self.page_index % len(msgs)])
                 nxt, kind = _msg(msgs[(self.page_index + 1) % len(msgs)])
-                canvas.FillRect(x, y + 1, w, 12, (50, 50, 50) if kind == "focus" else (0, 0, 100))
+                canvas.FillRect(x, y + self.fs.chip_top, w, self.fs.chip_h, self.col["focus"] if kind == "focus" else self.col["event"])
                 off = int(w * progress)
-                graphics.DrawText(canvas, font, x + 3 - off, y + 10, bar.c(WHITE), cur)
-                graphics.DrawText(canvas, font, x + 3 + w - off, y + 10, bar.c(WHITE), nxt)
+                graphics.DrawText(canvas, font, x + 3 - off, y + self.fs.base, bar.c(self.fs.ink), cur)
+                graphics.DrawText(canvas, font, x + 3 + w - off, y + self.fs.base, bar.c(self.fs.ink), nxt)
                 return
         text, kind = _msg(msgs[self.page_index % len(msgs)])
-        canvas.FillRect(x, y + 1, w, 12, (50, 50, 50) if kind == "focus" else (0, 0, 100))
-        graphics.DrawText(canvas, font, x + 3, y + 10, bar.c(WHITE), text)
+        canvas.FillRect(x, y + self.fs.chip_top, w, self.fs.chip_h, self.col["focus"] if kind == "focus" else self.col["event"])
+        graphics.DrawText(canvas, font, x + 3, y + self.fs.base, bar.c(self.fs.ink), text)
 
 
 def _msg(m):
@@ -454,12 +463,17 @@ def anim_frames(kind, night):
     return frames
 
 
+DEG_MASK = np.array([[0, 1, 0], [1, 0, 1], [0, 1, 0]], bool)     # the degree sign, the same in every font
+
+
 class WeatherWidget:
     """An animated icon, the temperature, and (``detail``) two small lines: what's coming (``RAIN 2PM``) or the
     condition now, and today's high and low. Compact: the icon and the temperature."""
 
     def __init__(self, bar, spec):
         self.bar = bar
+        self.fs = bar.fontset(spec)
+        self.col = bar.colours(spec)
         self.detail = spec.get("text", "detail") == "detail"
         self._raw = None
         self._at = 0.0
@@ -503,7 +517,7 @@ class WeatherWidget:
         return self.data
 
     def _temp_w(self, d):
-        return text_w(self.bar.font, d["temp"]) + text_w(self.bar.tiny, "\u00b0")
+        return text_w(self.fs.main, d["temp"]) + DEG_MASK.shape[1] + 1
 
     def forms(self, ctx):
         d = self._refresh(ctx.now)
@@ -512,7 +526,9 @@ class WeatherWidget:
         small = ICON + 3 + self._temp_w(d)
         if not self.detail or not (d["l1"] or d["l2"]):
             return [small]
-        tt = self.bar.tiny
+        tt = self.fs.small
+        if not self.fs.two_lines:
+            return [small + 4 + text_w(tt, d["l1"] or d["l2"]), small]
         return [small + 4 + max(text_w(tt, d["l1"]), text_w(tt, d["l2"])), small]
 
     def draw(self, canvas, x, y, w, h, ctx, form):
@@ -522,14 +538,18 @@ class WeatherWidget:
         frames = anim_frames(d["kind"], d["night"])
         px, m = frames[int(ctx.now * 4) % len(frames)]
         canvas.Blit(px, x, y, mask=m)
-        bar, f, tt = self.bar, self.bar.font, self.bar.tiny
+        bar, f, tt = self.bar, self.fs.main, self.fs.small
         cx = x + ICON + 3
-        cx += graphics.DrawText(canvas, f, cx, y + 10, bar.c(WHITE), d["temp"])
-        cx += graphics.DrawText(canvas, tt, cx, y + 6, bar.c(WHITE), "\u00b0")
+        cx += graphics.DrawText(canvas, f, cx, y + self.fs.base, bar.c(self.fs.ink), d["temp"])
+        canvas.BlitMask(DEG_MASK, cx, y + self.fs.deg_top, self.fs.ink)
+        cx += DEG_MASK.shape[1] + 1
         if form == 0 and self.detail:
             cx += 4
-            graphics.DrawText(canvas, tt, cx, y + 6, bar.c(SKY), d["l1"])
-            graphics.DrawText(canvas, tt, cx, y + 13, bar.c(GREY), d["l2"])
+            if self.fs.two_lines:
+                graphics.DrawText(canvas, tt, cx, y + self.fs.l1, bar.c(self.col["detail"]), d["l1"])
+                graphics.DrawText(canvas, tt, cx, y + self.fs.l2, bar.c(self.fs.dim), d["l2"])
+            else:                                       # a small font too tall for two lines: the first only
+                graphics.DrawText(canvas, tt, cx, y + self.fs.tbase, bar.c(self.col["detail"]), d["l1"] or d["l2"])
 
 
 SUN_ART = ("...#...", ".#...#.", "..###..", "#######")
@@ -547,6 +567,8 @@ class SunWidget:
 
     def __init__(self, bar, spec):
         self.bar = bar
+        self.fs = bar.fontset(spec)
+        self.col = bar.colours(spec)
         self._raw = None
         self._at = 0.0
         self.data = None                 # ("SET" | "RISE", "HH:MM")
@@ -572,18 +594,18 @@ class SunWidget:
         d = self._refresh(ctx.now)
         if not d:
             return []
-        base = SUN_MASK.shape[1] + 3 + text_w(self.bar.font, d[1])
-        return [base + text_w(self.bar.tiny, d[0] + " "), base]
+        base = SUN_MASK.shape[1] + 3 + text_w(self.fs.main, d[1])
+        return [base + text_w(self.fs.small, d[0] + " "), base]
 
     def draw(self, canvas, x, y, w, h, ctx, form):
         d = self.data
         if not d:
             return
-        canvas.BlitMask(SUN_MASK, x, y + 5, (255, 150, 0) if d[0] == "SET" else (255, 196, 40))
+        canvas.BlitMask(SUN_MASK, x, y + 5, self.col["sunset"] if d[0] == "SET" else self.col["sunrise"])
         cx = x + SUN_MASK.shape[1] + 3
         if form == 0:
-            cx += graphics.DrawText(canvas, self.bar.tiny, cx, y + 10, self.bar.c(GREY), d[0] + " ")
-        graphics.DrawText(canvas, self.bar.font, cx, y + 10, self.bar.c(WHITE), d[1])
+            cx += graphics.DrawText(canvas, self.fs.small, cx, y + self.fs.base, self.bar.c(self.fs.dim), d[0] + " ")
+        graphics.DrawText(canvas, self.fs.main, cx, y + self.fs.base, self.bar.c(self.fs.ink), d[1])
 
 
 class ClockWidget:
@@ -594,6 +616,8 @@ class ClockWidget:
 
     def __init__(self, bar, spec):
         self.bar = bar
+        self.fs = bar.fontset(spec)
+        self.col = bar.colours(spec)
         zone, self.label = self.ZONES.get(spec.get("zone", "tokyo"), self.ZONES["tokyo"])
         try:
             self.tz = ZoneInfo(zone)
@@ -609,11 +633,11 @@ class ClockWidget:
         if minute != self._minute:
             self._minute = minute
             self.text = datetime.datetime.fromtimestamp(ctx.now, self.tz).strftime("%H:%M")
-        return [text_w(self.bar.tiny, self.label + " ") + text_w(self.bar.font, self.text)]   # no form without the city
+        return [text_w(self.fs.small, self.label + " ") + text_w(self.fs.main, self.text)]   # no form without the city
 
     def draw(self, canvas, x, y, w, h, ctx, form):
-        cx = x + graphics.DrawText(canvas, self.bar.tiny, x, y + 10, self.bar.c(GREY), self.label + " ")
-        graphics.DrawText(canvas, self.bar.font, cx, y + 10, self.bar.c(WHITE), self.text)
+        cx = x + graphics.DrawText(canvas, self.fs.small, x, y + self.fs.base, self.bar.c(self.fs.dim), self.label + " ")
+        graphics.DrawText(canvas, self.fs.main, cx, y + self.fs.base, self.bar.c(self.fs.ink), self.text)
 
 
 class MarketWidget:
@@ -622,6 +646,8 @@ class MarketWidget:
 
     def __init__(self, bar, spec):
         self.bar = bar
+        self.fs = bar.fontset(spec)
+        self.col = bar.colours(spec)
         self.weekends = spec.get("weekends", "hide") == "show"
         try:
             self.tz = ZoneInfo("America/New_York")
@@ -664,20 +690,20 @@ class MarketWidget:
         d = self._refresh(ctx.now)
         if not d:
             return []
-        chip = text_w(self.bar.tiny, self._chip(d)) + 4
-        return [chip + 3 + text_w(self.bar.tiny, d[1]), chip]
+        chip = text_w(self.fs.small, self._chip(d)) + 4
+        return [chip + 3 + text_w(self.fs.small, d[1]), chip]
 
     def draw(self, canvas, x, y, w, h, ctx, form):
         d = self.data
         if not d:
             return
-        tt = self.bar.tiny
+        tt = self.fs.small
         label = self._chip(d)
         cw = text_w(tt, label) + 4
-        canvas.FillRect(x, y + 2, cw, 9, (0, 90, 40) if d[0] else (70, 20, 20))
-        graphics.DrawText(canvas, tt, x + 2, y + 9, self.bar.c(WHITE), label)
+        canvas.FillRect(x, y + self.fs.schip_top, cw, self.fs.schip_h, self.col["open"] if d[0] else self.col["closed"])
+        graphics.DrawText(canvas, tt, x + 2, y + self.fs.tbase, self.bar.c(self.fs.ink), label)
         if form == 0:
-            graphics.DrawText(canvas, tt, x + cw + 3, y + 9, self.bar.c(GREY), d[1])
+            graphics.DrawText(canvas, tt, x + cw + 3, y + self.fs.tbase, self.bar.c(self.fs.dim), d[1])
 
 
 def _hm(delta):
@@ -716,6 +742,8 @@ class AlertIconsWidget:
 
     def __init__(self, bar, spec):
         self.bar = bar
+        self.fs = bar.fontset(spec)
+        self.col = bar.colours(spec)
         self.always = spec.get("show") == "always"
         self._at = -10.0
         self.lit = ()
@@ -754,7 +782,7 @@ class AlertIconsWidget:
     def draw(self, canvas, x, y, w, h, ctx, form):
         cx = x
         for key, colour, mask in self._shown():
-            canvas.BlitMask(mask, cx, y + 2, colour if key in self.lit else DIM)
+            canvas.BlitMask(mask, cx, y + 2, colour if key in self.lit else self.col["off"])
             cx += 12
 
 
@@ -766,6 +794,8 @@ class HealthWidget:
 
     def __init__(self, bar, spec):
         self.bar = bar
+        self.fs = bar.fontset(spec)
+        self.col = bar.colours(spec)
         self.born = time.time()
         self.always = spec.get("show") == "always"
         self._at = -100.0
@@ -806,21 +836,21 @@ class HealthWidget:
     def forms(self, ctx):
         probs = self._refresh(ctx.now)
         if not probs:
-            return [4 + text_w(self.bar.tiny, "OK")] if self.always else []
-        tt = self.bar.tiny
+            return [4 + text_w(self.fs.small, "OK")] if self.always else []
+        tt = self.fs.small
         return [4 + sum(text_w(tt, t) for t, _ in probs) + 4 * (len(probs) - 1)]     # a warning keeps its words
 
     def draw(self, canvas, x, y, w, h, ctx, form):
         probs = self.problems
-        tt = self.bar.tiny
+        tt = self.fs.small
         if not probs:
-            canvas.FillRect(x, y + 5, 2, 3, (0, 170, 60))
-            graphics.DrawText(canvas, tt, x + 4, y + 9, self.bar.c((0, 170, 60)), "OK")
+            canvas.FillRect(x, y + 5, 2, 3, self.col["ok"])
+            graphics.DrawText(canvas, tt, x + 4, y + self.fs.tbase, self.bar.c(self.col["ok"]), "OK")
             return
         canvas.FillRect(x, y + 5, 2, 3, probs[0][1])
         cx = x + 4
         for text, colour in probs:
-            cx += graphics.DrawText(canvas, tt, cx, y + 9, self.bar.c(colour), text) + 4
+            cx += graphics.DrawText(canvas, tt, cx, y + self.fs.tbase, self.bar.c(colour), text) + 4
 
 
 # --- idle: stars and a pixel cat ----------------------------------------------------------------------------------

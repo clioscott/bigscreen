@@ -11,7 +11,12 @@ at all shows, the ``idle`` look does: a message, stars and a pixel cat, or nothi
     {"widgets": [{"type": "next_meeting", "place": "taskbar", "on": true, "rules": {...}},
                  {"type": "pickup", "place": "tray", "on": true}],
      "idle": {"look": "message", "text": "System Online"},       # look: message | stars | blank
+     "style": {"font": "", "small_font": "tom-thumb.bdf", "text": "#ebebeb", ...},   # STYLE_DEFAULTS
      "pickup_schedule": {"2027-02-03": ["RECYCLE", "GREEN"], ...}}
+
+A widget can also have ``font`` / ``small_font`` (instead of the bar's) and ``colors`` ({key: "#rrggbb"}, the keys
+in its type's ``colors``). Fonts are paths under assets/fonts; the control panel offers approved Latin fonts that
+fit the 14-px strip.
 
 Everything is optional: a missing key takes the default here (the old section, ``default_message`` only, keeps its
 message as the idle text).
@@ -75,6 +80,74 @@ WIDGET_TYPES = {
                  "options": {}},
 }
 
+# Colours each widget type lets you change: key -> [label, default]
+for _t, _c in {
+    "next_meeting": {"export": ["Export chip", "#183e6d"], "consult": ["Consult chip", "#932a2a"],
+                     "review": ["Review chip", "#165233"], "meeting": ["Meeting chip", "#464646"],
+                     "other": ["Other call types", "#3c4264"], "now": ["NOW", "#e62828"],
+                     "alert_border": ["Start alert outline and flash", "#dc1e1e"],
+                     "alert_fill": ["Start alert background", "#5a0000"], "alert_time": ["Start alert time", "#ffbebe"]},
+    "weather": {"detail": ["Rain / sky line", "#82beff"]},
+    "sun": {"sunset": ["Sunset icon", "#ff9600"], "sunrise": ["Sunrise icon", "#ffc428"]},
+    "clock": {},
+    "market": {"open": ["Open", "#005a28"], "closed": ["Closed", "#461414"]},
+    "pickup": {"garbage": ["Garbage label", "#462d19"], "recycle": ["Recycle label", "#002850"],
+               "green": ["Green bin label", "#004623"], "garbage_icon": ["Garbage icon", "#aa6e3c"],
+               "recycle_icon": ["Recycle icon", "#3278e6"], "green_icon": ["Green bin icon", "#28b450"]},
+    "alert_icons": {"off": ["Quiet icons (Always)", "#2d2d2d"]},
+    "health": {"ok": ["OK", "#00aa3c"]},
+    "calendar": {"event": ["Event", "#000064"], "focus": ["Focus Time", "#323232"]},
+}.items():
+    WIDGET_TYPES[_t]["colors"] = _c
+
+# The bar's look. font "": the wall's bottom-bar font (config fonts.bottom_bar, 5x7)
+STYLE_DEFAULTS = {"font": "", "small_font": "tom-thumb.bdf", "text": "#ebebeb", "dim": "#787878",
+                  "separator": "#2d2d2d", "background": "#000000", "separators": True, "gap": 3,
+                  "dwell_s": 6.0, "slide_s": 0.5}
+STYLE_COLOURS = ("text", "dim", "separator", "background")
+STYLE_NUMBERS = {"gap": (1, 8), "dwell_s": (2.0, 60.0), "slide_s": (0.0, 2.0)}
+_HEX = re.compile(r"#[0-9a-fA-F]{6}")
+_FONT = re.compile(r"[\w.+-]+(/[\w.+-]+)*\.bdf")
+
+
+def hex_rgb(v, default=None):
+    """'#rrggbb' -> (r, g, b); anything else: ``default``."""
+    if isinstance(v, str) and _HEX.fullmatch(v):
+        return tuple(int(v[i:i + 2], 16) for i in (1, 3, 5))
+    return default
+
+
+def font_ok(v) -> bool:
+    return v == "" or (isinstance(v, str) and ".." not in v and bool(_FONT.fullmatch(v)))
+
+
+def style(section) -> dict:
+    """The bar's look with the defaults filled in (bad values take the default)."""
+    raw = (section or {}).get("style") if isinstance(section, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    out = dict(STYLE_DEFAULTS)
+    for k in ("font", "small_font"):
+        if font_ok(raw.get(k)):
+            out[k] = raw[k]
+    for k in STYLE_COLOURS:
+        if hex_rgb(raw.get(k)):
+            out[k] = raw[k]
+    if isinstance(raw.get("separators"), bool):
+        out["separators"] = raw["separators"]
+    for k, (lo, hi) in STYLE_NUMBERS.items():
+        v = raw.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = type(STYLE_DEFAULTS[k])(min(hi, max(lo, v)))
+    return out
+
+
+def colours(spec) -> dict:
+    """A widget's colours as (r, g, b): its type's defaults with the widget's own ``colors`` over them."""
+    t = WIDGET_TYPES.get((spec or {}).get("type"), {})
+    own = (spec or {}).get("colors") if isinstance((spec or {}).get("colors"), dict) else {}
+    return {k: hex_rgb(own.get(k), hex_rgb(d)) for k, (_label, d) in t.get("colors", {}).items()}
+
+
 DEFAULT_WIDGETS = [                    # list order is priority: alerts and problems before the nice-to-haves
     {"type": "next_meeting", "place": "taskbar", "on": True},
     {"type": "alert_icons", "place": "tray", "on": True, "show": "active"},
@@ -129,7 +202,7 @@ IDLE_LOOKS = ("message", "stars", "blank")
 def defaults() -> dict:
     """The whole section as the display draws it when the config has none (what the control panel starts from)."""
     return {"widgets": copy.deepcopy(DEFAULT_WIDGETS), "idle": {"look": "message", "text": DEFAULT_IDLE_TEXT},
-            "pickup_schedule": copy.deepcopy(DEFAULT_PICKUP_SCHEDULE)}
+            "pickup_schedule": copy.deepcopy(DEFAULT_PICKUP_SCHEDULE), "style": dict(STYLE_DEFAULTS)}
 
 
 def settings(section: dict | None) -> dict:
@@ -152,6 +225,7 @@ def settings(section: dict | None) -> dict:
         out["idle"]["text"] = sb["default_message"]
     if isinstance(sb.get("pickup_schedule"), dict):
         out["pickup_schedule"] = {k: list(v) for k, v in sb["pickup_schedule"].items() if isinstance(v, list)}
+    out["style"] = style(sb)
     return out
 
 
@@ -184,6 +258,20 @@ def problems(section) -> list[str]:
                     out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: place must be taskbar or tray")
                 if w["type"] == "next_meeting":
                     out += meetings.problems(w.get("rules"))
+                name = WIDGET_TYPES[w["type"]]["name"]
+                for k in ("font", "small_font"):
+                    if k in w and not font_ok(w[k]):
+                        out.append(f"status bar {name}: {k.replace('_', ' ')} must be a .bdf path under assets/fonts")
+                cols = w.get("colors")
+                if cols is not None:
+                    if not isinstance(cols, dict):
+                        out.append(f"status bar {name}: colors must be an object")
+                    else:
+                        for k, v in cols.items():
+                            if k not in WIDGET_TYPES[w["type"]]["colors"]:
+                                out.append(f"status bar {name}: unknown colour {k!r}")
+                            elif not hex_rgb(v):
+                                out.append(f"status bar {name}: colour {k} must be like #ff8800")
                 for key, opt in WIDGET_TYPES[w["type"]]["options"].items():
                     if key in w and w[key] not in [c[0] for c in opt["choices"]]:
                         out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: {opt['label'].lower()} "
@@ -194,6 +282,23 @@ def problems(section) -> list[str]:
         out.append("status bar idle text must be text, 80 characters at most")
     if isinstance(idle, dict) and idle.get("look", "message") not in IDLE_LOOKS:
         out.append(f"status bar idle look must be one of {', '.join(IDLE_LOOKS)}")
+    st = section.get("style")
+    if st is not None:
+        if not isinstance(st, dict):
+            out.append("status bar style must be an object")
+        else:
+            for k, v in st.items():
+                if k not in STYLE_DEFAULTS:
+                    out.append(f"status bar style: unknown setting {k!r}")
+                elif k in ("font", "small_font") and not font_ok(v):
+                    out.append(f"status bar style: {k.replace('_', ' ')} must be a .bdf path under assets/fonts")
+                elif k in STYLE_COLOURS and not hex_rgb(v):
+                    out.append(f"status bar style: {k} must be a colour like #ff8800")
+                elif k == "separators" and not isinstance(v, bool):
+                    out.append("status bar style: separators must be true or false")
+                elif k in STYLE_NUMBERS and not (isinstance(v, (int, float)) and not isinstance(v, bool)
+                                                 and STYLE_NUMBERS[k][0] <= v <= STYLE_NUMBERS[k][1]):
+                    out.append(f"status bar style: {k} must be from {STYLE_NUMBERS[k][0]:g} to {STYLE_NUMBERS[k][1]:g}")
     sched = section.get("pickup_schedule")
     if sched is not None:
         if not isinstance(sched, dict):

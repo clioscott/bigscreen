@@ -2373,13 +2373,45 @@ def status_bar_meta():
             cals.append(c)
     rules = ((mods.get("client_calls_panel") or {}).get("status_overlay_rules")) or []
     markers = [r.get("name") for r in rules if isinstance(r, dict) and isinstance(r.get("name"), str)] or meetings.MARKERS
+    bar_font = ((cfg.get("fonts") or {}).get("bottom_bar") or {}).get("file", "")
     return {"types": status_bar.WIDGET_TYPES, "places": list(status_bar.PLACES), "bins": list(status_bar.BINS),
             "defaults": status_bar.defaults(), "rules_defaults": meetings.DEFAULT_RULES,
+            "style_defaults": status_bar.STYLE_DEFAULTS, "fonts": _bar_fonts(cfg),
+            "bar_font": bar_font.removeprefix("fonts/"),
             "call_types": meetings.DEFAULT_TYPES, "other_call_types": [t for t in ctx.call_types() if t not in meetings.DEFAULT_TYPES],
             "calendars": cals, "markers": markers}
 
 
 _cal_cache = {"key": None, "events": []}
+
+
+_bar_font_cache = {}
+
+
+def _bar_fonts(cfg):
+    """Approved Latin fonts short enough for the 14-px status bar, with their height; ``small``: short enough for
+    the small font (two lines of it fit)."""
+    from display.gfx import ASSETS_DIR, graphics
+    status = ((cfg.get("hub") or {}).get("fonts") or {}).get("status") or {}
+    out = []
+    for rel in sorted(p for p, v in status.items() if v == "approved" and not p.split("/")[-1].startswith("jp-")):
+        full = Path(ASSETS_DIR) / "fonts" / rel
+        if ".." in rel or not full.is_file():
+            continue
+        key = (rel, full.stat().st_mtime)
+        if key not in _bar_font_cache:
+            try:
+                f = graphics.Font()
+                f.LoadFont(str(full))
+                # it has to draw the bar's text: digits and capitals (some approved fonts are kana/kanji only)
+                ok = all(f.CharacterWidth(ord(c)) > 0 for c in "0123456789:ACEGMNORSTWY")
+                _bar_font_cache[key] = f.height if ok else 0
+            except Exception:
+                _bar_font_cache[key] = 0
+        h = _bar_font_cache[key]
+        if 0 < h <= 14:
+            out.append({"path": rel, "name": rel.split("/")[-1][:-4], "height": h, "small": h <= 7})
+    return out
 
 
 def _calendar_events():

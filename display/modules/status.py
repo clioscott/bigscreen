@@ -21,14 +21,34 @@ from display.gfx import Canvas, graphics, resolve_asset
 from display.modules import status_widgets as sw
 from display.renderer import ModuleRenderer
 
-GAP = 3                        # each side of the line between two widgets
-SEP = GAP + 1 + GAP
-SEP_COLOR = (45, 45, 45)
-DWELL_SEC, SLIDE_SEC = 6.0, 0.5    # the shared slot: each widget this long, then a slide to the next
+BAR_H = 14
 
 
 class _Ctx:
     __slots__ = ("now", "today")
+
+
+class FontSet:
+    """A main and a small font and where text sits in the 14-px strip, worked out from their metrics so any font is
+    centred (the 5x7 and tom-thumb defaults land where the bar has always drawn them)."""
+
+    def __init__(self, main, small, ink, dim):
+        self.main, self.small, self.ink, self.dim = main, small, ink, dim
+        self.base = (BAR_H - main.height + 1) // 2 + main.baseline                 # main text baseline
+        self.tbase = (BAR_H - small.height + 1) // 2 + small.baseline              # small text, centred
+        self.chip_top = max(0, self.base - main.baseline - 3)                      # a chip round main text
+        self.chip_h = min(BAR_H - self.chip_top, main.height + 5)
+        self.schip_top = max(0, self.tbase - small.baseline - 2)                   # round small text
+        self.schip_h = min(BAR_H - self.schip_top, small.height + 3)
+        self.two_lines = 2 * small.height + 1 <= BAR_H                             # weather's two small lines
+        self.l1 = (BAR_H - 2 * small.height) // 2 + small.baseline
+        self.l2 = self.l1 + small.height + 1
+        # the degree sign is drawn, not taken from a font (many have none, or a blank one): its top three rows above
+        # top of the digits
+        probe = Canvas(16, 40)
+        graphics.DrawText(probe, main, 0, 30, graphics.Color(255, 255, 255), "8")
+        rows = probe.buf.any(axis=(1, 2)).nonzero()[0]
+        self.deg_top = max(0, self.base - (30 - int(rows[0])) - 3) if len(rows) else 0
 
 
 class StatusBarRenderer(ModuleRenderer):
@@ -41,21 +61,28 @@ class StatusBarRenderer(ModuleRenderer):
         self.loader = loader
         self.screen = None                     # the display's Screen (its alert screens), set by display.main
         self.preview = False                   # drawn by the hub for the control panel (no Pi to ask about)
-        self.font = graphics.Font()
-        font_path = self.config.get_font_path("bottom_bar")
-        if font_path and os.path.exists(font_path):
-            self.font.LoadFont(font_path)
-        self.tiny = graphics.Font()
-        tiny_path = resolve_asset("fonts/tom-thumb.bdf")
-        if tiny_path and os.path.exists(tiny_path):
-            self.tiny.LoadFont(tiny_path)
-        else:
-            self.tiny = self.font
-        self.color = graphics.Color(*self.config.get_color("default_text"))
         self._colors = {}
+        self._fonts = {}
+        self._fontsets = {}
+        section = self.config.modules.get("status_bar")
+        st = sb.settings(section)
+        look = self.look = st["style"]
+        self.bg = sb.hex_rgb(look["background"])
+        self.ink, self.dim = sb.hex_rgb(look["text"]), sb.hex_rgb(look["dim"])
+        self.sep_color = sb.hex_rgb(look["separator"]) if look["separators"] else None
+        self.gap = look["gap"]
+        self.sep = 2 * self.gap + 1
+        self.dwell, self.slide = look["dwell_s"], min(look["slide_s"], look["dwell_s"] / 2)
+        self.font = self._font(look["font"]) or self._font_cfg()
+        self.tiny = self._font(look["small_font"]) or self._font(sb.STYLE_DEFAULTS["small_font"]) or self.font
+        self.fs = self.fontset({})
+        raw_style = (section or {}).get("style") if isinstance(section, dict) else None
+        # the idle message keeps the wall's default text colour unless the bar's text colour is set
+        chosen = isinstance(raw_style, dict) and sb.hex_rgb(raw_style.get("text")) not in (None, sb.hex_rgb(sb.STYLE_DEFAULTS["text"]))
+        msg = self.ink if chosen else self.config.get_color("default_text")
+        self.color = graphics.Color(*msg)
         self.feed = sw.CalendarFeed(self.config, loader)
 
-        st = sb.settings(self.config.modules.get("status_bar"))
         self.idle_look = st["idle"]["look"]
         self.message = st["idle"]["text"] if self.idle_look == "message" else ""
         self.idle_stars = sw.IdleStars() if self.idle_look == "stars" else None
@@ -77,6 +104,45 @@ class StatusBarRenderer(ModuleRenderer):
             self.widgets.append((spec.get("place", "taskbar"), w))
         self._scratch = None
         self._animating = False
+
+    def _font_cfg(self):
+        f = graphics.Font()
+        path = self.config.get_font_path("bottom_bar")
+        if path and os.path.exists(path):
+            f.LoadFont(path)
+        return f
+
+    def _font(self, rel):
+        """A font under assets/fonts (loaded once), or None when it's "" or can't be loaded."""
+        if not rel or not sb.font_ok(rel):
+            return None
+        if rel not in self._fonts:
+            f = None
+            path = resolve_asset("fonts/" + rel)
+            if path and os.path.exists(path):
+                try:
+                    f = graphics.Font()
+                    f.LoadFont(path)
+                    if not f.height or f.height > BAR_H:           # too tall for the strip
+                        f = None
+                except Exception:
+                    f = None
+            if f is None:
+                print(f"[STATUS] font {rel!r} not usable on the bar; using the bar's own")
+            self._fonts[rel] = f
+        return self._fonts[rel]
+
+    def fontset(self, spec):
+        """The fonts a widget draws with: its own ``font`` / ``small_font`` or the bar's."""
+        main = self._font(spec.get("font")) or self.font
+        small = self._font(spec.get("small_font")) or self.tiny
+        key = (id(main), id(small))
+        if key not in self._fontsets:
+            self._fontsets[key] = FontSet(main, small, self.ink, self.dim)
+        return self._fontsets[key]
+
+    def colours(self, spec):
+        return sb.colours(spec)
 
     def c(self, rgb):
         """A cached graphics.Color for an (r, g, b)."""
@@ -113,7 +179,7 @@ class StatusBarRenderer(ModuleRenderer):
         def need():
             shown = [it for it in items if it not in slot]
             n = len(shown) + (1 if slot else 0)
-            total = sum(it["forms"][it["form"]] for it in shown) + SEP * max(0, n - 1)
+            total = sum(it["forms"][it["form"]] for it in shown) + self.sep * max(0, n - 1)
             if slot:
                 total += max(it["forms"][it["form"]] for it in slot)
             return total
@@ -171,15 +237,20 @@ class StatusBarRenderer(ModuleRenderer):
             if self.idle_stars is not None:
                 self._animating = True
                 s = self._scratch
-                s.FillRect(0, 0, width, height, (0, 0, 0))
+                s.FillRect(0, 0, width, height, self.bg)
                 self.idle_stars.draw(s, 0, 0, width, height, ctx.now)      # on the strip: it can't spill
                 canvas.Blit(s.buf[:height, :width], x, y)
                 return
+            if self.bg != (0, 0, 0):
+                canvas.FillRect(x, y, width, height, self.bg)
             if self.message:
-                baseline = y + (height // 2) + (self.font.height // 2) - 1
+                f = self.font                    # a row above the widgets' baseline, kept inside the strip
+                baseline = y + max(f.baseline, min(self.fs.base - 1, height - (f.height - f.baseline)))
                 graphics.DrawText(canvas, self.font, x + 2, baseline, self.color, self.message)
             return
 
+        if self.bg != (0, 0, 0):
+            canvas.FillRect(x, y, width, height, self.bg)
         extra = max(0, width - used)
         shown = [it for it in items if it not in slot]
         left = [it for it in shown if it["place"] != "tray"]
@@ -189,17 +260,17 @@ class StatusBarRenderer(ModuleRenderer):
         for it in left:
             w = it["forms"][it["form"]] + (extra if it is filler else 0)
             boxes.append((it, cx, w))
-            cx += w + SEP
+            cx += w + self.sep
         if slot:
             w = max(it["forms"][it["form"]] for it in slot)
             boxes.append(("slot", cx, w))
-            cx += w + SEP
+            cx += w + self.sep
         rx = x + width
         for it in reversed(right):
             w = it["forms"][it["form"]] + (extra if it is filler else 0)
             rx -= w
             boxes.append((it, rx, w))
-            rx -= SEP
+            rx -= self.sep
         boxes.sort(key=lambda b: b[1])
 
         for i, (it, bx, bw) in enumerate(boxes):
@@ -207,14 +278,14 @@ class StatusBarRenderer(ModuleRenderer):
                 self._draw_slot(canvas, slot, bx, y, bw, height, ctx, x)
             else:
                 self._draw_clipped(canvas, [(it, bx)], bx, y, bw, height, ctx, x)
-            if i + 1 < len(boxes) and boxes[i + 1][1] - (bx + bw) == SEP:     # neighbours: a line between them
-                canvas.FillRect(bx + bw + GAP, y + 2, 1, height - 4, SEP_COLOR)
+            if self.sep_color and i + 1 < len(boxes) and boxes[i + 1][1] - (bx + bw) == self.sep:   # neighbours
+                canvas.FillRect(bx + bw + self.gap, y + 2, 1, height - 4, self.sep_color)
 
     def _draw_clipped(self, canvas, draws, bx, y, bw, h, ctx, x0):
         """Draw widgets (item, at x) into the box (bx, bw) only."""
         s = self._scratch
         sx = bx - x0
-        s.buf[:, max(0, sx):sx + bw] = 0
+        s.buf[:, max(0, sx):sx + bw] = self.bg
         for it, at in draws:
             try:
                 it["w"].draw(s, at - x0, 0, bw, h, ctx, it["form"])
@@ -225,11 +296,12 @@ class StatusBarRenderer(ModuleRenderer):
     def _draw_slot(self, canvas, slot, bx, y, bw, h, ctx, x0):
         order = list(reversed(slot))                            # back in priority order
         n = len(order)
-        cyc = ctx.now / DWELL_SEC
+        dwell, slide = self.dwell, self.slide
+        cyc = ctx.now / dwell
         i = int(cyc) % n
-        phase = (cyc % 1) * DWELL_SEC
-        if phase > DWELL_SEC - SLIDE_SEC:
-            off = round(bw * (phase - (DWELL_SEC - SLIDE_SEC)) / SLIDE_SEC)
+        phase = (cyc % 1) * dwell
+        if slide > 0 and phase > dwell - slide:
+            off = round(bw * (phase - (dwell - slide)) / slide)
             self._draw_clipped(canvas, [(order[i], bx - off), (order[(i + 1) % n], bx + bw - off)], bx, y, bw, h, ctx, x0)
         else:
             self._draw_clipped(canvas, [(order[i], bx)], bx, y, bw, h, ctx, x0)

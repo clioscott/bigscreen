@@ -289,7 +289,7 @@ def test_shared_slot_takes_turns(make):
     items, slot, _filler, need = r.layout(ctx(WED), 150)
     assert len(slot) == 2 and need <= 150
     seen = set()
-    for t in (0.1, status.DWELL_SEC + 0.1):
+    for t in (0.1, r.dwell + 0.1):
         make.set_now(WED + datetime.timedelta(seconds=t))
         s = draw(r, 150)
         seen.add((has(s, EXPORT_BLUE), has(s, GARBAGE_BROWN)))
@@ -539,7 +539,7 @@ def test_room_freed_goes_back_to_full_forms(make):
 
 
 def _need(items, slot):
-    from display.modules.status import SEP
+    SEP = 7                                  # the default gap: 3 + line + 3
     shown = [it for it in items if it not in slot]
     n = len(shown) + (1 if slot else 0)
     return sum(it["forms"][it["form"]] for it in shown) + SEP * (n - 1) + (max(it["forms"][it["form"]] for it in slot) if slot else 0)
@@ -877,3 +877,93 @@ def test_only_one_row_is_marked_shown(hub, monkeypatch, tmp_path):
     (tmp_path / "calendar.json").write_text(_json.dumps(two), encoding="utf-8")
     d = app.status_bar_meetings({"rules": {}})
     assert d["picked"]["row"] == 0
+
+
+# --- the look: fonts, colours, spacing -----------------------------------------
+ALL = [{"type": t, "on": True} for t in sb.WIDGET_TYPES]
+
+
+def test_default_fonts_sit_where_the_bar_always_drew_them(make):
+    fs = make(BASE).fs
+    assert (fs.base, fs.tbase, fs.chip_top, fs.chip_h, fs.schip_top, fs.schip_h) == (10, 9, 1, 12, 2, 9)
+    assert (fs.l1, fs.l2, fs.deg_top, fs.two_lines) == (6, 13, 1, True)
+
+
+def test_colours_and_background(make):
+    ws = [{"type": "next_meeting", "colors": {"export": "#ff00ff"}}, {"type": "clock"}]
+    sec = {"widgets": ws, "style": {"background": "#102030", "separator": "#00ff00"}}
+    s = draw(make(sec, [EXPORT]))
+    assert has(s, (255, 0, 255)) and not has(s, EXPORT_BLUE)
+    assert has(s, (16, 32, 48)) and has(s, (0, 255, 0))
+    s = draw(make({"widgets": ws, "style": {"separators": False}}, [EXPORT]))
+    assert not has(s, (45, 45, 45))
+    assert has(draw(make({"widgets": ws}, [EXPORT])), (45, 45, 45))
+
+
+def test_gap_changes_the_spacing(make):
+    ws = [{"type": "next_meeting"}, {"type": "clock"}]
+    a = make({"widgets": ws, "style": {"gap": 1}}, [EXPORT])
+    b = make({"widgets": ws}, [EXPORT])
+    assert a.sep == 3 and b.sep == 7
+    for r in (a, b):
+        r.feed.refresh(TUE.timestamp())
+    assert a.layout(ctx(TUE), W)[3] == b.layout(ctx(TUE), W)[3] - 4
+
+
+def test_a_missing_font_falls_back(make):
+    r = make({"widgets": [{"type": "next_meeting", "font": "nope/none.bdf"}], "style": {"small_font": "x.bdf"}}, [EXPORT])
+    assert r.widgets[0][1].fs.main is r.font and r.tiny is not None
+    assert lit(draw(r)) is not None
+
+
+# fonts of each shape the bar can get: (path, height) from 5 to 14 px, baselines 5 to 11
+SHAPES = [("5x7.bdf", 7), ("tom-thumb.bdf", 6), ("alert/spleen-5x8.bdf", 8), ("alert/6x12.bdf", 12),
+          ("alert/7x13B.bdf", 13), ("alert/Tamzen7x14r.bdf", 14), ("candidates/micro.bdf", 5),
+          ("alert/cherry-11-r.bdf", 11), ("alert/profont11.bdf", 10), ("alert/font_tiny5.bdf", 7),
+          ("candidates/retro-pixel-petty-5h.bdf", 9)]
+
+
+@pytest.mark.parametrize("rel, h", SHAPES)
+def test_fonts_of_every_shape_draw(make, rel, h):
+    """As the main font (and the small one when it's short enough), with every widget on and the start alert."""
+    style = {"font": rel, **({"small_font": rel} if h <= 7 else {})}
+    for now in (WED, WED.replace(hour=13, minute=59, second=55)):
+        r = make({"widgets": ALL, "style": style}, [WED_EXPORT], now=now)
+        r.loader.data.update(weather())
+        r._failed = lambda w: pytest.fail(f"{type(w).__name__} failed with {rel}")
+        assert lit(draw(r)) is not None
+        fs = r.fs
+        assert fs.main.height == h and 0 <= fs.chip_top and fs.chip_top + fs.chip_h <= 14 and fs.base <= 14
+
+
+@pytest.mark.parametrize("section, msg", [
+    ({"style": {"text": "red"}}, "colour like"),
+    ({"style": {"gap": 30}}, "gap must be from 1 to 8"),
+    ({"style": {"font": "../secret.bdf"}}, "bdf path"),
+    ({"style": {"wobble": 1}}, "unknown setting"),
+    ({"widgets": [{"type": "sun", "colors": {"sunset": "#12"}}]}, "colour sunset"),
+    ({"widgets": [{"type": "sun", "colors": {"moon": "#123456"}}]}, "unknown colour"),
+    ({"widgets": [{"type": "sun", "font": "a b.bdf"}]}, "font must be"),
+])
+def test_look_problems(section, msg):
+    assert any(msg in p for p in sb.problems(section)), sb.problems(section)
+
+
+def test_idle_message_keeps_the_wall_colour_after_a_save(make):
+    """The panel saves the default style; the message stays in the wall's text colour (white) until one is chosen."""
+    s = draw(make({"widgets": [], "style": dict(sb.STYLE_DEFAULTS)}))
+    assert has(s, (255, 255, 255)) and not has(s, (235, 235, 235))
+    s = draw(make({"widgets": [], "style": {"text": "#00ff00"}}))
+    assert has(s, (0, 255, 0))
+
+
+@pytest.mark.parametrize("rel, h", SHAPES)
+def test_idle_message_stays_in_the_strip(make, rel, h):
+    s = draw(make({"widgets": [], "style": {"font": rel}, "idle": {"text": "Sys gjpqy"}}))
+    rows = np.flatnonzero(s.any(axis=(1, 2)))
+    assert len(rows) and rows[0] >= 0 and rows[-1] <= 13
+
+
+def test_bad_widget_fonts_dont_take_the_bar_down(make):
+    r = make({"widgets": [{"type": "next_meeting", "font": ["x"], "small_font": "../../etc/passwd"}]}, [EXPORT])
+    assert r.widgets[0][1].fs is r.fs and lit(draw(r)) is not None
