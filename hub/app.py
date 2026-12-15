@@ -2403,7 +2403,9 @@ def _bar_fonts(cfg):
             try:
                 f = graphics.Font()
                 f.LoadFont(str(full))
-                _bar_font_cache[key] = f.height
+                # it has to draw the bar's text: digits and capitals (some approved fonts are kana/kanji only)
+                ok = all(f.CharacterWidth(ord(c)) > 0 for c in "0123456789:ACEGMNORSTWY")
+                _bar_font_cache[key] = f.height if ok else 0
             except Exception:
                 _bar_font_cache[key] = 0
         h = _bar_font_cache[key]

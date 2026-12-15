@@ -78,7 +78,8 @@ class StatusBarRenderer(ModuleRenderer):
         self.fs = self.fontset({})
         raw_style = (section or {}).get("style") if isinstance(section, dict) else None
         # the idle message keeps the wall's default text colour unless the bar's text colour is set
-        msg = self.ink if isinstance(raw_style, dict) and "text" in raw_style else self.config.get_color("default_text")
+        chosen = isinstance(raw_style, dict) and sb.hex_rgb(raw_style.get("text")) not in (None, sb.hex_rgb(sb.STYLE_DEFAULTS["text"]))
+        msg = self.ink if chosen else self.config.get_color("default_text")
         self.color = graphics.Color(*msg)
         self.feed = sw.CalendarFeed(self.config, loader)
 
@@ -113,7 +114,7 @@ class StatusBarRenderer(ModuleRenderer):
 
     def _font(self, rel):
         """A font under assets/fonts (loaded once), or None when it's "" or can't be loaded."""
-        if not rel:
+        if not rel or not sb.font_ok(rel):
             return None
         if rel not in self._fonts:
             f = None
@@ -243,7 +244,8 @@ class StatusBarRenderer(ModuleRenderer):
             if self.bg != (0, 0, 0):
                 canvas.FillRect(x, y, width, height, self.bg)
             if self.message:
-                baseline = y + (height // 2) + (self.font.height // 2) - 1
+                f = self.font                    # a row above the widgets' baseline, kept inside the strip
+                baseline = y + max(f.baseline, min(self.fs.base - 1, height - (f.height - f.baseline)))
                 graphics.DrawText(canvas, self.font, x + 2, baseline, self.color, self.message)
             return
 

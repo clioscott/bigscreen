@@ -947,3 +947,23 @@ def test_fonts_of_every_shape_draw(make, rel, h):
 ])
 def test_look_problems(section, msg):
     assert any(msg in p for p in sb.problems(section)), sb.problems(section)
+
+
+def test_idle_message_keeps_the_wall_colour_after_a_save(make):
+    """The panel saves the default style; the message stays in the wall's text colour (white) until one is chosen."""
+    s = draw(make({"widgets": [], "style": dict(sb.STYLE_DEFAULTS)}))
+    assert has(s, (255, 255, 255)) and not has(s, (235, 235, 235))
+    s = draw(make({"widgets": [], "style": {"text": "#00ff00"}}))
+    assert has(s, (0, 255, 0))
+
+
+@pytest.mark.parametrize("rel, h", SHAPES)
+def test_idle_message_stays_in_the_strip(make, rel, h):
+    s = draw(make({"widgets": [], "style": {"font": rel}, "idle": {"text": "Sys gjpqy"}}))
+    rows = np.flatnonzero(s.any(axis=(1, 2)))
+    assert len(rows) and rows[0] >= 0 and rows[-1] <= 13
+
+
+def test_bad_widget_fonts_dont_take_the_bar_down(make):
+    r = make({"widgets": [{"type": "next_meeting", "font": ["x"], "small_font": "../../etc/passwd"}]}, [EXPORT])
+    assert r.widgets[0][1].fs is r.fs and lit(draw(r)) is not None

@@ -182,7 +182,7 @@ const LookEditor = {
   template: `<div class="stack">
     <div class="fields">
       <Field label="Font" hint="Every label, time and temperature."><FontSelect v-model="st.font" :fonts="meta.fonts" :none="wallFont"/></Field>
-      <Field label="Small font" hint="Weekdays, TMRW, weather lines, compact labels. 7 px or shorter."><FontSelect v-model="st.small_font" :fonts="meta.fonts" small/></Field>
+      <Field label="Small font" hint="Weekdays, TMRW, compact labels. 7 px or shorter; weather's two lines need 6 px or shorter."><FontSelect v-model="st.small_font" :fonts="meta.fonts" small/></Field>
       <Field label="Text"><ColorPick v-model="st.text"/></Field>
       <Field label="Dim text" hint="Weekdays, city, high/low"><ColorPick v-model="st.dim"/></Field>
       <Field label="Background"><ColorPick v-model="st.background"/></Field>
@@ -206,17 +206,23 @@ const WidgetLook = {
   setup(props) {
     const defs = computed(() => props.meta.types[props.w.type]?.colors || {});
     const get = (k) => (props.w.colors && props.w.colors[k]) || defs.value[k][1];
-    const set = (k, v) => { if (!props.w.colors) props.w.colors = {}; props.w.colors[k] = v; };
-    const own = (k) => !!(props.w.colors && props.w.colors[k] && props.w.colors[k] !== defs.value[k][1]);
-    const clear = (k) => { delete props.w.colors[k]; if (!Object.keys(props.w.colors).length) delete props.w.colors; };
+    const set = (k, v) => {
+      if (v.toLowerCase() === defs.value[k][1].toLowerCase()) { if (props.w.colors) clear(k); return; }
+      if (!props.w.colors) props.w.colors = {};
+      props.w.colors[k] = v;
+    };
+    const own = (k) => !!(props.w.colors && props.w.colors[k]);
+    function clear(k) { delete props.w.colors[k]; if (!Object.keys(props.w.colors).length) delete props.w.colors; }
+    // no font pickers for widgets that draw no text
+    const texty = computed(() => props.w.type !== "alert_icons" && !(props.w.type === "pickup" && props.w.style === "icons"));
     const setFont = (k, v) => { if (v) props.w[k] = v; else delete props.w[k]; };
-    return { defs, get, set, own, clear, setFont };
+    return { defs, get, set, own, clear, setFont, texty };
   },
   template: `<div class="stack" style="gap:10px">
     <div class="section-title">Look</div>
     <div class="fields">
-      <Field label="Font"><FontSelect :modelValue="w.font" @update:modelValue="v => setFont('font', v)" :fonts="meta.fonts" none="The bar's font"/></Field>
-      <Field label="Small font"><FontSelect :modelValue="w.small_font" @update:modelValue="v => setFont('small_font', v)" :fonts="meta.fonts" small none="The bar's small font"/></Field>
+      <Field v-if="texty" label="Font"><FontSelect :modelValue="w.font" @update:modelValue="v => setFont('font', v)" :fonts="meta.fonts" none="The bar's font"/></Field>
+      <Field v-if="texty" label="Small font"><FontSelect :modelValue="w.small_font" @update:modelValue="v => setFont('small_font', v)" :fonts="meta.fonts" small none="The bar's small font"/></Field>
       <Field v-for="(d, k) in defs" :key="k" :label="d[0]">
         <div class="row nowrap"><ColorPick :modelValue="get(k)" @update:modelValue="v => set(k, v)"/>
           <button v-if="own(k)" class="btn sm ghost icon-only" title="Back to the standard colour" @click="clear(k)"><Icon name="RotateCcw" :size="13"/></button></div></Field>
