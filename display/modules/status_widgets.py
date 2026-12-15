@@ -9,9 +9,13 @@ re-parsed per frame.
 
 import datetime
 import time
+from zoneinfo import ZoneInfo
+
+import numpy as np
 
 from common import status_bar as sb
 from display.gfx import graphics
+from display.modules import wx_icons
 
 WHITE = (235, 235, 235)
 GREY = (120, 120, 120)
@@ -343,3 +347,320 @@ def _msg(m):
     if isinstance(m, dict):
         return m.get("text", ""), m.get("type", "normal")
     return m, "normal"
+
+
+# --- weather, sun, clocks -----------------------------------------------------------------------------------------
+ICON = 13                                                             # the weather icon's size
+SKY = (130, 190, 255)
+_ANIM = {}
+STALE_WEATHER_SEC = 3 * 3600
+
+
+def _falling(px, m):
+    """The rain and snow pixels (each kept in its own colour) and the rows they fall through: from just under the
+    cloud to the icon's bottom. None for an icon with nothing falling."""
+    sels = []
+    for colour in (wx_icons.RAIN, wx_icons.SNOW):
+        sel = m & (px == np.array(colour, np.uint8)).all(axis=2)
+        if sel.any():
+            sels.append((sel, colour))
+    if not sels:
+        return None
+    every = np.logical_or.reduce([s for s, _ in sels])
+    rows = np.flatnonzero(every.any(axis=1))
+    rest = np.flatnonzero((m & ~every)[:rows[0]].any(axis=1))
+    top = int(rest[-1]) + 1 if len(rest) else int(rows[0])
+    return sels, every, min(top, int(rows[0])), px.shape[0] - 1
+
+
+def _pad(p, k, w):
+    """Widen a frame to ``w`` columns (room for the cloud to drift without losing an edge)."""
+    pp = np.zeros((p.shape[0], w, 3), np.uint8)
+    kk = np.zeros((k.shape[0], w), bool)
+    pp[:, :p.shape[1]], kk[:, :k.shape[1]] = p, k
+    return pp, kk
+
+
+def anim_frames(kind, night):
+    """Frames of the bar's weather icon (wx_icons' 13 px art, moving a little), played at 4 a second: rays pulse on
+    the sun, rain and snow fall a row a frame (one frame per row of their fall, so the loop is seamless), clouds
+    drift a pixel and back, a bolt flashes, stars twinkle by the moon. Built once per kind; each 14 px wide."""
+    key = (kind, bool(night))
+    if key in _ANIM:
+        return _ANIM[key]
+    px, m = wx_icons.icon(kind, ICON, night)
+    W = ICON + 1
+    frames = []
+    falling = _falling(px, m)
+    if falling is not None:
+        sels, every, r0, r1 = falling
+        span = r1 - r0 + 1
+        for f in range(max(2, span)):
+            p, k = px.copy(), m.copy()
+            p[every], k[every] = 0, False
+            for sel, colour in sels:
+                shifted = np.zeros_like(sel)
+                for y in range(r0, r1 + 1):
+                    shifted[r0 + (y - r0 + f) % span] |= sel[y]
+                p[shifted], k[shifted] = colour, True
+            if kind == "thunder" and f % 2:
+                bolt = (px == np.array(wx_icons.BOLT, np.uint8)).all(axis=2) & m
+                p[bolt], k[bolt] = 0, False
+            frames.append(_pad(p, k, W))
+    elif kind == "clear" and not night:
+        ray = (px == np.array(wx_icons.SUN_RAY, np.uint8)).all(axis=2) & m
+        for f in range(2):
+            p = px.copy()
+            if f:
+                p[ray] = (p[ray] * 0.45).astype(np.uint8)
+            frames.append(_pad(p, m, W))
+    elif kind == "clear" and night:
+        for f in range(6):
+            p, k = px.copy(), m.copy()
+            for i, (sx, sy) in enumerate(((11, 2), (1, 9), (10, 10))):
+                ph = (f + 2 * i) % 6
+                if ph < 3:
+                    p[sy, sx] = ((230, 230, 255), (140, 140, 170), (70, 70, 90))[ph]
+                    k[sy, sx] = True
+            frames.append(_pad(p, k, W))
+    elif kind in ("pcloudy", "mcloudy", "cloudy", "fog"):
+        for f in range(8):                               # a pixel to the right for a second, then back
+            p, k = _pad(px, m, W)
+            if f >= 4:
+                p, k = np.roll(p, 1, axis=1), np.roll(k, 1, axis=1)
+            frames.append((p, k))
+    else:
+        frames.append(_pad(px, m, W))
+    _ANIM[key] = frames
+    return frames
+
+
+class WeatherWidget:
+    """An animated icon, the temperature, and (``detail``) two small lines: what's coming (``RAIN 2PM``) or the
+    condition now, and today's high and low. Compact: the icon and the temperature."""
+
+    def __init__(self, bar, spec):
+        self.bar = bar
+        self.detail = spec.get("text", "detail") == "detail"
+        self._raw = None
+        self._at = 0.0
+        self.data = None                 # {"kind", "night", "temp", "l1", "l2"} or None
+
+    def _refresh(self, now):
+        raw = self.bar.loader.get_data("weather") if self.bar.loader else None
+        if raw is self._raw and 0 <= now - self._at < 60:
+            return self.data
+        self._raw, self._at = raw, now
+        self.data = None
+        if not isinstance(raw, dict) or now - float(raw.get("_fetched_utc") or 0) > STALE_WEATHER_SEC:
+            return None
+        cur = raw.get("current") or {}
+        if cur.get("temp_c") is None:
+            return None
+        if cur.get("icon_code") is None:                   # no icon code: a plain cloud, never a made-up sun
+            kind, night = "cloudy", False
+        else:
+            kind, night = wx_icons.kind_of(cur.get("icon_code"), cur.get("is_night"))
+        temp = int(round(float(cur["temp_c"])))
+        l1 = (cur.get("weather_text") or "").upper()
+        wet = kind in ("showers", "rain", "heavy", "snow", "flurries", "mix", "thunder")
+        if not wet:
+            for h in (raw.get("px") or {}).get("hours") or []:
+                t = h.get("t") or 0
+                if t + 3600 <= now or t > now + 12 * 3600:      # this hour counts too
+                    continue
+                hk, _ = wx_icons.kind_of(h.get("code"), False)
+                if hk in ("showers", "rain", "heavy", "snow", "flurries", "mix", "thunder") and (h.get("pop") or 0) >= 40:
+                    what = "SNOW" if hk in ("snow", "flurries") else "RAIN"
+                    hh = datetime.datetime.fromtimestamp(t).hour
+                    l1 = f"{what} {hh % 12 or 12}{'AM' if hh < 12 else 'PM'}"
+                    break
+        if len(l1) > 13:
+            l1 = l1[:12].rstrip() + "."
+        day = (raw.get("daily") or [{}])[0] or {}
+        hi, lo = day.get("hi"), day.get("lo")
+        l2 = " ".join(s for s in (f"H{hi}" if hi is not None else "", f"L{lo}" if lo is not None else "") if s)
+        self.data = {"kind": kind, "night": night, "temp": f"{temp}", "l1": l1, "l2": l2}
+        return self.data
+
+    def _temp_w(self, d):
+        return text_w(self.bar.font, d["temp"]) + text_w(self.bar.tiny, "\u00b0")
+
+    def forms(self, ctx):
+        d = self._refresh(ctx.now)
+        if not d:
+            return []
+        small = ICON + 3 + self._temp_w(d)
+        if not self.detail or not (d["l1"] or d["l2"]):
+            return [small]
+        tt = self.bar.tiny
+        return [small + 4 + max(text_w(tt, d["l1"]), text_w(tt, d["l2"])), small]
+
+    def draw(self, canvas, x, y, w, h, ctx, form):
+        d = self.data
+        if not d:
+            return
+        frames = anim_frames(d["kind"], d["night"])
+        px, m = frames[int(ctx.now * 4) % len(frames)]
+        canvas.Blit(px, x, y, mask=m)
+        bar, f, tt = self.bar, self.bar.font, self.bar.tiny
+        cx = x + ICON + 3
+        cx += graphics.DrawText(canvas, f, cx, y + 10, bar.c(WHITE), d["temp"])
+        cx += graphics.DrawText(canvas, tt, cx, y + 6, bar.c(WHITE), "\u00b0")
+        if form == 0 and self.detail:
+            cx += 4
+            graphics.DrawText(canvas, tt, cx, y + 6, bar.c(SKY), d["l1"])
+            graphics.DrawText(canvas, tt, cx, y + 13, bar.c(GREY), d["l2"])
+
+
+SUN_ART = ("...#...", ".#...#.", "..###..", "#######")
+
+
+def _art_mask(rows):
+    return np.array([[ch == "#" for ch in r] for r in rows], bool)
+
+
+SUN_MASK = _art_mask(SUN_ART)
+
+
+class SunWidget:
+    """Whichever is next, sunrise or sunset, and its time (``SET 17:14``); compact: the icon and the time."""
+
+    def __init__(self, bar, spec):
+        self.bar = bar
+        self._raw = None
+        self._at = 0.0
+        self.data = None                 # ("SET" | "RISE", "HH:MM")
+
+    def _refresh(self, now):
+        raw = self.bar.loader.get_data("weather") if self.bar.loader else None
+        if raw is self._raw and 0 <= now - self._at < 30:
+            return self.data
+        self._raw, self._at, self.data = raw, now, None
+        if not isinstance(raw, dict) or now - float(raw.get("_fetched_utc") or 0) > STALE_WEATHER_SEC:
+            return None
+        px = raw.get("px")
+        if not isinstance(px, dict) or px.get("sunrise_min") is None or px.get("sunset_min") is None:
+            return None
+        off = float(px.get("utc_offset_h", -7))
+        minute = int((now + off * 3600) % 86400 // 60)
+        rise, sset = int(px["sunrise_min"]), int(px["sunset_min"])
+        which, m = ("RISE", rise) if minute < rise or minute >= sset else ("SET", sset)
+        self.data = (which, f"{m // 60:02d}:{m % 60:02d}")
+        return self.data
+
+    def forms(self, ctx):
+        d = self._refresh(ctx.now)
+        if not d:
+            return []
+        base = SUN_MASK.shape[1] + 3 + text_w(self.bar.font, d[1])
+        return [base + text_w(self.bar.tiny, d[0] + " "), base]
+
+    def draw(self, canvas, x, y, w, h, ctx, form):
+        d = self.data
+        if not d:
+            return
+        canvas.BlitMask(SUN_MASK, x, y + 5, (255, 150, 0) if d[0] == "SET" else (255, 196, 40))
+        cx = x + SUN_MASK.shape[1] + 3
+        if form == 0:
+            cx += graphics.DrawText(canvas, self.bar.tiny, cx, y + 10, self.bar.c(GREY), d[0] + " ")
+        graphics.DrawText(canvas, self.bar.font, cx, y + 10, self.bar.c(WHITE), d[1])
+
+
+class ClockWidget:
+    """A second clock: ``TYO 06:22`` (Tokyo by default)."""
+
+    ZONES = {"tokyo": ("Asia/Tokyo", "TYO"), "london": ("Europe/London", "LON"), "new_york": ("America/New_York", "NYC"),
+             "toronto": ("America/Toronto", "TOR"), "sydney": ("Australia/Sydney", "SYD")}
+
+    def __init__(self, bar, spec):
+        self.bar = bar
+        zone, self.label = self.ZONES.get(spec.get("zone", "tokyo"), self.ZONES["tokyo"])
+        try:
+            self.tz = ZoneInfo(zone)
+        except Exception:
+            self.tz = None
+        self._minute = None
+        self.text = ""
+
+    def forms(self, ctx):
+        if self.tz is None:
+            return []
+        minute = int(ctx.now // 60)
+        if minute != self._minute:
+            self._minute = minute
+            self.text = datetime.datetime.fromtimestamp(ctx.now, self.tz).strftime("%H:%M")
+        return [text_w(self.bar.tiny, self.label + " ") + text_w(self.bar.font, self.text)]   # no form without the city
+
+    def draw(self, canvas, x, y, w, h, ctx, form):
+        cx = x + graphics.DrawText(canvas, self.bar.tiny, x, y + 10, self.bar.c(GREY), self.label + " ")
+        graphics.DrawText(canvas, self.bar.font, cx, y + 10, self.bar.c(WHITE), self.text)
+
+
+class MarketWidget:
+    """Whether the stock market (NYSE/TSX hours, 9:30 to 16:00 New York time on weekdays; holidays not known) is open:
+    ``OPEN BELL 2:12`` or ``CLOSED OPENS 0:30`` / ``OPENS MON``. Compact: the chip alone."""
+
+    def __init__(self, bar, spec):
+        self.bar = bar
+        self.weekends = spec.get("weekends", "hide") == "show"
+        try:
+            self.tz = ZoneInfo("America/New_York")
+        except Exception:
+            self.tz = None
+        self._at = -1
+        self.data = None                 # (open?, text) or None
+
+    def _refresh(self, now):
+        sec = int(now)
+        if sec == self._at:
+            return self.data
+        self._at = sec
+        self.data = None
+        if self.tz is None:
+            return None
+        t = datetime.datetime.fromtimestamp(now, self.tz)
+        wd = t.weekday()
+        o, c = t.replace(hour=9, minute=30, second=0, microsecond=0), t.replace(hour=16, minute=0, second=0, microsecond=0)
+        if wd < 5 and o <= t < c:
+            self.data = (True, "BELL " + _hm(c - t))
+            return self.data
+        if wd >= 5 and not self.weekends:
+            return None
+        nxt = o if (wd < 5 and t < o) else None
+        if nxt is None:
+            d = t + datetime.timedelta(days=1)
+            while d.weekday() >= 5:
+                d += datetime.timedelta(days=1)
+            nxt = d.replace(hour=9, minute=30, second=0, microsecond=0)
+        left = nxt - t
+        self.data = (False, "OPENS " + (_hm(left) if left < datetime.timedelta(hours=12)
+                                         else DAYS[nxt.weekday()]))
+        return self.data
+
+    def _chip(self, d):
+        return "OPEN" if d[0] else "CLOSED"
+
+    def forms(self, ctx):
+        d = self._refresh(ctx.now)
+        if not d:
+            return []
+        chip = text_w(self.bar.tiny, self._chip(d)) + 4
+        return [chip + 3 + text_w(self.bar.tiny, d[1]), chip]
+
+    def draw(self, canvas, x, y, w, h, ctx, form):
+        d = self.data
+        if not d:
+            return
+        tt = self.bar.tiny
+        label = self._chip(d)
+        cw = text_w(tt, label) + 4
+        canvas.FillRect(x, y + 2, cw, 9, (0, 90, 40) if d[0] else (70, 20, 20))
+        graphics.DrawText(canvas, tt, x + 2, y + 9, self.bar.c(WHITE), label)
+        if form == 0:
+            graphics.DrawText(canvas, tt, x + cw + 3, y + 9, self.bar.c(GREY), d[1])
+
+
+def _hm(delta):
+    m = -int(-delta.total_seconds() // 60)               # rounded up: the last minute reads 0:01, not 0:00
+    return f"{m // 60}:{m % 60:02d}"

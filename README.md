@@ -125,7 +125,10 @@ hot-reload on the wall, no restart needed.
 **Status bar**: the strip between the clock and the date is a row of widgets, like a PC taskbar: taskbar widgets
 line up from the left and tray widgets from the right. **Next meeting** shows the next call's type (Export, Consult,
 Review) or Meeting, its weekday and time, and NOW while it's on; when it starts it flashes and grows into the free
-space. **Garbage day** shows the bin labels; **In progress** (off by default) shows what's on now with its title.
+space. **Weather** has an animated icon (rays pulse, rain and snow fall, clouds drift, stars twinkle by the moon),
+the temperature, rain or snow on the way and today's high and low. **Sunset / sunrise** shows whichever is next, a
+**second clock** Tokyo time (or another city), **Garbage day** the bin labels, a **market clock** (off by default)
+the time to the bell, and **In progress** (off by default) what's on now with its title.
 List order is priority: when the bar is full, widgets go compact, then take turns in one slot. The control panel's
 Status bar page turns widgets on and off, orders them, picks taskbar or tray and their options, and edits the
 garbage-day schedule, with the wall's strip shown live above.

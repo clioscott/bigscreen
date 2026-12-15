@@ -38,6 +38,21 @@ WIDGET_TYPES = {
                               "declined events.",
                      "options": {"show": {"label": "Show", "default": "all",
                                           "choices": [["all", "Calls and meetings"], ["calls", "Calls only"]]}}},
+    "weather": {"name": "Weather",
+                "about": "An animated icon (sun, cloud, rain, snow, moon), the temperature and two small lines: "
+                         "rain or snow on the way (or the sky now) and today's high and low.",
+                "options": {"text": {"label": "Text", "default": "detail",
+                                     "choices": [["detail", "Icon, temperature and text"], ["temp", "Icon and temperature"]]}}},
+    "sun": {"name": "Sunset / sunrise", "about": "Whichever comes next, with its time.", "options": {}},
+    "clock": {"name": "Second clock", "about": "The time somewhere else (Tokyo unless you pick another city).",
+              "options": {"zone": {"label": "City", "default": "tokyo",
+                                   "choices": [["tokyo", "Tokyo"], ["london", "London"], ["new_york", "New York"],
+                                               ["toronto", "Toronto"], ["sydney", "Sydney"]]}}},
+    "market": {"name": "Market clock",
+               "about": "Whether the stock market is open (9:30 to 16:00 New York time, weekdays; holidays not "
+                        "known) and how long to the bell or the open.",
+               "options": {"weekends": {"label": "Weekends", "default": "hide",
+                                        "choices": [["hide", "Hidden at weekends"], ["show", "Shown at weekends"]]}}},
     "pickup": {"name": "Garbage day",
                "about": "Garbage, recycling and green bin labels on pickup day, from the schedule below.",
                "options": {}},
@@ -49,7 +64,11 @@ WIDGET_TYPES = {
 
 DEFAULT_WIDGETS = [
     {"type": "next_meeting", "place": "taskbar", "on": True, "show": "all"},
+    {"type": "weather", "place": "taskbar", "on": True, "text": "detail"},
+    {"type": "sun", "place": "taskbar", "on": True},
     {"type": "pickup", "place": "tray", "on": True},
+    {"type": "clock", "place": "tray", "on": True, "zone": "tokyo"},
+    {"type": "market", "place": "taskbar", "on": False, "weekends": "hide"},
     {"type": "calendar", "place": "taskbar", "on": False},
 ]
 DEFAULT_IDLE_TEXT = "System Online"
