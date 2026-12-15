@@ -406,17 +406,60 @@ def test_weather_hidden_when_stale_or_missing(make):
 
 def test_weather_icon_moves(make):
     from display.modules.status_widgets import anim_frames
-    for kind, night in (("clear", False), ("clear", True), ("rain", False), ("snow", False), ("cloudy", False)):
+    for kind, night in (("clear", False), ("clear", True), ("rain", False), ("snow", False), ("cloudy", False),
+                        ("heavy", False), ("mix", False), ("thunder", False), ("flurries", False)):
         frames = anim_frames(kind, night)
-        assert len(frames) == 4
+        assert len(frames) >= 2
         assert any(not np.array_equal(frames[0][0], f[0]) for f in frames[1:]), kind
+        if kind in ("rain", "snow", "heavy", "mix", "flurries"):            # a seamless loop: no frame repeats
+            for i in range(len(frames)):
+                assert not np.array_equal(frames[i][1], frames[(i + 1) % len(frames)][1]), (kind, i)
+
+
+def test_mixed_rain_and_snow_both_fall():
+    from display.modules import wx_icons
+    from display.modules.status_widgets import anim_frames
+    f0, f1 = anim_frames("mix", False)[:2]
+    for colour in (wx_icons.RAIN, wx_icons.SNOW):
+        sel = [(p == np.array(colour, np.uint8)).all(axis=2) & k for p, k in (f0, f1)]
+        assert sel[0].any() and not np.array_equal(sel[0], sel[1]), colour
+
+
+def test_cloud_drift_keeps_every_column():
+    from display.modules.status_widgets import anim_frames
+    frames = anim_frames("cloudy", False)
+    assert len({int(k.sum()) for _, k in frames}) == 1
+
+
+def test_rain_this_hour_counts(make):
+    data = weather()
+    now = TUE.timestamp()
+    data["px"]["hours"] = [{"t": now - 1200, "code": 12, "pop": 80}]           # began 20 min ago
+    r, w = widget(make, "weather", {"weather": data})
+    w.forms(ctx(TUE))
+    assert w.data["l1"].startswith("RAIN")
+
+
+def test_no_icon_code_is_a_cloud(make):
+    r, w = widget(make, "weather", {"weather": weather(icon_code=None)})
+    w.forms(ctx(TUE))
+    assert w.data["kind"] == "cloudy"
+
+
+def test_sun_hidden_when_the_weather_is_stale(make):
+    old = weather()
+    old["_fetched_utc"] -= 4 * 3600
+    r, w = widget(make, "sun", {"weather": old})
+    assert w.forms(ctx(TUE)) == []
 
 
 @pytest.mark.parametrize("minute, which, time_", [(13 * 60, "SET", "17:14"), (18 * 60, "RISE", "09:01"),
                                                   (8 * 60, "RISE", "09:01")])
 def test_sun_next_rise_or_set(make, minute, which, time_):
     now = datetime.datetime(2026, 12, 15, minute // 60, minute % 60, tzinfo=datetime.timezone(datetime.timedelta(hours=-7)))
-    r, w = widget(make, "sun", {"weather": weather()}, now=now)
+    data = weather()
+    data["_fetched_utc"] = now.timestamp() - 600
+    r, w = widget(make, "sun", {"weather": data}, now=now)
     w.forms(ctx(now))
     assert w.data == (which, time_)
 

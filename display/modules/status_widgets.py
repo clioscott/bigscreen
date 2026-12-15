@@ -356,61 +356,81 @@ _ANIM = {}
 STALE_WEATHER_SEC = 3 * 3600
 
 
-def _recolour_rows(px, m, colour):
-    """The pixels of ``colour`` (rain or snow) and the rows they fall through: from just under the cloud to the
-    icon's bottom. Each frame they move down a row, wrapping, so the drops fall and the rest stays still."""
-    sel = m & (px == np.array(colour, np.uint8)).all(axis=2)
-    if not sel.any():
+def _falling(px, m):
+    """The rain and snow pixels (each kept in its own colour) and the rows they fall through: from just under the
+    cloud to the icon's bottom. None for an icon with nothing falling."""
+    sels = []
+    for colour in (wx_icons.RAIN, wx_icons.SNOW):
+        sel = m & (px == np.array(colour, np.uint8)).all(axis=2)
+        if sel.any():
+            sels.append((sel, colour))
+    if not sels:
         return None
-    rows = np.flatnonzero(sel.any(axis=1))
-    rest = np.flatnonzero((m & ~sel)[:rows[0]].any(axis=1))
+    every = np.logical_or.reduce([s for s, _ in sels])
+    rows = np.flatnonzero(every.any(axis=1))
+    rest = np.flatnonzero((m & ~every)[:rows[0]].any(axis=1))
     top = int(rest[-1]) + 1 if len(rest) else int(rows[0])
-    return sel, min(top, int(rows[0])), max(int(rows[-1]), px.shape[0] - 1)
+    return sels, every, min(top, int(rows[0])), px.shape[0] - 1
+
+
+def _pad(p, k, w):
+    """Widen a frame to ``w`` columns (room for the cloud to drift without losing an edge)."""
+    pp = np.zeros((p.shape[0], w, 3), np.uint8)
+    kk = np.zeros((k.shape[0], w), bool)
+    pp[:, :p.shape[1]], kk[:, :k.shape[1]] = p, k
+    return pp, kk
 
 
 def anim_frames(kind, night):
-    """Four frames of the bar's weather icon (wx_icons' 13 px art, moving a little): rays pulse on the sun, rain and
-    snow fall, clouds drift a pixel, a bolt flashes, stars twinkle by the moon. Built once per kind."""
+    """Frames of the bar's weather icon (wx_icons' 13 px art, moving a little), played at 4 a second: rays pulse on
+    the sun, rain and snow fall a row a frame (one frame per row of their fall, so the loop is seamless), clouds
+    drift a pixel and back, a bolt flashes, stars twinkle by the moon. Built once per kind; each 14 px wide."""
     key = (kind, bool(night))
     if key in _ANIM:
         return _ANIM[key]
     px, m = wx_icons.icon(kind, ICON, night)
+    W = ICON + 1
     frames = []
-    falling = None
-    for colour in (wx_icons.RAIN, wx_icons.SNOW):
-        falling = falling or _recolour_rows(px, m, colour)
-    for f in range(4):
-        p, k = px.copy(), m.copy()
-        if kind == "clear" and not night:
-            ray = (p == np.array(wx_icons.SUN_RAY, np.uint8)).all(axis=2) & k
-            if f % 2:
-                p[ray] = (p[ray] * 0.45).astype(np.uint8)
-        elif kind == "clear" and night:
-            for i, (sx, sy) in enumerate(((11, 2), (1, 9), (10, 10))):
-                if (f + i) % 3:
-                    p[sy, sx] = (230, 230, 255) if (f + i) % 3 == 1 else (110, 110, 140)
-                    k[sy, sx] = True
-        elif falling is not None:
-            sel, r0, r1 = falling
-            span = r1 - r0 + 1
-            p[sel], k[sel] = 0, False
-            shifted = np.zeros_like(sel)
-            for y in range(r0, r1 + 1):
-                ny = r0 + (y - r0 + f) % span
-                shifted[ny] |= sel[y]
-            src = px[sel][0]
-            p[shifted], k[shifted] = src, True
+    falling = _falling(px, m)
+    if falling is not None:
+        sels, every, r0, r1 = falling
+        span = r1 - r0 + 1
+        for f in range(max(2, span)):
+            p, k = px.copy(), m.copy()
+            p[every], k[every] = 0, False
+            for sel, colour in sels:
+                shifted = np.zeros_like(sel)
+                for y in range(r0, r1 + 1):
+                    shifted[r0 + (y - r0 + f) % span] |= sel[y]
+                p[shifted], k[shifted] = colour, True
             if kind == "thunder" and f % 2:
                 bolt = (px == np.array(wx_icons.BOLT, np.uint8)).all(axis=2) & m
                 p[bolt], k[bolt] = 0, False
-        elif kind in ("pcloudy", "mcloudy", "cloudy", "fog"):
-            dx = (0, 1, 0, -1)[f]
-            p, k = np.roll(p, dx, axis=1), np.roll(k, dx, axis=1)
-            if dx > 0:
-                k[:, :dx] = False
-            elif dx < 0:
-                k[:, dx:] = False
-        frames.append((p, k))
+            frames.append(_pad(p, k, W))
+    elif kind == "clear" and not night:
+        ray = (px == np.array(wx_icons.SUN_RAY, np.uint8)).all(axis=2) & m
+        for f in range(2):
+            p = px.copy()
+            if f:
+                p[ray] = (p[ray] * 0.45).astype(np.uint8)
+            frames.append(_pad(p, m, W))
+    elif kind == "clear" and night:
+        for f in range(6):
+            p, k = px.copy(), m.copy()
+            for i, (sx, sy) in enumerate(((11, 2), (1, 9), (10, 10))):
+                ph = (f + 2 * i) % 6
+                if ph < 3:
+                    p[sy, sx] = ((230, 230, 255), (140, 140, 170), (70, 70, 90))[ph]
+                    k[sy, sx] = True
+            frames.append(_pad(p, k, W))
+    elif kind in ("pcloudy", "mcloudy", "cloudy", "fog"):
+        for f in range(8):                               # a pixel to the right for a second, then back
+            p, k = _pad(px, m, W)
+            if f >= 4:
+                p, k = np.roll(p, 1, axis=1), np.roll(k, 1, axis=1)
+            frames.append((p, k))
+    else:
+        frames.append(_pad(px, m, W))
     _ANIM[key] = frames
     return frames
 
@@ -428,7 +448,7 @@ class WeatherWidget:
 
     def _refresh(self, now):
         raw = self.bar.loader.get_data("weather") if self.bar.loader else None
-        if raw is self._raw and now - self._at < 60:
+        if raw is self._raw and 0 <= now - self._at < 60:
             return self.data
         self._raw, self._at = raw, now
         self.data = None
@@ -437,14 +457,17 @@ class WeatherWidget:
         cur = raw.get("current") or {}
         if cur.get("temp_c") is None:
             return None
-        kind, night = wx_icons.kind_of(cur.get("icon_code"), cur.get("is_night"))
+        if cur.get("icon_code") is None:                   # no icon code: a plain cloud, never a made-up sun
+            kind, night = "cloudy", False
+        else:
+            kind, night = wx_icons.kind_of(cur.get("icon_code"), cur.get("is_night"))
         temp = int(round(float(cur["temp_c"])))
         l1 = (cur.get("weather_text") or "").upper()
         wet = kind in ("showers", "rain", "heavy", "snow", "flurries", "mix", "thunder")
         if not wet:
             for h in (raw.get("px") or {}).get("hours") or []:
                 t = h.get("t") or 0
-                if t < now or t > now + 12 * 3600:
+                if t + 3600 <= now or t > now + 12 * 3600:      # this hour counts too
                     continue
                 hk, _ = wx_icons.kind_of(h.get("code"), False)
                 if hk in ("showers", "rain", "heavy", "snow", "flurries", "mix", "thunder") and (h.get("pop") or 0) >= 40:
@@ -477,7 +500,8 @@ class WeatherWidget:
         d = self.data
         if not d:
             return
-        px, m = anim_frames(d["kind"], d["night"])[int(ctx.now * 4) % 4]
+        frames = anim_frames(d["kind"], d["night"])
+        px, m = frames[int(ctx.now * 4) % len(frames)]
         canvas.Blit(px, x, y, mask=m)
         bar, f, tt = self.bar, self.bar.font, self.bar.tiny
         cx = x + ICON + 3
@@ -510,10 +534,12 @@ class SunWidget:
 
     def _refresh(self, now):
         raw = self.bar.loader.get_data("weather") if self.bar.loader else None
-        if raw is self._raw and now - self._at < 30:
+        if raw is self._raw and 0 <= now - self._at < 30:
             return self.data
         self._raw, self._at, self.data = raw, now, None
-        px = (raw or {}).get("px") if isinstance(raw, dict) else None
+        if not isinstance(raw, dict) or now - float(raw.get("_fetched_utc") or 0) > STALE_WEATHER_SEC:
+            return None
+        px = raw.get("px")
         if not isinstance(px, dict) or px.get("sunrise_min") is None or px.get("sunset_min") is None:
             return None
         off = float(px.get("utc_offset_h", -7))
@@ -636,5 +662,5 @@ class MarketWidget:
 
 
 def _hm(delta):
-    m = int(delta.total_seconds() // 60)
+    m = -int(-delta.total_seconds() // 60)               # rounded up: the last minute reads 0:01, not 0:00
     return f"{m // 60}:{m % 60:02d}"

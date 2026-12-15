@@ -139,8 +139,11 @@ pickup_schedule}`; shape, option schema, defaults and checks in `common/status_b
 validation, its `/api/status_bar/meta` and the display). The Next meeting widget reads calendar.json itself
 (`CalendarFeed`) and owns the start alert (10 s before to 2 min after, 20 Hz for the first 30 s, else 0.5 s). A new
 widget: a class with `forms`/`draw` (and `fill`) in `status_widgets.py`, an entry in `StatusBarRenderer.TYPES` and
-in `WIDGET_TYPES`. Weather and the sun read weather.json (`current`, `daily`, `px.hours`, `px.sunrise_min`); the
-weather icon is wx_icons' 13 px art in four animation frames (`anim_frames`). Panel page: `hub/web/ui/pages/statusbar.js` (options render from the schema).
+in `WIDGET_TYPES`. Weather and the sun read weather.json (`current`, `daily`, `px.hours`, `px.sunrise_min` /
+`sunset_min` in local minutes with `px.utc_offset_h`) and hide when it's over 3 h old; the weather icon is
+wx_icons' 13 px art animated by `anim_frames` (rain and snow get one frame per row of their fall). The market clock
+works in New York time (`zoneinfo`; no holidays). Panel page: `hub/web/ui/pages/statusbar.js` (options render
+from the schema).
 
 ## Weather maps
 
