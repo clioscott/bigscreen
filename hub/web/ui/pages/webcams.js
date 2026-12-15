@@ -66,7 +66,7 @@ const customCols = (ov, hasText) => [...new Set(Object.keys(DEFAULT_SLOTS)
 const DEFAULT_OVERLAY = { style: "tag", corner: "bl", when: "always", font: "small", accent: "#e8202a", text: "#ffffff",
   bg: "#000000", opacity: 0.7, time_format: "24h", fade: true, show_sec: 12, every_min: 3, custom_text: "", headline: "name",
   lines: "auto", separator: "space", uppercase: false, order: [...ORDERABLE], jp_font: "auto", jp_face: "auto", place_beside: false, wx_beside: false, wx_beside_box: false, temp_icon: false,
-  jp_caption: { on: false, text: "", face: "k8x12", size: 12, corner: "auto" },
+  jp_caption: { on: false, text: "", face: "k8x12", size: 12, corner: "auto", vertical: false },
   flags: { on: true, ids: null, corner: "br", size: 18, opacity: 0.5 },
   show: { name: true, place: true, time: true, date: false, offset: false, daynight: false, weather: true, sun: false,
     age: false, live: true, credit: false, custom: false, shield: false, conditions: false, feels: false, hilo: false, wind: false, humidity: false },
@@ -2022,7 +2022,7 @@ const WebcamEditor = {
               <ToggleRow :modelValue="!!jc.on" @update:modelValue="v => jc.on = v" label="Show a Japanese caption"
                 hint="Its own box with your text, in its own Japanese font and size, on the caption's background"/>
               <template v-if="jc.on">
-                <Field label="Text" hint="Each line shows as a line"><textarea class="input" rows="3" v-model="jc.text" maxlength="400"
+                <Field label="Text" :hint="jc.vertical ? 'Each line shows as a column, the first on the right' : 'Each line shows as a line'"><textarea class="input" rows="3" v-model="jc.text" maxlength="400"
                   style="resize:vertical; min-height:72px; padding-top:6px; line-height:1.35" placeholder="歌舞伎町一番街"></textarea></Field>
                 <div class="row" style="gap:16px; align-items:flex-start">
                   <Field label="Japanese font" hint="Approved Japanese fonts (Fonts tab)">
@@ -2031,6 +2031,8 @@ const WebcamEditor = {
                   <Field label="Size" v-if="jcSizes.length > 1"><Seg :modelValue="jc.size" @update:modelValue="v => jc.size = v" :options="jcSizes"/></Field>
                 </div>
                 <img v-if="jcSample" :src="jcSample" alt="" style="image-rendering:pixelated; max-width:100%; display:block">
+                <ToggleRow :modelValue="!!jc.vertical" @update:modelValue="v => jc.vertical = v" label="Vertical"
+                  hint="Top to bottom, columns read right to left; ー and brackets turn, 、。 and small kana sit top right"/>
                 <Field label="Position" hint="Next to the caption: above it in a bottom corner, below it in a top one">
                   <Seg :modelValue="jc.corner || 'auto'" @update:modelValue="v => jc.corner = v" :options="JC_POSITIONS"/></Field>
               </template>

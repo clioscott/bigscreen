@@ -877,6 +877,57 @@ def test_a_separate_japanese_caption():
             config.validate(cfg)
 
 
+def test_a_vertical_japanese_caption():
+    import pytest
+
+    from display.gfx import graphics
+    from display.modules import webcam_caption as cap
+    from hub import config
+    frame = np.full((130, 448, 3), 120, np.uint8)
+    cam = {"label": "Kabukicho", "place": "Tokyo", "tz": "Asia/Tokyo"}
+
+    def render(style="none", corner="tr", **jc):
+        cap._memo.clear(), cap._layers.clear()
+        ov = {"opacity": 1.0, "style": style, "corner": corner,
+              "jp_caption": {"on": True, "face": "k8x12", "size": 12, "vertical": True, **jc}}
+        return wm.render_preview({**cam, "overlay": ov}, frame, (448, 130), elapsed=3)
+
+    def box(img):
+        ys, xs = np.nonzero((img != frame).any(axis=2))
+        return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+    one = box(render(text="歌舞伎町"))
+    assert one[3] - one[1] >= 4 * 12 and one[2] - one[0] < 20           # one column, four 12 px cells tall
+    two = box(render(text="歌舞伎町\n東京"))
+    assert two[2] == one[2] and two[0] < one[0] - 6                      # the second line is a column to its left
+    assert box(render(text="歌舞伎町", vertical=False))[3] - one[1] < 20   # (horizontal: one short row)
+    f = graphics.Font()
+    f.LoadFont("fonts/alert/jp-k8x12.bdf")
+    bar = cap._v_cell(f, "ー")
+    ys, xs = np.nonzero(bar)
+    assert np.ptp(ys) > np.ptp(xs)                                            # the long vowel mark stands up
+    dot = cap._v_cell(f, "。")
+    ys, xs = np.nonzero(dot)
+    assert ys.max() < f.height // 2 + 1 and xs.min() >= cap._v_em(f) // 2 - 1   # 。 at the top right
+    for ch in "「（":                                                     # turned brackets keep every pixel, even
+        cw = cap._v_col(f, [ch])                                          # in a font narrower than it is tall
+        assert cap._v_cell(f, ch, cw).sum() == f.text_mask(ch)[0].sum()
+    jis = graphics.Font()
+    jis.LoadFont("fonts/alert/jp-jiskan16.bdf")                           # its baseline is 4 px off: placed by ink
+    for ch in "東、。":
+        assert cap._v_cell(jis, ch).sum() == jis.text_mask(ch)[0].sum() > 0
+    plain = render(style="tag", corner="bl", on=False)
+    long = render(style="tag", corner="bl", text="歌舞伎町一番街から新宿駅までの長い長い看板の文字")
+    top = np.flatnonzero((plain != frame).any(axis=(1, 2)))[0]          # the caption's top row
+    assert (long[:top] != plain[:top]).any() and (long[top:] == plain[top:]).all()   # stops above it, never on it
+    base = {"system": {}, "layout": {}, "modules": {"webcams": {"cams": {"a": {
+        "label": "A", "source": {"type": "image", "url": "https://x.example/a.jpg"},
+        "overlay": {"jp_caption": {"on": True, "text": "東京", "vertical": True}}}}}}}
+    config.validate(base)
+    base["modules"]["webcams"]["cams"]["a"]["overlay"]["jp_caption"]["vertical"] = "yes"
+    with pytest.raises(config.ConfigError):
+        config.validate(base)
+
+
 def test_the_place_beside_the_name():
     from display.modules import webcam_caption as cap
     frame = np.zeros((130, 448, 3), np.uint8)
