@@ -98,7 +98,7 @@ def state(r):
     w = next(w for _, w in r.widgets if isinstance(w, NextMeetingWidget))
     r.feed.refresh(time.time())
     st = w._pick(time.time())
-    return None if st is None else (st[0], datetime.datetime.fromtimestamp(st[1]).strftime("%H:%M"), st[3])
+    return None if st is None else (st[0], datetime.datetime.fromtimestamp(st[1]).strftime("%H:%M"), st[3][1])
 
 
 def ctx(now):
@@ -967,3 +967,86 @@ def test_idle_message_stays_in_the_strip(make, rel, h):
 def test_bad_widget_fonts_dont_take_the_bar_down(make):
     r = make({"widgets": [{"type": "next_meeting", "font": ["x"], "small_font": "../../etc/passwd"}]}, [EXPORT])
     assert r.widgets[0][1].fs is r.fs and lit(draw(r)) is not None
+
+
+# --- Next meeting kinds: labels, icons, colours ----------------------------------
+from common import meeting_kinds as mk  # noqa: E402
+from common.meeting_icons import ICONS  # noqa: E402
+
+
+def test_icons_are_rectangular_and_fit_a_chip():
+    for name, rows in ICONS.items():
+        assert len(rows) <= 8 and len({len(r) for r in rows}) == 1 and len(rows[0]) <= 9, name
+        assert set("".join(rows)) <= {"#", "."}, name
+
+
+def kinds_section(kinds, **extra):
+    return {"widgets": [{"type": "next_meeting", "kinds": kinds, **extra}]}
+
+
+def test_own_kinds_match_title_words(make):
+    ks = [{"id": "k1", "name": "Standup", "words": ["standup"], "label": "SU", "color": "#6a3d9a"}]
+    s = draw(make(kinds_section(ks), [ev("Team standup", at(14))]))
+    assert has(s, (106, 61, 154)) and not has(s, (70, 70, 70))
+    s = draw(make(kinds_section(ks), [EXPORT]))
+    assert has(s, EXPORT_BLUE)
+
+
+def test_labels_drop_to_icon_then_short(make):
+    from display.modules.status_widgets import NextMeetingWidget
+    r = make(kinds_section([{"id": "Export", "icon": "export"}]), [EXPORT])
+    w = next(x for _, x in r.widgets if isinstance(x, NextMeetingWidget))
+    vs = w._variants(("Export", "Export"))
+    assert [(v[1], v[2]) for v in vs] == [("export", "EXPORT"), ("export", "EXP"), ("export", "")]
+    assert vs[0][3] > vs[1][3] > vs[2][3]
+    r.feed.refresh(TUE.timestamp())
+    assert len(w.forms(ctx(TUE))) == 3
+
+
+def test_icon_only_plain_and_swatch(make):
+    from display.modules.status_widgets import NextMeetingWidget
+    r = make(kinds_section([{"id": "Export", "icon": "export", "label": "", "short": "", "look": "plain", "color": "#00ff00"},
+                            {"id": "meeting", "label": "", "short": ""}]), [EXPORT])
+    s = draw(r)
+    assert has(s, (0, 255, 0)) and not has(s, EXPORT_BLUE)        # plain: the icon in the kind's colour, no box
+    w = next(x for _, x in r.widgets if isinstance(x, NextMeetingWidget))
+    assert w._variants(("meeting", None))[0][3] == 6                # nothing set: a small swatch
+
+
+def test_old_chip_colours_still_apply():
+    ks = mk.kinds({"colors": {"export": "#123456"}})
+    assert next(k for k in ks if k["id"] == "Export")["color"] == "#123456"
+    assert not sb.problems({"widgets": [{"type": "next_meeting", "colors": {"export": "#123456"}}]})
+
+
+def test_other_call_types_use_their_own_name():
+    k = mk.classify("Acme - Intake", "Intake", mk.kinds({}))
+    assert k["id"] == "other" and mk.texts(k, "Intake") == ("INTAKE", "INT")
+
+
+@pytest.mark.parametrize("kinds, msg", [
+    ("x", "must be a list"),
+    ([{"id": "Party"}], "id must be"),
+    ([{"id": "k1", "words": []}], "at least one title word"),
+    ([{"id": "Export", "icon": "rocket"}], "unknown icon"),
+    ([{"id": "Export", "label": "A" * 13}], "12 characters"),
+    ([{"id": "Export", "look": "neon"}], "chip or plain"),
+    ([{"id": "Export", "text": "white"}], "text must be a colour"),
+    ([{"id": "Export"}, {"id": "Export"}], "listed twice"),
+    ([{"id": "k1", "words": [" "]}], "no blanks"),
+])
+def test_kind_problems(kinds, msg):
+    assert any(msg in p for p in sb.problems(kinds_section(kinds))), sb.problems(kinds_section(kinds))
+
+
+def test_kinds_preview_and_coming_up_labels(hub):
+    app, _ = hub
+    import io as _io
+    from PIL import Image
+    ks = [{"id": "k1", "name": "Sync", "words": ["sync"], "icon": "people", "label": "", "short": ""}]
+    r = app.status_bar_kinds_preview({"widget": {"kinds": ks}, "scale": 1})
+    img = np.array(Image.open(_io.BytesIO(r.body)).convert("RGB"))
+    assert img.shape[0] == 16 * 6
+    d = app.status_bar_meetings({"rules": {}, "kinds": ks})
+    ids = {e["title"]: e["shows_as"]["id"] for e in d["events"]}
+    assert ids["Team sync"] == "k1" and ids["Acme Law - Export"] == "Export"

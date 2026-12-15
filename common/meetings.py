@@ -252,16 +252,17 @@ def judge(e: dict, r: dict, ctx: Context):
     return out("")
 
 
-def counted(events, r: dict, ctx: Context):
-    """[(start, end, kind, suppressed)] of the events that count, by start."""
+def counted(events, r: dict, ctx: Context, label=None):
+    """[(start, end, kind, suppressed)] of the events that count, by start. ``label(title, kind)``, if given,
+    replaces the kind with what the widget shows (common/meeting_kinds.classify)."""
     out = []
     for e in events if isinstance(events, list) else []:
         try:
             j = judge(e, r, ctx)
+            if j and j[4]:
+                out.append((j[0], j[1], label(j[3], j[2]) if label else j[2], j[6]))
         except Exception:                                  # one odd event never takes the bar down
             continue
-        if j and j[4]:
-            out.append((j[0], j[1], j[2], j[6]))
     out.sort(key=lambda m: m[0])
     return out
 

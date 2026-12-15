@@ -2377,6 +2377,9 @@ def status_bar_meta():
     return {"types": status_bar.WIDGET_TYPES, "places": list(status_bar.PLACES), "bins": list(status_bar.BINS),
             "defaults": status_bar.defaults(), "rules_defaults": meetings.DEFAULT_RULES,
             "style_defaults": status_bar.STYLE_DEFAULTS, "fonts": _bar_fonts(cfg),
+            "icons": __import__("common.meeting_icons", fromlist=["x"]).ICONS,
+            "kinds_defaults": __import__("common.meeting_kinds", fromlist=["x"]).DEFAULT_KINDS,
+            "kind_names": __import__("common.meeting_kinds", fromlist=["x"]).NAMES,
             "bar_font": bar_font.removeprefix("fonts/"),
             "call_types": meetings.DEFAULT_TYPES, "other_call_types": [t for t in ctx.call_types() if t not in meetings.DEFAULT_TYPES],
             "calendars": cals, "markers": markers}
@@ -2433,9 +2436,9 @@ def _calendar_events():
 def status_bar_meetings(payload: dict = Body(...)):
     """Upcoming events under Next meeting's rules (``payload.rules``, unsaved ones too): whether each counts and why
     not, and which the widget shows now. For the control panel's list; read from calendar.json."""
-    from common import meetings
+    from common import meeting_kinds, meetings
     spec = {"rules": payload.get("rules") or {}}
-    probs = meetings.problems(spec["rules"])
+    probs = meetings.problems(spec["rules"]) + meeting_kinds.problems(payload.get("kinds"))
     if probs:
         raise HTTPException(400, "; ".join(probs))
     r = meetings.rules(spec)
@@ -2443,6 +2446,7 @@ def status_bar_meetings(payload: dict = Body(...)):
     now = time.time()
     horizon = now + r["lookahead_days"] * 86400
     events = _calendar_events()
+    kinds = meeting_kinds.kinds({"kinds": payload.get("kinds")} if payload.get("kinds") is not None else {})
     rows = []
     for e in events:
         try:
@@ -2451,8 +2455,12 @@ def status_bar_meetings(payload: dict = Body(...)):
             continue
         if j is None or j[1] <= now - 3600 or j[0] > horizon:
             continue
+        k = meeting_kinds.classify(j[3], j[2], kinds)
+        label, short = meeting_kinds.texts(k, j[2])
         rows.append({"start": j[0], "end": j[1], "kind": j[2], "title": j[3], "counts": j[4], "reason": j[5],
-                     "no_alert": j[6], "calendar": e.get("_source_calendar")})
+                     "no_alert": j[6], "calendar": e.get("_source_calendar"),
+                     "shows_as": {"id": k["id"], "label": label, "short": short, "icon": k["icon"], "look": k["look"],
+                                  "color": k["color"], "text": k["text"]}})
     rows.sort(key=lambda x: x["start"])
     rows = rows[:80]
     picked = meetings.pick(meetings.counted(events, r, ctx), r, now)
@@ -2483,6 +2491,44 @@ class _PreviewLoader:
             except OSError:
                 pass
         return self._cache[name]
+
+
+@app.post("/api/status_bar/kinds.png")
+def status_bar_kinds_preview(payload: dict = Body(...)):
+    """Next meeting's label for each kind (``payload.widget``: the widget's unsaved settings), drawn by the display's
+    code: one row per kind, its forms from widest to narrowest left to right, with the bar's look
+    (``payload.style``)."""
+    from common import meeting_kinds
+    from display.config import Config
+    from display.gfx import Canvas
+    from display.modules.status import StatusBarRenderer
+    from display.modules.status_widgets import NextMeetingWidget
+    w = payload.get("widget") if isinstance(payload.get("widget"), dict) else {}
+    section = {"widgets": [{**w, "type": "next_meeting"}], "style": payload.get("style") or {}}
+    probs = status_bar.problems(section)
+    if probs:
+        raise HTTPException(400, "; ".join(probs))
+    cfg = config.load()
+    cfg = {**cfg, "modules": {**(cfg.get("modules") or {}), "status_bar": section}}
+    r = StatusBarRenderer(Config(cfg), _PreviewLoader())
+    r.preview = True
+    nm = next(x for _, x in r.widgets if isinstance(x, NextMeetingWidget))
+    rows = []
+    for k in nm.kinds:
+        ctype = {"Export": "Export", "Consult": "Consult", "Review": "Review", "other": "Intake"}.get(k["id"])
+        rows.append(nm._variants((k["id"], ctype)))
+    width = max(60, max(sum(v[3] + 8 for v in vs) for vs in rows))
+    c = Canvas(width, 16 * len(rows))
+    for i, vs in enumerate(rows):
+        cx = 0
+        for v in vs:
+            nm._draw_label(c, cx, i * 16 + 1, v)
+            cx += v[3] + 8
+    k = max(1, min(6, int(payload.get("scale") or 3)))
+    img = Image.fromarray(c.buf).resize((c.buf.shape[1] * k, c.buf.shape[0] * k), Image.NEAREST)
+    bio = io.BytesIO()
+    img.save(bio, "PNG", compress_level=1)
+    return Response(bio.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/status_bar/preview.png")

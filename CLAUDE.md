@@ -141,7 +141,8 @@ validation, its `/api/status_bar/meta` and the display). The Next meeting widget
 and the fast part's length are settable). Which events count is `common/meetings.py` (`rules`, `judge`, `counted`, `pick`), shared with the hub's
 `/api/status_bar/meetings` (the panel's "Coming up" list); the look (`style`, per-widget `font`/`small_font`/`colors`)
 is `status_bar.style`/`colours`, and `status.FontSet` places any font from its metrics (the degree sign is drawn,
-not a glyph); `/api/status_bar/preview.png` draws unsaved settings
+not a glyph); Next meeting's labels are `common/meeting_kinds.py` (kinds, `classify` by title words) with
+icons in `common/meeting_icons.py`, previewed by `/api/status_bar/kinds.png`; `/api/status_bar/preview.png` draws unsaved settings
 with the display's code at any moment. A new
 widget: a class with `forms`/`draw` (and `fill`) in `status_widgets.py`, an entry in `StatusBarRenderer.TYPES` and
 in `WIDGET_TYPES`. Weather and the sun read weather.json (`current`, `daily`, `px.hours`, `px.sunrise_min` /

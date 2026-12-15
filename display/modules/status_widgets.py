@@ -13,7 +13,8 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from common import meetings
+from common import meeting_kinds, meetings
+from common.meeting_icons import ICONS
 from common import status_bar as sb
 from display.gfx import graphics
 from display.modules import wx_icons
@@ -24,26 +25,11 @@ RED = (220, 30, 30)
 ALERT_RED = (230, 40, 40)
 DARK_RED = (90, 0, 0)
 
-# client call types: chip colour (the client calls panel's, lit up), full and compact label
-KINDS = {
-    "Export": ((24, 62, 109), "EXPORT", "EXP"),
-    "Consult": ((147, 42, 42), "CONSULT", "CON"),
-    "Review": ((22, 82, 51), "REVIEW", "REV"),
-    None: ((70, 70, 70), "MEETING", "MTG"),
-}
-KIND_KEYS = {"Export": "export", "Consult": "consult", "Review": "review", None: "meeting"}   # colour settings
+BAR_H = 14
+ICON_MASKS = {n: np.array([[ch == "#" for ch in r] for r in rows], bool) for n, rows in ICONS.items()}
 DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
 PICKUP_COLORS = {"GARBAGE": (70, 45, 25), "RECYCLE": (0, 40, 80), "GREEN": (0, 70, 35)}
-
-
-def style(kind):
-    """(chip colour, full label, compact label) for a call type (None: a meeting). A call type the table doesn't
-    know (a new title suffix) still shows as a call, in slate."""
-    if kind in KINDS:
-        return KINDS[kind]
-    word = str(kind).upper()
-    return (60, 66, 100), word[:8], word[:3]
 
 
 def text_w(font, text):
@@ -132,6 +118,8 @@ class NextMeetingWidget:
         self.col = bar.colours(spec)
         self.rules = meetings.rules(spec)
         self.weekday = self.rules["weekday"]
+        self.kinds = meeting_kinds.kinds(spec)
+        self._labels = {}                   # (kind id, call type) -> its label variants, worked out once
         self._events = None
         self.meetings = []                  # [(start, end, kind, suppressed)] that count, by start
         self._state_at = -1.0
@@ -142,7 +130,9 @@ class NextMeetingWidget:
         ev = self.bar.feed.events
         if ev is not self._events:          # the rules run once per new calendar file
             self._events = ev
-            self.meetings = meetings.counted(ev, self.rules, self.bar.feed.ctx)
+            ks = self.kinds
+            self.meetings = meetings.counted(ev, self.rules, self.bar.feed.ctx,
+                                             lambda title, kind: (meeting_kinds.classify(title, kind, ks)["id"], kind))
         return self.meetings
 
     def _pick(self, now):
@@ -155,23 +145,67 @@ class NextMeetingWidget:
         self._state = p[:4] if p else None
         return self._state
 
-    def _chip_w(self, label):
-        return text_w(self.fs.main, label) + 6
+    # -- the label: a kind's text and icon, as a chip or plain -----------------
+    def _variants(self, kind):
+        """The kind's label from widest to narrowest: [(k, icon name, text, width)]. ``kind``: (kind id, call
+        type) from ``counted``. Text and icon, then the icon and the short text, then the icon (or short text)
+        alone; with nothing at all, a small swatch of the kind's colour."""
+        v = self._labels.get(kind)
+        if v is None:
+            kid, ctype = kind if isinstance(kind, tuple) else (None, kind)
+            k = next((x for x in self.kinds if x["id"] == kid), None) or meeting_kinds.classify("", ctype, self.kinds)
+            label, short = meeting_kinds.texts(k, ctype)
+            icon = k["icon"]
+            cands = [(icon, label), (icon, short), (icon, "")] if icon else [("", label), ("", short)]
+            v, seen = [], set()
+            for ic, tx in cands:
+                if (ic or tx) and (ic, tx) not in seen:
+                    seen.add((ic, tx))
+                    v.append((k, ic, tx, self._label_w(k, ic, tx)))
+            if not v:
+                v = [(k, "", "", 6)]
+            v.sort(key=lambda x: -x[3])
+            self._labels[kind] = v
+        return v
+
+    def _label_w(self, k, icon, text):
+        inner = (ICON_MASKS[icon].shape[1] if icon else 0) + (2 if icon and text else 0) + (text_w(self.fs.main, text) if text else 0)
+        return inner + 6 if k["look"] == "chip" else inner
+
+    def _draw_label(self, canvas, x, y, var, chip=None):
+        """Draw a label variant at x; ``chip``: (top, height) of its box (the bar's chip by default)."""
+        k, icon, text, w = var
+        fs = self.fs
+        colour, ink = sb.hex_rgb(k["color"]), sb.hex_rgb(k["text"], fs.ink)     # text "": the bar's text colour
+        top, ch = chip or (fs.chip_top, fs.chip_h)
+        cx = x
+        if k["look"] == "chip":
+            canvas.FillRect(x, y + top, w, ch, colour)
+            cx += 3
+            icol = ink
+        else:
+            icol, top, ch = colour, 0, BAR_H
+        if icon:
+            m = ICON_MASKS[icon]
+            canvas.BlitMask(m, cx, y + top + (ch - m.shape[0]) // 2, icol)
+            cx += m.shape[1] + (2 if text else 0)
+        if text:
+            graphics.DrawText(canvas, fs.main, cx, y + fs.base, self.bar.c(ink), text)
 
     def forms(self, ctx):
         st = self._pick(ctx.now)
         if st is None:
             return []
         mode, start, _end, kind = st
-        _col, full, short = style(kind)
         f, tt = self.fs.main, self.fs.small
+        vs = self._variants(kind)
         if mode == "alert":
-            return [self._alert_need(ctx, start, full)]
+            return [self._alert_need(ctx, start, vs[0])]
         if mode == "now":
-            return [self._chip_w(full) + 3 + text_w(f, "NOW"), self._chip_w(short) + 3 + text_w(f, "NOW")]
+            return [v[3] + 3 + text_w(f, "NOW") for v in vs]
         day, at = self._when(start, ctx.now)
         tail = 3 + (text_w(tt, day + " ") if day else 0) + text_w(f, at)
-        return [self._chip_w(full) + tail, self._chip_w(short) + tail]
+        return [v[3] + tail for v in vs]
 
     def fill(self, ctx):
         st = self._pick(ctx.now)
@@ -193,26 +227,23 @@ class NextMeetingWidget:
         u = start - ctx.now
         return ("STARTS IN", mmss(u + 0.999)) if u > 0 else ("STARTED", mmss(-u))
 
-    def _alert_need(self, ctx, start, label):
+    def _alert_need(self, ctx, start, var):
         main, val = self._alert_text(ctx, start)
-        return 2 + self._chip_w(label) + 4 + text_w(self.fs.small, main) + 3 + text_w(self.fs.main, val) + 6
+        return 2 + var[3] + 4 + text_w(self.fs.small, main) + 3 + text_w(self.fs.main, val) + 6
 
     def draw(self, canvas, x, y, w, h, ctx, form):
         st = self._pick(ctx.now)
         if st is None:
             return
         mode, start, _end, kind = st
-        col, full, short = style(kind)
-        col = self.col.get(KIND_KEYS.get(kind, "other"), col)
         bar, f, tt = self.bar, self.fs.main, self.fs.small
+        vs = self._variants(kind)
         if mode == "alert":
-            self._draw_alert(canvas, x, y, w, h, ctx, start, col, full)
+            self._draw_alert(canvas, x, y, w, h, ctx, start, vs[0])
             return
-        label = full if form == 0 else short
-        cw = self._chip_w(label)
-        canvas.FillRect(x, y + self.fs.chip_top, cw, self.fs.chip_h, col)
-        graphics.DrawText(canvas, f, x + 3, y + self.fs.base, bar.c(self.fs.ink), label)
-        cx = x + cw + 3
+        var = vs[min(form, len(vs) - 1)]
+        self._draw_label(canvas, x, y, var)
+        cx = x + var[3] + 3
         if mode == "now":
             graphics.DrawText(canvas, f, cx, y + self.fs.base, bar.c(self.col["now"]), "NOW")
             return
@@ -221,22 +252,21 @@ class NextMeetingWidget:
             cx += graphics.DrawText(canvas, tt, cx, y + self.fs.base, bar.c(self.fs.dim), day + " ")
         graphics.DrawText(canvas, f, cx, y + self.fs.base, bar.c(self.fs.ink), at)
 
-    def _draw_alert(self, canvas, x, y, w, h, ctx, start, col, label):
+    def _draw_alert(self, canvas, x, y, w, h, ctx, start, var):
         bar, f, tt = self.bar, self.fs.main, self.fs.small
         on = int(ctx.now * 20) % 2 == 0 if self.burst else int(ctx.now * 2) % 2 == 0
         border = self.col["alert_border"]
         canvas.FillRect(x, y, w, h, self.col["alert_fill"] if on else bar.bg)
         for rx, ry, rw, rh in ((x, y, w, 1), (x, y + h - 1, w, 1), (x, y, 1, h), (x + w - 1, y, 1, h)):
             canvas.FillRect(rx, ry, rw, rh, border)
-        cw = self._chip_w(label)
-        canvas.FillRect(x + 2, y + max(2, self.fs.chip_top + 1), cw, min(10, self.fs.chip_h - 2), col)
-        graphics.DrawText(canvas, f, x + 5, y + self.fs.base, bar.c(self.fs.ink), label)
+        top = max(2, self.fs.chip_top + 1)
+        self._draw_label(canvas, x + 2, y, var, (top, min(10, self.fs.chip_h - 2)))
         main, val = self._alert_text(ctx, start)
         ink = bar.c(self.fs.ink if on else border)
-        cx = x + 2 + cw + 4
+        cx = x + 2 + var[3] + 4
         cx += graphics.DrawText(canvas, tt, cx, y + self.fs.tbase, ink, main) + 3
         graphics.DrawText(canvas, f, cx, y + self.fs.base, ink, val)
-        need = self._alert_need(ctx, start, label)
+        need = self._alert_need(ctx, start, var)
         _day, at = self._when(start)
         tl = text_w(f, at)
         if w - need > tl + 8:
