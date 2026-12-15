@@ -268,7 +268,7 @@ class Screen:
         keep = lambda name, sections, make: self._reuse(prev, name, sections, make)
         self.clock = keep("clock", ("clock",), lambda: ClockRenderer(cfg))
         self.date = keep("date", (), lambda: DateRenderer(cfg))
-        self.status = keep("status", ("status_bar",), lambda: StatusBarRenderer(cfg))
+        self.status = keep("status", ("status_bar", "calendar"), lambda: StatusBarRenderer(cfg, loader))
         self.finance = keep("finance", ("finance",), lambda: FinanceTicker(cfg, loader))
         self.calendar = keep("calendar", ("calendar",), lambda: CalendarRenderer(cfg, loader))
         self.headlines = keep("headlines", ("headlines",), lambda: HeadlinesRenderer(cfg, loader))
@@ -562,10 +562,7 @@ class Screen:
         date_w = self.date.get_zone_width()
         self.clock.render(c, clock_x, self.h - 14, status_x - clock_x, 14)
         self.date.render_weekday_beside_clock(c, clock_x + clock_text_w + 3, self.h - 3)
-        cal = self.calendar
-        self.status.render(c, status_x, self.h - 14, self.w - status_x - date_w, 14,
-                           getattr(cal, "alert_active", False), getattr(cal, "alert_toggle", False),
-                           getattr(cal, "alert_message", ""), getattr(cal, "status_overrides", []))
+        self.status.render(c, status_x, self.h - 14, self.w - status_x - date_w, 14)
         self.date.render(c, self.w - date_w, self.h - 14, date_w, 14)
         graphics.DrawLine(c, 0, self.status_top, self.w, self.status_top, self.border)
 

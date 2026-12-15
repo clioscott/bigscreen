@@ -1,19 +1,20 @@
 """The status bar's settings, shared by the hub (validation, the control panel's defaults) and the display.
 
 The bar is the strip between the clock and the date. It shows a row of widgets, like a PC taskbar: ``taskbar``
-widgets line up from the left, ``tray`` widgets from the right, in list order. A widget with nothing to show (no event on, no pickup today) takes
-no room. The calendar widget fills the room the others leave while an event is on; otherwise the ``idle`` message
-shows there. A widget that doesn't fit is left out.
+widgets line up from the left, ``tray`` widgets from the right, with a thin line between neighbours. List order is
+priority: when the bar is full the widgets lower down switch to their compact form first, then take turns in one
+shared slot, and any that still don't fit are left out. A widget with nothing to show takes no room. When nothing
+at all shows, the ``idle`` message does.
 
 ``modules.status_bar``::
 
-    {"widgets": [{"type": "pickup", "place": "taskbar", "on": true},
-                 {"type": "calendar", "place": "taskbar", "on": true}],
+    {"widgets": [{"type": "next_meeting", "place": "taskbar", "on": true, "show": "all"},
+                 {"type": "pickup", "place": "tray", "on": true}],
      "idle": {"text": "System Online"},
      "pickup_schedule": {"2027-02-03": ["RECYCLE", "GREEN"], ...}}
 
-Everything is optional: a missing key takes the default here, so the old section (``default_message`` only) draws
-the bar as it was. With no section at all the idle text is "System Online" (it was "Ready").
+Everything is optional: a missing key takes the default here (the old section, ``default_message`` only, keeps its
+message as the idle text).
 """
 
 from __future__ import annotations
@@ -25,20 +26,31 @@ from datetime import date
 PLACES = ("taskbar", "tray")
 BINS = ("GARBAGE", "RECYCLE", "GREEN")
 
-# type -> name, what it shows, its options and their defaults
+# Calendar entries the Next meeting widget passes over: title prefixes (compared without emoji variation selectors)
+PROCESS_PREFIXES = ("\u2699", "\u2192\u260e", "\u260e\u2192", "\U0001f4c5\u260e")   # gear, →phone, phone→, calendar+phone
+
+# type -> name, what it shows, and its options: {key: {"label", "default", "choices": [[value, label], ...]}}
 WIDGET_TYPES = {
-    "calendar": {"name": "Calendar now", "fills": True,
-                 "about": "Flashes when an event starts (10 s before to 2 min after), then shows what's on now: "
-                          "events and Focus Time, taking turns. Fills the room the other widgets leave.",
-                 "options": {}},
+    "next_meeting": {"name": "Next meeting",
+                     "about": "Call type (or Meeting), weekday and start time; NOW while it's on. When it starts "
+                              "(10 s before to 2 min after) it flashes and grows into the free space. Skips process, "
+                              "prep, follow-up and scheduling blocks, Focus Time, working location, free and "
+                              "declined events.",
+                     "options": {"show": {"label": "Show", "default": "all",
+                                          "choices": [["all", "Calls and meetings"], ["calls", "Calls only"]]}}},
     "pickup": {"name": "Garbage day",
                "about": "Garbage, recycling and green bin labels on pickup day, from the schedule below.",
                "options": {}},
+    "calendar": {"name": "In progress", "fills": True,
+                 "about": "What's on now, with its title: events (blue) and Focus Time (grey), taking turns every "
+                          "15 s. Fills the room the other widgets leave.",
+                 "options": {}},
 }
 
 DEFAULT_WIDGETS = [
-    {"type": "pickup", "place": "taskbar", "on": True},
-    {"type": "calendar", "place": "taskbar", "on": True},
+    {"type": "next_meeting", "place": "taskbar", "on": True, "show": "all"},
+    {"type": "pickup", "place": "tray", "on": True},
+    {"type": "calendar", "place": "taskbar", "on": False},
 ]
 DEFAULT_IDLE_TEXT = "System Online"
 
@@ -91,8 +103,8 @@ def settings(section: dict | None) -> dict:
         out["widgets"] = []
         for w in sb["widgets"]:
             if isinstance(w, dict) and w.get("type") in WIDGET_TYPES:
-                opts = WIDGET_TYPES[w["type"]]["options"]
-                out["widgets"].append({"place": "taskbar", "on": True, **copy.deepcopy(opts), **w})
+                opts = {k: o["default"] for k, o in WIDGET_TYPES[w["type"]]["options"].items()}
+                out["widgets"].append({"place": "taskbar", "on": True, **opts, **w})
     idle = sb.get("idle")
     if isinstance(idle, dict) and isinstance(idle.get("text"), str):
         out["idle"] = {"text": idle["text"]}
@@ -130,6 +142,10 @@ def problems(section) -> list[str]:
                     out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: on must be true or false")
                 if w.get("place", "taskbar") not in PLACES:
                     out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: place must be taskbar or tray")
+                for key, opt in WIDGET_TYPES[w["type"]]["options"].items():
+                    if key in w and w[key] not in [c[0] for c in opt["choices"]]:
+                        out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: {opt['label'].lower()} "
+                                   f"must be one of {', '.join(str(c[0]) for c in opt['choices'])}")
     idle = section.get("idle")
     if idle is not None and not (isinstance(idle, dict) and isinstance(idle.get("text", ""), str)
                                  and len(idle.get("text", "")) <= 80):
