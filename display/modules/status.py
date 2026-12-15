@@ -5,7 +5,7 @@ status_widgets.py. Taskbar widgets line up from the left and tray widgets from t
 neighbours. List order is priority: when they don't all fit, the lowest-priority ones switch to their compact form
 first, then take turns (6 s each, a 0.5 s slide) in one slot at the end of the taskbar, and any still too wide are
 left out. A widget that fills (the start alert, In progress) takes the room left over. With nothing to show at all,
-the idle message shows.
+the idle look shows: a message, stars and a pixel cat, or nothing.
 
 Each widget is drawn into its own box on a scratch strip and copied over, so nothing it draws can spill onto its
 neighbours.
@@ -168,7 +168,10 @@ class StatusBarRenderer(ModuleRenderer):
         if not items:
             if self.idle_stars is not None:
                 self._animating = True
-                self.idle_stars.draw(canvas, x, y, width, height, ctx.now)
+                s = self._scratch
+                s.FillRect(0, 0, width, height, (0, 0, 0))
+                self.idle_stars.draw(s, 0, 0, width, height, ctx.now)      # on the strip: it can't spill
+                canvas.Blit(s.buf[:height, :width], x, y)
                 return
             if self.message:
                 baseline = y + (height // 2) + (self.font.height // 2) - 1

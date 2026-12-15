@@ -661,3 +661,43 @@ def test_idle_cat_walks_both_ways_and_sits():
 
 def test_idle_blank_is_dark(make):
     assert lit(draw(make({"widgets": [], "idle": {"look": "blank", "text": "System Online"}}, []))) is None
+
+
+# --- PR 170 review fixes -------------------------------------------------------
+def test_health_keeps_a_recent_power_sag(make, monkeypatch):
+    from display import pihealth
+    now = TUE.timestamp()
+    monkeypatch.setattr(pihealth, "snapshot", lambda: {"undervoltage_now": False, "undervoltage_last": now - 120})
+    r = make({"widgets": [{"type": "health"}]}, [])
+    r.loader.mtimes = {"calendar": now - 30}
+    w = r.widgets[0][1]
+    w.forms(ctx(TUE))
+    assert [t for t, _ in w.problems] == ["PWR"]
+    monkeypatch.setattr(pihealth, "snapshot", lambda: {"undervoltage_now": False, "undervoltage_last": now - 3600})
+    w._at = -100
+    assert w.forms(ctx(TUE)) == []
+
+
+def test_health_says_when_nothing_ever_arrived(make, monkeypatch):
+    from display import pihealth
+    monkeypatch.setattr(pihealth, "snapshot", lambda: {})
+    r = make({"widgets": [{"type": "health"}]}, [])
+    r.loader.mtimes = {}
+    w = r.widgets[0][1]
+    w.born = TUE.timestamp() - 60
+    assert w.forms(ctx(TUE)) == []                       # just started: give the hub a moment
+    w.born, w._at = TUE.timestamp() - 600, -100
+    w.forms(ctx(TUE))
+    assert [t for t, _ in w.problems] == ["NO DATA"]
+
+
+@pytest.mark.parametrize("width", [8, 20, 60, 278])
+def test_idle_stars_stay_on_the_bar(make, width):
+    r = make({"widgets": [], "idle": {"look": "stars"}}, [])
+    c = Canvas(448, 192)
+    for s in (0, 3.3, 40, 77):
+        make.set_now(TUE + datetime.timedelta(seconds=s))
+        r.render(c, X, Y, width, H)
+    outside = c.buf.copy()
+    outside[Y:Y + H, X:X + width] = 0
+    assert not outside.any()

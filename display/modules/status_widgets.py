@@ -793,10 +793,11 @@ class HealthWidget:
     """What's wrong, if anything: no data from the hub for 10 min (``SYNC 14M``), the weather over 2 h old
     (``WX 3H``), the Pi under-voltage (``PWR``) or hot (``HOT 78``). ``show: always`` adds a green OK when all's well."""
 
-    SYNC_SEC, WEATHER_SEC, HOT_C = 600, 7200, 75
+    SYNC_SEC, WEATHER_SEC, HOT_C, PWR_SEC, NO_DATA_SEC = 600, 7200, 75, 600, 180
 
     def __init__(self, bar, spec):
         self.bar = bar
+        self.born = time.time()
         self.always = spec.get("show") == "always"
         self._at = -100.0
         self.problems = []                     # [(text, colour)]
@@ -811,6 +812,8 @@ class HealthWidget:
         self._at = now
         out = []
         mtimes = getattr(self.bar.loader, "mtimes", None) or {}
+        if not mtimes and self.bar.loader is not None and now - self.born > self.NO_DATA_SEC:
+            out.append(("NO DATA", (230, 50, 50)))             # up for minutes and nothing from the hub at all
         if mtimes:
             newest = max(mtimes.values())
             if now - newest > self.SYNC_SEC:
@@ -823,7 +826,8 @@ class HealthWidget:
             pi = pihealth.snapshot()
         except Exception:
             pi = {}
-        if pi.get("undervoltage_now"):
+        last = pi.get("undervoltage_last")
+        if pi.get("undervoltage_now") or (last and 0 <= now - last < self.PWR_SEC):    # sags last seconds: keep 10 min
             out.append(("PWR", (230, 50, 50)))
         if (pi.get("temp_c") or 0) >= self.HOT_C:
             out.append((f"HOT {int(pi['temp_c'])}", (230, 160, 0)))
@@ -913,14 +917,17 @@ class IdleStars:
     def draw(self, canvas, x, y, width, h, now):
         import math
         self._layout(width)
-        cx, right, sitting, frame = self.cat_at(now, width)
+        cat = width >= CAT_SIT.shape[1] + 2                # room for the cat
+        cx, right, sitting, frame = self.cat_at(now, width) if cat else (-99, True, True, 0)
         for sx, sy, ph, per, colour in self.stars:
             if cx - 1 <= sx <= cx + 12 and sy >= 6:
                 continue                                   # behind the cat
-            b = 0.5 + 0.5 * math.sin(now * 6.283 / per + ph)
-            if b < 0.15:
+            b = round((0.5 + 0.5 * math.sin(now * 6.283 / per + ph)) * 4) / 4     # a few steps: most frames match
+            if b < 0.25:
                 continue
             canvas.FillRect(x + sx, y + sy, 1, 1, tuple(int(c * b) for c in colour))
+        if not cat:
+            return
         mask = CAT_SIT if sitting else CAT_WALK[frame]
         if not right:
             mask = mask[:, ::-1]

@@ -16,7 +16,8 @@ function fillDefaults(meta) {
     const d = meta.defaults;
     if (!Array.isArray(sb.widgets)) sb.widgets = clone(d.widgets);
     for (const [type, t] of Object.entries(meta.types)) {
-      if (!sb.widgets.some((w) => w.type === type)) sb.widgets.push({ type, place: "taskbar", on: false });
+      if (!sb.widgets.some((w) => w.type === type))
+        sb.widgets.push({ type, place: (d.widgets.find((x) => x.type === type) || {}).place || "taskbar", on: false });
       const w = sb.widgets.find((x) => x.type === type);
       for (const [k, o] of Object.entries(t.options || {})) if (w[k] === undefined) w[k] = o.default;
     }
