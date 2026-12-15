@@ -15,8 +15,10 @@ function fillDefaults(meta) {
     const sb = mods.status_bar = mods.status_bar || {};
     const d = meta.defaults;
     if (!Array.isArray(sb.widgets)) sb.widgets = clone(d.widgets);
-    for (const type of Object.keys(meta.types)) {
+    for (const [type, t] of Object.entries(meta.types)) {
       if (!sb.widgets.some((w) => w.type === type)) sb.widgets.push({ type, place: "taskbar", on: false });
+      const w = sb.widgets.find((x) => x.type === type);
+      for (const [k, o] of Object.entries(t.options || {})) if (w[k] === undefined) w[k] = o.default;
     }
     if (!sb.idle) sb.idle = { text: typeof sb.default_message === "string" ? sb.default_message : d.idle.text };
     if (!sb.pickup_schedule) sb.pickup_schedule = clone(d.pickup_schedule);
@@ -103,7 +105,7 @@ export const StatusBar = {
       BIN_STYLE, today, live: computed(() => store.display?.status) };
   },
   template: `<div class="page">
-    <div class="page-head"><div class="grow"><h1>Status bar</h1><p>The strip between the clock and the date. Widgets sit side by side like a taskbar: taskbar widgets from the left, tray widgets from the right, in this order. A widget with nothing to show takes no room, and one that doesn't fit is left out.</p></div></div>
+    <div class="page-head"><div class="grow"><h1>Status bar</h1><p>The strip between the clock and the date. Widgets sit side by side like a taskbar: taskbar widgets from the left, tray widgets from the right. Order is priority: when the bar is full, the ones lower down switch to a compact form first, then take turns in one slot, and any that still don't fit are left out. A widget with nothing to show takes no room.</p></div></div>
 
     <div class="card"><div class="card-head"><span class="live">LIVE</span><h3>On the wall now</h3></div>
       <div class="card-body stack"><StripView/>
@@ -117,15 +119,17 @@ export const StatusBar = {
           <Toggle :modelValue="w.on !== false" @update:modelValue="v => w.on = v"/>
           <div style="flex:1; min-width: 220px"><b>{{ meta.types[w.type]?.name || w.type }}</b>
             <div class="faint" style="font-size:12.5px">{{ meta.types[w.type]?.about }}</div></div>
+          <select class="input" style="width: 170px" v-for="(o, k) in (meta.types[w.type]?.options || {})" :key="k"
+                  v-model="w[k]" :title="o.label"><option v-for="c in o.choices" :key="c[0]" :value="c[0]">{{ c[1] }}</option></select>
           <span v-if="meta.types[w.type]?.fills" class="faint" style="font-size:12.5px; width: 140px; text-align:right">Fills the free room</span>
           <Seg v-else :modelValue="w.place || 'taskbar'" @update:modelValue="v => w.place = v"
                :options="[{value: 'taskbar', label: 'Taskbar'}, {value: 'tray', label: 'Tray'}]"/>
         </div>
       </div></div>
 
-    <div class="card"><div class="card-head"><Icon name="MessageSquare" :size="16"/><h3>When there's room</h3></div>
+    <div class="card"><div class="card-head"><Icon name="MessageSquare" :size="16"/><h3>When nothing shows</h3></div>
       <div class="card-body stack">
-        <Field label="Message" hint="Shows in the free space while the calendar has nothing on. Leave empty for none.">
+        <Field label="Message" hint="Shows when no widget has anything to show. Leave empty for none.">
           <input class="input" style="max-width: 320px" v-model="sb.idle.text" maxlength="80"></Field>
       </div></div>
 

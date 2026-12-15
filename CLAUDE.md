@@ -130,12 +130,16 @@ once (`hold: false`), so the rotation resumes by itself.
 
 ## Status bar
 
-The strip between the clock and the date (`display/modules/status.py`) is a row of widgets: `taskbar` ones from
-the left, `tray` ones from the right, in list order; empty ones take no room, ones that don't fit are left out, and
-the calendar widget fills what's left (else the idle message). Settings `modules.status_bar.{widgets,idle,
-pickup_schedule}`, shape, defaults and checks in `common/status_bar.py` (shared by the hub's validation, its
-`/api/status_bar/meta` and the display). A new widget: a class in `status.py` (`width`/`draw`, or `fills`) plus an
-entry in `WIDGET_TYPES`. Panel page: `hub/web/ui/pages/statusbar.js`.
+The strip between the clock and the date is a row of widgets (layout `display/modules/status.py`, widgets
+`display/modules/status_widgets.py`): `taskbar` ones from the left, `tray` ones from the right, list order =
+priority (compact forms first, then a shared slot taking turns, then left out); empty ones take no room; one that
+`fill`s (the start alert, In progress) takes what's left; the idle message only when nothing shows. Each widget is
+drawn into its own box on a scratch strip, so it can't spill. Settings `modules.status_bar.{widgets,idle,
+pickup_schedule}`; shape, option schema, defaults and checks in `common/status_bar.py` (shared by the hub's
+validation, its `/api/status_bar/meta` and the display). The Next meeting widget reads calendar.json itself
+(`CalendarFeed`) and owns the start alert (10 s before to 2 min after, 20 Hz for the first 30 s, else 0.5 s). A new
+widget: a class with `forms`/`draw` (and `fill`) in `status_widgets.py`, a line in `StatusBarRenderer.__init__`, an
+entry in `WIDGET_TYPES`. Panel page: `hub/web/ui/pages/statusbar.js` (options render from the schema).
 
 ## Weather maps
 
