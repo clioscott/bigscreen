@@ -269,32 +269,82 @@ class NextMeetingWidget:
             graphics.DrawText(canvas, f, x + w - tl - 4, y + 10, bar.c((255, 190, 190) if on else (176, 24, 24)), at)
 
 
+BIN_ART = (".#####.",
+           "#######",
+           ".......",
+           ".#####.",
+           ".#.#.#.",
+           ".#.#.#.",
+           ".#.#.#.",
+           ".#.#.#.",
+           ".#####.")
+BIN_COLORS = {"GARBAGE": (170, 110, 60), "RECYCLE": (50, 120, 230), "GREEN": (40, 180, 80)}
+
+
 class PickupWidget:
-    """GARBAGE / RECYCLE / GREEN labels on pickup days."""
+    """GARBAGE / RECYCLE / GREEN labels on pickup days, and from 17:00 the evening before with TMRW in front.
+    Compact: the same labels in the tiny font. ``style: icons``: coloured bins instead of labels."""
+
+    EVE_HOUR = 17
 
     def __init__(self, bar, spec, schedule):
         self.bar = bar
         self.schedule = schedule
-        self._day = None
-        self._boxes = []                       # (label, box width) for today
+        self.icons = spec.get("style") == "icons"
+        self.eve = spec.get("evening", "on") == "on"
+        self._key = None
+        self._bins, self._tmrw = (), False
 
-    def _today(self, today):
-        if today != self._day:
-            self._day = today
-            f = self.bar.font
-            self._boxes = [(lb, text_w(f, lb) + 4) for lb in self.schedule.get(today, ())]
-        return self._boxes
+    def _which(self, ctx):
+        """(bins, tomorrow?) for now: today's pickup, else tomorrow's after 17:00 (worked out once a minute)."""
+        key = (ctx.today, int(ctx.now // 60))
+        if key != self._key:
+            self._key = key
+            bins, tmrw = tuple(self.schedule.get(ctx.today, ())), False
+            if not bins and self.eve:
+                t = datetime.datetime.fromtimestamp(ctx.now)
+                if t.hour >= self.EVE_HOUR:
+                    nxt = (datetime.date.fromisoformat(ctx.today) + datetime.timedelta(days=1)).isoformat()
+                    bins, tmrw = tuple(self.schedule.get(nxt, ())), True
+            self._bins, self._tmrw = bins, tmrw
+        return self._bins, self._tmrw
+
+    def _lead(self):
+        return text_w(self.bar.tiny, "TMRW") + 3 if self._tmrw else 0
+
+    def _labels_w(self, font, pad):
+        return sum(text_w(font, b) + pad for b in self._bins) + 2 * (len(self._bins) - 1)
 
     def forms(self, ctx):
-        boxes = self._today(ctx.today)
-        return [sum(w for _, w in boxes) + 2 * (len(boxes) - 1)] if boxes else []
+        bins, _ = self._which(ctx)
+        if not bins:
+            return []
+        if self.icons:
+            return [self._lead() + len(bins) * len(BIN_ART[0]) + 2 * (len(bins) - 1)]
+        return [self._lead() + self._labels_w(self.bar.font, 4), self._lead() + self._labels_w(self.bar.tiny, 4)]
 
     def draw(self, canvas, x, y, w, h, ctx, form):
+        bins, tmrw = self._bins, self._tmrw
         cursor = x
-        for label, box_w in self._today(ctx.today):
-            canvas.FillRect(cursor, y + 1, box_w, 12, PICKUP_COLORS.get(label, (50, 50, 50)))
-            graphics.DrawText(canvas, self.bar.font, cursor + 2, y + 10, self.bar.c(WHITE), label)
-            cursor += box_w + 2
+        if tmrw:
+            graphics.DrawText(canvas, self.bar.tiny, cursor, y + 9, self.bar.c(GREY), "TMRW")
+            cursor += self._lead()
+        if self.icons:
+            for b in bins:
+                canvas.BlitMask(BIN_MASK, cursor, y + 3, BIN_COLORS.get(b, (150, 150, 150)))
+                cursor += BIN_MASK.shape[1] + 2
+            return
+        big = form == 0
+        font = self.bar.font if big else self.bar.tiny
+        for b in bins:
+            bw = text_w(font, b) + 4
+            if big:
+                canvas.FillRect(cursor, y + 1, bw, 12, PICKUP_COLORS.get(b, (50, 50, 50)))
+                graphics.DrawText(canvas, font, cursor + 2, y + 10, self.bar.c(WHITE), b)
+            else:
+                canvas.FillRect(cursor, y + 2, bw, 9, PICKUP_COLORS.get(b, (50, 50, 50)))
+                graphics.DrawText(canvas, font, cursor + 2, y + 9, self.bar.c(WHITE), b)
+            cursor += bw + 2
 
 
 class InProgressWidget:
@@ -664,3 +714,137 @@ class MarketWidget:
 def _hm(delta):
     m = -int(-delta.total_seconds() // 60)               # rounded up: the last minute reads 0:01, not 0:00
     return f"{m // 60}:{m % 60:02d}"
+
+
+# --- alert icons, system health -----------------------------------------------------------------------------------
+def _art(*rows):
+    return np.array([[ch == "#" for ch in r] for r in rows], bool)
+
+
+BIN_MASK = _art(*BIN_ART)
+
+# 9 x 9 icons for the alert screens, each with its own colour
+ALERT_ICONS = (
+    ("weather", (255, 190, 0), _art("....#....", "...###...", "...#.#...", "..##.##..", "..##.##..",
+                                    ".###.###.", ".#######.", "####.####", "#########")),
+    ("naad", (255, 60, 60), _art("#.......#", "#..###..#", "#.#...#.#", "#.#.#.#.#", "#.#.#.#.#",
+                                 "#.#...#.#", "#..###..#", "#.......#", "....#....")),
+    ("quakes", (255, 120, 40), _art(".........", "....#....", "...#.#...", "#..#.#..#", ".##...##.",
+                                    ".....#...", ".........", "#########", ".........")),
+    ("tsunami", (60, 160, 255), _art("..####...", ".#....#..", "#..##..#.", "#.#..#...", "....#....",
+                                     ".........", "##.##.##.", ".##.##.##", ".........")),
+    ("wildfire", (255, 100, 0), _art("....#....", "...##....", "...###...", "..####.#.", ".#####.#.",
+                                     ".#######.", "####.####", "###...###", ".#######.")),
+    ("roads", (255, 140, 0), _art("....#....", "....#....", "...###...", "...#.#...", "..#####..",
+                                  "..#...#..", ".#######.", ".#.....#.", "#########")),
+)
+DIM = (45, 45, 45)
+
+
+class AlertIconsWidget:
+    """One small icon per alert screen with something live (weather alert, Alert Ready, earthquake, tsunami,
+    wildfire, DriveBC), in its colour. ``show: always``: every icon, dim when there's nothing."""
+
+    def __init__(self, bar, spec):
+        self.bar = bar
+        self.always = spec.get("show") == "always"
+        self._at = -10.0
+        self.lit = ()
+
+    def _active(self, key):
+        scr = self.bar.screen
+        if scr is None:
+            return False
+        if key == "weather":
+            src = getattr(scr, "weather_alerts", None)
+        else:
+            src = (getattr(scr, "bc", None) or {}).get(key)
+        return bool(src is not None and src.active())
+
+    def _refresh(self, now):
+        if now - self._at >= 2.0 or now < self._at:
+            self._at = now
+            lit = []
+            for key, _c, _m in ALERT_ICONS:
+                try:
+                    if self._active(key):
+                        lit.append(key)
+                except Exception:
+                    pass
+            self.lit = tuple(lit)
+        return self.lit
+
+    def _shown(self):
+        return [a for a in ALERT_ICONS if self.always or a[0] in self.lit]
+
+    def forms(self, ctx):
+        self._refresh(ctx.now)
+        n = len(self._shown())
+        return [n * 9 + 3 * (n - 1)] if n else []
+
+    def draw(self, canvas, x, y, w, h, ctx, form):
+        cx = x
+        for key, colour, mask in self._shown():
+            canvas.BlitMask(mask, cx, y + 2, colour if key in self.lit else DIM)
+            cx += 12
+
+
+class HealthWidget:
+    """What's wrong, if anything: no data from the hub for 10 min (``SYNC 14M``), the weather over 2 h old
+    (``WX 3H``), the Pi under-voltage (``PWR``) or hot (``HOT 78``). ``show: always`` adds a green OK when all's well."""
+
+    SYNC_SEC, WEATHER_SEC, HOT_C = 600, 7200, 75
+
+    def __init__(self, bar, spec):
+        self.bar = bar
+        self.always = spec.get("show") == "always"
+        self._at = -100.0
+        self.problems = []                     # [(text, colour)]
+
+    @staticmethod
+    def _age(sec):
+        return f"{int(sec // 3600)}H" if sec >= 3600 else f"{int(sec // 60)}M"
+
+    def _refresh(self, now):
+        if 0 <= now - self._at < 5.0:
+            return self.problems
+        self._at = now
+        out = []
+        mtimes = getattr(self.bar.loader, "mtimes", None) or {}
+        if mtimes:
+            newest = max(mtimes.values())
+            if now - newest > self.SYNC_SEC:
+                out.append(("SYNC " + self._age(now - newest), (230, 50, 50)))
+            wx = mtimes.get("weather")
+            if wx and now - wx > self.WEATHER_SEC and now - newest <= self.SYNC_SEC:
+                out.append(("WX " + self._age(now - wx), (230, 160, 0)))
+        try:
+            from display import pihealth
+            pi = pihealth.snapshot()
+        except Exception:
+            pi = {}
+        if pi.get("undervoltage_now"):
+            out.append(("PWR", (230, 50, 50)))
+        if (pi.get("temp_c") or 0) >= self.HOT_C:
+            out.append((f"HOT {int(pi['temp_c'])}", (230, 160, 0)))
+        self.problems = out
+        return out
+
+    def forms(self, ctx):
+        probs = self._refresh(ctx.now)
+        if not probs:
+            return [4 + text_w(self.bar.tiny, "OK")] if self.always else []
+        tt = self.bar.tiny
+        return [4 + sum(text_w(tt, t) for t, _ in probs) + 4 * (len(probs) - 1)]     # a warning keeps its words
+
+    def draw(self, canvas, x, y, w, h, ctx, form):
+        probs = self.problems
+        tt = self.bar.tiny
+        if not probs:
+            canvas.FillRect(x, y + 5, 2, 3, (0, 170, 60))
+            graphics.DrawText(canvas, tt, x + 4, y + 9, self.bar.c((0, 170, 60)), "OK")
+            return
+        canvas.FillRect(x, y + 5, 2, 3, probs[0][1])
+        cx = x + 4
+        for text, colour in probs:
+            cx += graphics.DrawText(canvas, tt, cx, y + 9, self.bar.c(colour), text) + 4

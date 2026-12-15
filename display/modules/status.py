@@ -33,11 +33,13 @@ class _Ctx:
 
 class StatusBarRenderer(ModuleRenderer):
     TYPES = {"calendar": sw.InProgressWidget, "weather": sw.WeatherWidget, "sun": sw.SunWidget,
-             "clock": sw.ClockWidget, "market": sw.MarketWidget}
+             "clock": sw.ClockWidget, "market": sw.MarketWidget, "alert_icons": sw.AlertIconsWidget,
+             "health": sw.HealthWidget}
 
     def __init__(self, config, loader=None):
         super().__init__(config)
         self.loader = loader
+        self.screen = None                     # the display's Screen (its alert screens), set by display.main
         self.font = graphics.Font()
         font_path = self.config.get_font_path("bottom_bar")
         if font_path and os.path.exists(font_path):

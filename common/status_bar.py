@@ -54,19 +54,35 @@ WIDGET_TYPES = {
                "options": {"weekends": {"label": "Weekends", "default": "hide",
                                         "choices": [["hide", "Hidden at weekends"], ["show", "Shown at weekends"]]}}},
     "pickup": {"name": "Garbage day",
-               "about": "Garbage, recycling and green bin labels on pickup day, from the schedule below.",
-               "options": {}},
+               "about": "Garbage, recycling and green bin labels on pickup day (and from 5 pm the evening before, "
+                        "with TMRW), from the schedule below.",
+               "options": {"style": {"label": "Look", "default": "labels",
+                                     "choices": [["labels", "Labels"], ["icons", "Bin icons"]]},
+                           "evening": {"label": "Evening before", "default": "on",
+                                       "choices": [["on", "From 5 pm the evening before"], ["off", "Pickup day only"]]}}},
+    "alert_icons": {"name": "Alert icons",
+                    "about": "A small icon for each alert screen with something live: weather alert, Alert Ready, "
+                             "earthquake, tsunami, wildfire, DriveBC.",
+                    "options": {"show": {"label": "Show", "default": "active",
+                                         "choices": [["active", "Only when active"], ["always", "Always (dim when quiet)"]]}}},
+    "health": {"name": "System health",
+               "about": "Only when something's wrong: no data from the hub for 10 minutes, the weather over 2 hours "
+                        "old, the Pi short of power or running hot.",
+               "options": {"show": {"label": "Show", "default": "problems",
+                                    "choices": [["problems", "Only when something's wrong"], ["always", "Always (OK when fine)"]]}}},
     "calendar": {"name": "In progress", "fills": True,
                  "about": "What's on now, with its title: events (blue) and Focus Time (grey), taking turns every "
                           "15 s. Fills the room the other widgets leave.",
                  "options": {}},
 }
 
-DEFAULT_WIDGETS = [
+DEFAULT_WIDGETS = [                    # list order is priority: alerts and problems before the nice-to-haves
     {"type": "next_meeting", "place": "taskbar", "on": True, "show": "all"},
+    {"type": "alert_icons", "place": "tray", "on": True, "show": "active"},
+    {"type": "health", "place": "tray", "on": True, "show": "problems"},
     {"type": "weather", "place": "taskbar", "on": True, "text": "detail"},
+    {"type": "pickup", "place": "tray", "on": True, "style": "labels", "evening": "on"},
     {"type": "sun", "place": "taskbar", "on": True},
-    {"type": "pickup", "place": "tray", "on": True},
     {"type": "clock", "place": "tray", "on": True, "zone": "tokyo"},
     {"type": "market", "place": "taskbar", "on": False, "weekends": "hide"},
     {"type": "calendar", "place": "taskbar", "on": False},

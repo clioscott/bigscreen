@@ -334,6 +334,7 @@ class Screen:
             self.bc[rule] = scr
             self.takeover_panels[mod.Screen.PANEL] = scr.draw
             self.panels[mod.Screen.PANEL + "_half"] = HalfPanel(scr).draw         # right zone, past the full showings
+        self.status.screen = self                               # the status bar's alert icons ask these screens
         from display.modules.font_specimen import FontSpecimen
         self.takeover_panels["font_specimen"] = FontSpecimen().draw          # control panel → Fonts
 
