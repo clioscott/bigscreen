@@ -1,4 +1,4 @@
-import { ref, computed, onMounted, onBeforeUnmount } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { store, api, clone, fail } from "../core.js";
 
 // The status bar: the strip between the clock and the date (display/modules/status.py, settings in
@@ -33,7 +33,7 @@ const StripView = {
     const loop = async () => {
       if (!alive) return;
       try {
-        const r = await fetch(`/api/display/frame.png?scale=3&t=${Date.now()}`);
+        const r = await fetch(`/api/display/frame.png?scale=2&t=${Date.now()}`);
         if (r.ok) {
           const url = URL.createObjectURL(await r.blob());
           src.value = url;
@@ -58,9 +58,12 @@ export const StatusBar = {
   components: { StripView },
   setup() {
     const meta = ref(null);
-    const sb = ref(null);
+    // Save and Discard replace store.draft (and a save store.saved): fill the new copies in before they're drawn,
+    // and always edit the current draft.
+    watch(() => [store.saved, store.draft, meta.value], () => { if (meta.value) fillDefaults(meta.value); }, { flush: "sync" });
+    const sb = computed(() => (meta.value ? store.draft.modules.status_bar : null));
     onMounted(async () => {
-      try { meta.value = await api("/api/status_bar/meta"); sb.value = fillDefaults(meta.value); } catch (e) { fail(e); }
+      try { meta.value = await api("/api/status_bar/meta"); } catch (e) { fail(e); }
     });
 
     const today = iso(new Date());
@@ -77,22 +80,26 @@ export const StatusBar = {
       if (i >= 0) { if (bins.length > 1) bins.splice(i, 1); }
       else { bins.push(bin); bins.sort((a, b) => meta.value.bins.indexOf(a) - meta.value.bins.indexOf(b)); }
     };
+    const canAdd = computed(() => !!newDate.value && newDate.value >= today && !sb.value?.pickup_schedule[newDate.value]);
     const addDate = () => {
-      if (!newDate.value || sb.value.pickup_schedule[newDate.value]) return;
+      if (!canAdd.value) return;
       sb.value.pickup_schedule[newDate.value] = ["RECYCLE", "GREEN"];
       newDate.value = "";
     };
-    // The next pickup a week after the last one, garbage every other week (the usual pattern; edit as needed).
+    // The Wednesday of the week after the last pickup (a holiday week's Thursday is moved by hand), garbage every
+    // other week: the usual pattern, edit as needed.
     const addWeek = () => {
-      const lastD = last.value || today;
-      const next = new Date(lastD + "T12:00");
-      next.setDate(next.getDate() + 7);
-      const prev = sb.value.pickup_schedule[lastD] || [];
+      const all = Object.keys(sb.value.pickup_schedule).sort();
+      const lastD = all[all.length - 1];
+      const next = new Date((lastD || today) + "T12:00");
+      do next.setDate(next.getDate() + 1); while (next.getDay() !== 3 || (lastD && (next - new Date(lastD + "T12:00")) / 86400000 < 5));
+      while (iso(next) < today) next.setDate(next.getDate() + 7);
+      const prev = lastD ? sb.value.pickup_schedule[lastD] : ["GARBAGE"];
       sb.value.pickup_schedule[iso(next)] = prev.includes("GARBAGE") ? ["RECYCLE", "GREEN"] : ["GARBAGE", "RECYCLE", "GREEN"];
     };
     const removePast = () => { for (const d of past.value) delete sb.value.pickup_schedule[d]; };
 
-    return { meta, sb, upcoming, past, last, runsOutSoon, weekday, toggleBin, newDate, addDate, addWeek, removePast,
+    return { meta, sb, upcoming, past, last, runsOutSoon, weekday, toggleBin, newDate, canAdd, addDate, addWeek, removePast,
       BIN_STYLE, today, live: computed(() => store.display?.status) };
   },
   template: `<div class="page">
@@ -110,7 +117,8 @@ export const StatusBar = {
           <Toggle :modelValue="w.on !== false" @update:modelValue="v => w.on = v"/>
           <div style="flex:1; min-width: 220px"><b>{{ meta.types[w.type]?.name || w.type }}</b>
             <div class="faint" style="font-size:12.5px">{{ meta.types[w.type]?.about }}</div></div>
-          <Seg :modelValue="w.place || 'taskbar'" @update:modelValue="v => w.place = v"
+          <span v-if="meta.types[w.type]?.fills" class="faint" style="font-size:12.5px; width: 140px; text-align:right">Fills the free room</span>
+          <Seg v-else :modelValue="w.place || 'taskbar'" @update:modelValue="v => w.place = v"
                :options="[{value: 'taskbar', label: 'Taskbar'}, {value: 'tray', label: 'Tray'}]"/>
         </div>
       </div></div>
@@ -137,7 +145,7 @@ export const StatusBar = {
         <div class="row">
           <button class="btn sm" @click="addWeek"><Icon name="Plus" :size="14"/>Add the next week</button>
           <input class="input" type="date" style="max-width: 170px" v-model="newDate">
-          <button class="btn sm" :disabled="!newDate || !!sb.pickup_schedule[newDate]" @click="addDate"><Icon name="CalendarPlus" :size="14"/>Add this day</button>
+          <button class="btn sm" :disabled="!canAdd" @click="addDate"><Icon name="CalendarPlus" :size="14"/>Add this day</button>
           <span class="spacer"></span>
           <button class="btn sm ghost" v-if="past.length" @click="removePast">Remove {{ past.length }} past days</button>
         </div>

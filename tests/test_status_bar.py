@@ -74,6 +74,8 @@ def test_unknown_widget_types_are_dropped_and_options_filled():
     ({"pickup_schedule": {"next wed": ["GREEN"]}}, "not a YYYY-MM-DD"),
     ({"pickup_schedule": {"2027-02-03": []}}, "bins must be"),
     ({"pickup_schedule": {"2027-02-03": ["COMPOST"]}}, "bins must be"),
+    ({"pickup_schedule": {"2027-02-03": ["RECYCLE", "RECYCLE"]}}, "each once"),
+    ({"widgets": [{"type": "pickup", "on": "false"}]}, "true or false"),
 ])
 def test_problems(section, words):
     probs = sb.problems(section)

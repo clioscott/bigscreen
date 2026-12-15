@@ -12,7 +12,8 @@ shows there. A widget that doesn't fit is left out.
      "idle": {"text": "System Online"},
      "pickup_schedule": {"2027-02-03": ["RECYCLE", "GREEN"], ...}}
 
-Everything is optional: a missing key takes the default here, so a config without the section draws today's bar.
+Everything is optional: a missing key takes the default here, so the old section (``default_message`` only) draws
+the bar as it was. With no section at all the idle text is "System Online" (it was "Ready").
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ BINS = ("GARBAGE", "RECYCLE", "GREEN")
 
 # type -> name, what it shows, its options and their defaults
 WIDGET_TYPES = {
-    "calendar": {"name": "Calendar now",
+    "calendar": {"name": "Calendar now", "fills": True,
                  "about": "Flashes when an event starts (10 s before to 2 min after), then shows what's on now: "
                           "events and Focus Time, taking turns. Fills the room the other widgets leave.",
                  "options": {}},
@@ -125,6 +126,8 @@ def problems(section) -> list[str]:
                 if w["type"] in seen:
                     out.append(f"status bar: {WIDGET_TYPES[w['type']]['name']} is listed twice")
                 seen.add(w["type"])
+                if not isinstance(w.get("on", True), bool):
+                    out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: on must be true or false")
                 if w.get("place", "taskbar") not in PLACES:
                     out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: place must be taskbar or tray")
     idle = section.get("idle")
@@ -143,6 +146,7 @@ def problems(section) -> list[str]:
                     ok = False
                 if not ok:
                     out.append(f"pickup schedule: {d!r} is not a YYYY-MM-DD date")
-                elif not isinstance(bins, list) or not bins or any(b not in BINS for b in bins):
-                    out.append(f"pickup schedule {d}: bins must be some of {', '.join(BINS)}")
+                elif not isinstance(bins, list) or not bins or any(b not in BINS for b in bins) \
+                        or len(set(bins)) != len(bins):
+                    out.append(f"pickup schedule {d}: bins must be some of {', '.join(BINS)}, each once")
     return out
