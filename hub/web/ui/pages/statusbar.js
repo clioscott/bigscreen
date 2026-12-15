@@ -21,6 +21,7 @@ function fillDefaults(meta) {
       const w = sb.widgets.find((x) => x.type === type);
       for (const [k, o] of Object.entries(t.options || {})) if (w[k] === undefined) w[k] = o.default;
       if (t.rules) fillRules(w, meta.rules_defaults);
+      if (t.kinds) fillKinds(w, meta.kinds_defaults);
     }
     if (!sb.idle) sb.idle = { text: typeof sb.default_message === "string" ? sb.default_message : d.idle.text };
     if (!sb.idle.look) sb.idle.look = "message";
@@ -58,12 +59,159 @@ const TagList = {
       <button class="btn sm" :disabled="!entry.trim()" @click="add"><Icon name="Plus" :size="14"/>Add</button></div></div>`,
 };
 
-const KIND_STYLE = { Export: "rgb(24,62,109)", Consult: "rgb(147,42,42)", Review: "rgb(22,82,51)" };
+// Next meeting's kinds: every built-in one present, and the chip colours saved before kinds moved into them.
+const OLD_COLOUR_KEYS = { Export: "export", Consult: "consult", Review: "review", other: "other", meeting: "meeting" };
+function fillKinds(w, defs) {
+  const fresh = !Array.isArray(w.kinds);
+  if (fresh) w.kinds = [];
+  for (const d of defs) {
+    let k = w.kinds.find((x) => x.id === d.id);
+    if (!k) {
+      k = clone(d);
+      const old = fresh && w.colors && w.colors[OLD_COLOUR_KEYS[d.id]];
+      if (old) k.color = old;
+      w.kinds.push(k);
+    }
+    for (const [f, v] of Object.entries(d)) if (k[f] === undefined) k[f] = clone(v);
+  }
+  for (const k of w.kinds) if (/^k\d{1,4}$/.test(k.id)) {
+    for (const [f, v] of Object.entries({ name: "", words: [], label: "", short: "", icon: "", look: "chip", color: "#5a5a5a", text: "" }))
+      if (k[f] === undefined) k[f] = clone(v);
+  }
+  if (w.colors) {
+    for (const key of Object.values(OLD_COLOUR_KEYS)) delete w.colors[key];
+    if (!Object.keys(w.colors).length) delete w.colors;
+  }
+}
+
+// A pixel icon from its rows ("#" lit), as crisp squares.
+const PixIcon = {
+  props: { rows: Array, color: { type: String, default: "#ebebeb" }, px: { type: Number, default: 3 } },
+  template: `<svg :width="rows[0].length * px" :height="rows.length * px" style="display:block; shape-rendering:crispEdges">
+    <template v-for="(r, y) in rows" :key="y"><rect v-for="(ch, x) in r" v-show="ch === '#'" :key="x" :x="x * px" :y="y * px" :width="px - 0.5" :height="px - 0.5" :fill="color"/></template></svg>`,
+};
+
+// A chip as the bar draws it, roughly (the exact one is the picture above the list).
+const KindChip = {
+  components: { PixIcon },
+  props: { k: Object, icons: Object, text: String },
+  template: `<span class="row nowrap" style="gap:4px; padding: 2px 6px; border-radius: 3px; font: 600 11px/16px ui-monospace, monospace; min-height: 20px"
+      :style="k.look === 'chip' ? {background: k.color, color: k.text || '#ebebeb'} : {color: k.text || '#ebebeb'}">
+    <PixIcon v-if="k.icon && icons[k.icon]" :rows="icons[k.icon]" :px="2" :color="k.look === 'chip' ? (k.text || '#ebebeb') : k.color"/>
+    <span v-if="text">{{ text }}</span><span v-if="!text && !k.icon" style="width:8px"></span></span>`,
+};
+
+// The icon picker: a grid of every icon, and "none".
+const IconPick = {
+  components: { PixIcon },
+  props: { modelValue: String, icons: Object },
+  emits: ["update:modelValue"],
+  setup() { return { open: ref(false) }; },
+  template: `<span style="position:relative; display:inline-block">
+    <button type="button" class="btn sm" @click="open = !open" style="min-width: 64px">
+      <PixIcon v-if="modelValue && icons[modelValue]" :rows="icons[modelValue]" :px="2"/><span v-else class="faint">No icon</span>
+      <Icon name="ChevronDown" :size="13"/></button>
+    <div v-if="open" class="dropdown" style="width: 280px; display:grid; grid-template-columns: repeat(6, 1fr); gap: 4px; right:auto">
+      <button type="button" class="btn sm ghost" style="grid-column: span 2" :class="{on: !modelValue}" @click="$emit('update:modelValue', ''); open = false">None</button>
+      <button type="button" v-for="(rows, name) in icons" :key="name" class="btn sm ghost" :title="name"
+              :style="modelValue === name ? {background: 'var(--accent-soft)'} : {}" @click="$emit('update:modelValue', name); open = false">
+        <PixIcon :rows="rows" :px="2"/></button>
+    </div></span>`,
+};
+
+// Next meeting's labels: one row per kind (yours first: they win when a title matches), with a picture of every
+// form the bar can draw.
+const KindsEditor = {
+  components: { KindChip, IconPick, TagList },
+  props: { w: Object, meta: Object, look: Object },
+  setup(props) {
+    const src = ref("");
+    const err = ref("");
+    let timer, last;
+    const draw = async () => {
+      try {
+        const r = await fetch("/api/status_bar/kinds.png", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ widget: { kinds: props.w.kinds, font: props.w.font, small_font: props.w.small_font }, style: props.look, scale: 3 }) });
+        if (!r.ok) { const d = await r.json().catch(() => ({})); err.value = d.detail || "Preview failed."; return; }
+        const url = URL.createObjectURL(await r.blob());
+        src.value = url; err.value = "";
+        if (last) URL.revokeObjectURL(last);
+        last = url;
+      } catch { err.value = "Hub unreachable."; }
+    };
+    watch(() => JSON.stringify([props.w.kinds, props.w.font, props.w.small_font, props.look]), () => { clearTimeout(timer); timer = setTimeout(draw, 200); }, { immediate: true });
+    onBeforeUnmount(() => { clearTimeout(timer); if (last) URL.revokeObjectURL(last); });
+    const own = computed(() => props.w.kinds.filter((k) => /^k\d{1,4}$/.test(k.id)));
+    const builtIn = computed(() => props.w.kinds.filter((k) => !/^k\d{1,4}$/.test(k.id)));
+    // going plain, a dark chip colour becomes a lighter one, so the icon still shows on the black bar
+    const setLook = (k, v) => {
+      if (v === "plain" && k.look === "chip") {
+        const n = parseInt(k.color.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255];
+        if (Math.max(...c) < 140) k.color = "#" + c.map((x) => Math.round(x + (255 - x) * 0.5).toString(16).padStart(2, "0")).join("");
+      }
+      k.look = v;
+    };
+    const ordered = computed(() => [...own.value, ...builtIn.value]);
+    const name = (k) => props.meta.kind_names[k.id] || k.name || "Your kind";
+    const def = (k) => props.meta.kinds_defaults.find((d) => d.id === k.id);
+    const add = () => {
+      let n = 1;
+      while (props.w.kinds.some((k) => k.id === "k" + n)) n++;
+      props.w.kinds.unshift({ id: "k" + n, name: "", words: [], label: "", short: "", icon: "people", look: "chip", color: "#5a3d8a", text: "" });
+    };
+    const remove = (k) => props.w.kinds.splice(props.w.kinds.indexOf(k), 1);
+    const move = (k, d) => {
+      const list = own.value, i = list.indexOf(k), j = i + d;
+      if (j < 0 || j >= list.length) return;
+      const a = props.w.kinds.indexOf(k), b = props.w.kinds.indexOf(list[j]);
+      props.w.kinds.splice(a, 1, list[j]); props.w.kinds.splice(b, 1, k);
+    };
+    const reset = (k) => Object.assign(k, clone(def(k)));
+    const changed = (k) => def(k) && ["label", "short", "icon", "look", "color", "text"].some((f) => k[f] !== def(k)[f]);
+    const upper = (k, f, v) => { k[f] = v.toUpperCase().slice(0, 12); };
+    const otherHint = "Empty: the call type's own name";
+    return { src, err, own, ordered, name, add, remove, move, reset, changed, upper, def, otherHint, setLook };
+  },
+  template: `<div class="stack" style="gap:12px">
+    <div class="section-title">Labels</div>
+    <div class="led" style="padding:8px; align-self:flex-start; max-width:100%; overflow:auto">
+      <img v-if="src && !err" :src="src" alt="Each kind's label as the bar draws it, widest to narrowest" style="display:block; image-rendering:pixelated">
+      <div v-else class="faint" style="padding:4px">{{ err || 'Drawing…' }}</div></div>
+    <div class="faint" style="font-size:12.5px">Each row above is a kind below, in its forms from widest to narrowest: the bar uses the widest that fits. With an icon, the narrowest is the icon alone. Leave the text empty for an icon (or colour) only.</div>
+    <div class="list">
+      <div class="list-row" v-for="k in ordered" :key="k.id" style="flex-wrap: wrap; align-items:flex-start; gap:10px">
+        <div style="width: 150px; padding-top:4px">
+          <input v-if="!def(k)" class="input" v-model="k.name" placeholder="Name, e.g. Standup" style="width:140px">
+          <b v-else>{{ name(k) }}</b>
+          <div style="margin-top:6px"><KindChip :k="k" :icons="meta.icons" :text="k.label || (k.id === 'other' ? 'INTAKE' : '')"/></div></div>
+        <Field label="Text" :hint="k.id === 'other' ? otherHint : ''"><input class="input mono" style="width:110px" :value="k.label" @input="upper(k, 'label', $event.target.value)" maxlength="12"></Field>
+        <Field label="Short"><input class="input mono" style="width:70px" :value="k.short" @input="upper(k, 'short', $event.target.value)" maxlength="12"></Field>
+        <Field label="Icon"><IconPick v-model="k.icon" :icons="meta.icons"/></Field>
+        <Field label="Look"><Seg :modelValue="k.look" @update:modelValue="v => setLook(k, v)" :options="[{value:'chip', label:'Chip'}, {value:'plain', label:'Plain'}]"/></Field>
+        <Field :label="k.look === 'chip' ? 'Chip' : 'Icon'"><ColorPick v-model="k.color"/></Field>
+        <Field label="Text colour"><div class="row nowrap"><ColorPick :modelValue="k.text || look.text" @update:modelValue="v => k.text = v"/>
+          <button v-if="k.text" class="btn sm ghost icon-only" title="The bar's text colour" @click="k.text = ''"><Icon name="RotateCcw" :size="13"/></button></div></Field>
+        <Field v-if="!def(k)" label="Titles containing" :hint="k.words.length ? '' : 'Add a word: until then it matches nothing'" style="min-width: 260px"><TagList :list="k.words" placeholder="e.g. standup"/></Field>
+        <span class="spacer"></span>
+        <div class="row nowrap" style="padding-top: 18px">
+          <template v-if="!def(k)">
+            <button class="btn sm ghost icon-only" title="Check earlier" @click="move(k, -1)"><Icon name="ArrowUp" :size="14"/></button>
+            <button class="btn sm ghost icon-only" title="Check later" @click="move(k, 1)"><Icon name="ArrowDown" :size="14"/></button>
+            <button class="btn sm ghost icon-only" title="Remove this kind" @click="remove(k)"><Icon name="X" :size="14"/></button></template>
+          <button v-else-if="changed(k)" class="btn sm ghost" @click="reset(k)"><Icon name="RotateCcw" :size="13"/>Standard</button></div>
+      </div>
+    </div>
+    <div class="row"><button class="btn sm" @click="add"><Icon name="Plus" :size="14"/>Add your own kind</button>
+      <span class="faint" style="font-size:12.5px">Your kinds match words in the title (1:1, standup, interview…), are checked first, top to bottom, and only change the label: the rules above still decide what counts.</span></div>
+  </div>`,
+};
+
+
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // How Next meeting picks its event: the rules, and beside them the coming events with whether each counts.
 const RulesEditor = {
-  components: { TagList },
+  components: { TagList, KindChip },
   props: { w: Object, meta: Object },
   emits: ["jump"],
   setup(props, { emit }) {
@@ -78,11 +226,11 @@ const RulesEditor = {
     let timer;
     const load = async () => {
       try {
-        const d = await api("/api/status_bar/meetings", { json: { rules: r.value } });
+        const d = await api("/api/status_bar/meetings", { json: { rules: r.value, kinds: props.w.kinds } });
         rows.value = d.events; picked.value = d.picked; err.value = "";
       } catch (e) { err.value = String(e.message || e); }
     };
-    watch(() => JSON.stringify(r.value), () => { clearTimeout(timer); timer = setTimeout(load, 250); }, { immediate: true });
+    watch(() => JSON.stringify([r.value, props.w.kinds]), () => { clearTimeout(timer); timer = setTimeout(load, 250); }, { immediate: true });
     const ival = setInterval(load, 60000);
     onBeforeUnmount(() => { clearInterval(ival); clearTimeout(timer); });
     const when = (t) => { const d = new Date(t * 1000); return `${DAYS[d.getDay()]} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -90,7 +238,7 @@ const RulesEditor = {
     // the client calls panel's markers, and any the rules name that it doesn't (so they can be switched off)
     const markers = computed(() => [...props.meta.markers, ...r.value.markers.filter((m) => !props.meta.markers.includes(m))]);
     const switching = computed({ get: () => r.value.switch_after_min > 0, set: (v) => { r.value.switch_after_min = v ? 10 : 0; } });
-    return { r, has, flip, calOn, markerOn, markers, rows, picked, err, when, isPicked, switching, KIND_STYLE,
+    return { r, has, flip, calOn, markerOn, markers, rows, picked, err, when, isPicked, switching,
       jumpTo: (e) => emit("jump", e.start - 5) };
   },
   template: `<div class="two-col">
@@ -141,7 +289,7 @@ const RulesEditor = {
         <div class="list-row" v-for="(e, i) in rows" :key="i + ':' + e.start + e.title" @click="jumpTo(e)" style="cursor:pointer"
              :style="isPicked(e, i) ? {background: 'var(--accent-soft)'} : (e.counts ? {} : {opacity: .5})">
           <span class="mono" style="width: 80px">{{ when(e.start) }}</span>
-          <span class="pill" :style="e.kind && KIND_STYLE[e.kind] ? {background: KIND_STYLE[e.kind], color: '#fff'} : {}">{{ e.kind || 'Meeting' }}</span>
+          <KindChip :k="e.shows_as" :icons="meta.icons" :text="e.shows_as.short || e.shows_as.label"/>
           <span class="ellipsis" style="flex:1; min-width:0">{{ e.title }}</span>
           <span v-if="isPicked(e, i)" class="pill accent">{{ picked.mode === 'next' ? 'Showing' : picked.mode === 'now' ? 'On now' : 'Alert' }}</span>
           <span v-else-if="e.counts" class="pill ok">Counts</span>
@@ -296,7 +444,7 @@ const StripView = {
 };
 
 export const StatusBar = {
-  components: { StripView, DraftPreview, RulesEditor, LookEditor, WidgetLook },
+  components: { StripView, DraftPreview, RulesEditor, LookEditor, WidgetLook, KindsEditor },
   setup() {
     const meta = ref(null);
     // Save and Discard replace store.draft (and a save store.saved): fill the new copies in before they're drawn,
@@ -384,6 +532,7 @@ export const StatusBar = {
               <Field v-for="(o, k) in meta.types[w.type].options" :key="k" :label="o.label">
                 <select class="input" v-model="w[k]"><option v-for="c in o.choices" :key="c[0]" :value="c[0]">{{ c[1] }}</option></select></Field></div>
             <RulesEditor v-if="meta.types[w.type]?.rules" :w="w" :meta="meta" @jump="jumpEvent"/>
+            <KindsEditor v-if="meta.types[w.type]?.kinds" :w="w" :meta="meta" :look="sb.style"/>
             <WidgetLook :w="w" :meta="meta"/>
           </div>
         </div>

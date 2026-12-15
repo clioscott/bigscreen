@@ -32,16 +32,17 @@ PLACES = ("taskbar", "tray")
 BINS = ("GARBAGE", "RECYCLE", "GREEN")
 
 # Calendar entries the Next meeting widget passes over: title prefixes (compared without emoji variation selectors)
-from common import meetings
+from common import meeting_kinds, meetings
 
 PROCESS_PREFIXES = meetings.PROCESS_PREFIXES      # gear, →phone, phone→, calendar+phone
 
 # type -> name, what it shows, and its options: {key: {"label", "default", "choices": [[value, label], ...]}}
 WIDGET_TYPES = {
     "next_meeting": {"name": "Next meeting",
-                     "about": "Call type (or Meeting), weekday and start time; NOW while it's on. When it starts "
-                              "it flashes and grows into the free space. Its rules say which events count.",
-                     "rules": True, "options": {}},
+                     "about": "What kind of event (text, icon or both), weekday and start time; NOW while it's on. "
+                              "When it starts it flashes and grows into the free space. Its rules say which events "
+                              "count; its labels say how each kind looks.",
+                     "rules": True, "kinds": True, "options": {}},
     "weather": {"name": "Weather",
                 "about": "An animated icon (sun, cloud, rain, snow, moon), the temperature and two small lines: "
                          "rain or snow on the way (or the sky now) and today's high and low.",
@@ -82,9 +83,7 @@ WIDGET_TYPES = {
 
 # Colours each widget type lets you change: key -> [label, default]
 for _t, _c in {
-    "next_meeting": {"export": ["Export chip", "#183e6d"], "consult": ["Consult chip", "#932a2a"],
-                     "review": ["Review chip", "#165233"], "meeting": ["Meeting chip", "#464646"],
-                     "other": ["Other call types", "#3c4264"], "now": ["NOW", "#e62828"],
+    "next_meeting": {"now": ["NOW", "#e62828"],
                      "alert_border": ["Start alert outline and flash", "#dc1e1e"],
                      "alert_fill": ["Start alert background", "#5a0000"], "alert_time": ["Start alert time", "#ffbebe"]},
     "weather": {"detail": ["Rain / sky line", "#82beff"]},
@@ -258,6 +257,7 @@ def problems(section) -> list[str]:
                     out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: place must be taskbar or tray")
                 if w["type"] == "next_meeting":
                     out += meetings.problems(w.get("rules"))
+                    out += meeting_kinds.problems(w.get("kinds"))
                 name = WIDGET_TYPES[w["type"]]["name"]
                 for k in ("font", "small_font"):
                     if k in w and not font_ok(w[k]):
@@ -268,7 +268,10 @@ def problems(section) -> list[str]:
                         out.append(f"status bar {name}: colors must be an object")
                     else:
                         for k, v in cols.items():
-                            if k not in WIDGET_TYPES[w["type"]]["colors"]:
+                            if w["type"] == "next_meeting" and k in meeting_kinds.OLD_COLOUR_KEYS.values():
+                                if not hex_rgb(v):          # chip colours from before kinds (kinds() reads them)
+                                    out.append(f"status bar {name}: colour {k} must be like #ff8800")
+                            elif k not in WIDGET_TYPES[w["type"]]["colors"]:
                                 out.append(f"status bar {name}: unknown colour {k!r}")
                             elif not hex_rgb(v):
                                 out.append(f"status bar {name}: colour {k} must be like #ff8800")
