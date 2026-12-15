@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+from common import meetings
 from common import status_bar as sb
 from display.gfx import graphics
 from display.modules import wx_icons
@@ -31,13 +32,8 @@ KINDS = {
     None: ((70, 70, 70), "MEETING", "MTG"),
 }
 DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
-LOOKAHEAD_SEC = 7 * 86400
-ALERT_BEFORE, ALERT_AFTER, BURST = 10, 120, 30     # the calendar's start alert: 10 s before to 2 min after,
-                                                   # fast flashing (20 Hz) for the first 30 s after the start
 
 PICKUP_COLORS = {"GARBAGE": (70, 45, 25), "RECYCLE": (0, 40, 80), "GREEN": (0, 70, 35)}
-# a call marked like this (the client calls panel's status markers) isn't happening as booked: not shown, no alert
-CALL_OFF = {"done", "postponed", "on hold", "rescheduled", "no show", "pushed"}
 
 
 def style(kind):
@@ -62,10 +58,6 @@ def text_w(font, text):
     return w
 
 
-def _plain(s):
-    return (s or "").replace("️", "").lstrip()
-
-
 def mmss(sec):
     sec = int(sec)
     return f"{sec // 60}:{sec % 60:02d}"
@@ -74,78 +66,49 @@ def mmss(sec):
 class CalendarFeed:
     """Timed events from calendar.json, parsed once per new file (and the clock checked every frame against them).
 
-    ``meetings``: (start, end, kind) for the Next meeting widget, process blocks and the like left out.
-    ``now_on``: what's on now for the In progress widget: [text or {"text", "type": "focus"}]."""
+    ``events``: the file's events (a new list object whenever the file changes; Next meeting applies its rules to
+    it once per change). ``now_on``: what's on now for the In progress widget: [text or {"text", "type": "focus"}]."""
 
     def __init__(self, config, loader):
         self.loader = loader
         cal = config.modules.get("calendar", {})
-        ep = cal.get("event_processing", {})
-        self.suffixes = ep.get("client_call_title_suffixes", [" - Consult", " - Export", " - Review"])
-        self.background = [k.lower() for k in ep.get("background_events_containing", [])]
-        self.suppress = [k.lower() for k in ep.get("suppress_alerts_containing", [])]
+        self.ctx = meetings.Context(cal)
         self._raw = None
-        self._parsed_at = 0.0
-        self.meetings = []          # sorted by start
+        self.events = []
         self._timed = []            # (start, end, item) of every timed event, for now_on
         self.now_on = []
         self._now_on_at = 0.0
-
-    def _kind(self, title):
-        for s in self.suffixes:
-            if isinstance(s, str) and s and title.endswith(s):
-                return s.replace(" - ", "").strip() or None
-        return None
 
     def refresh(self, now):
         raw = self.loader.get_data("calendar") if self.loader else None
         if raw is not self._raw:
             self._raw = raw
             events = raw if isinstance(raw, list) else (raw.get("events") if isinstance(raw, dict) else None)
-            self._parse(events if isinstance(events, list) else [])
+            self.events = list(events) if isinstance(events, list) else []
+            self._parse(self.events)
             self._now_on_at = 0.0
         if now - self._now_on_at >= 5.0:
             self._now_on_at = now
             self._update_now_on(now)
 
     def _parse(self, events):
-        meetings, timed = [], []
+        timed = []
+        bg, sup = self.ctx.background, self.ctx.suppress
         for e in events:
             try:
-                self._one(e, meetings, timed)
+                times = meetings.parse(e)
+                if times is None:
+                    continue
+                summary = e.get("summary") if isinstance(e.get("summary"), str) else ""
+                title = e.get("summary_clean") if isinstance(e.get("summary_clean"), str) and e["summary_clean"] \
+                    else summary
+                low = summary.lower()
+                focus = e.get("eventType") in ("focusTime", "outOfOffice") or any(k in low for k in bg)
+                timed.append((times[0], times[1], {"title": title, "focus": focus,
+                                                   "suppress": any(k in low for k in sup)}))
             except Exception:                              # one odd event never takes the bar down
                 continue
-        meetings.sort(key=lambda m: m[0])
-        self.meetings = meetings
         self._timed = sorted(timed, key=lambda t: t[0])
-
-    def _one(self, e, meetings, timed):
-        if not isinstance(e, dict):
-            return
-        s, en = e.get("start"), e.get("end")
-        if not isinstance(s, dict) or not isinstance(en, dict):
-            return
-        if not isinstance(s.get("dateTime"), str) or not isinstance(en.get("dateTime"), str):
-            return                                         # all-day or malformed
-        st = datetime.datetime.fromisoformat(s["dateTime"].replace("Z", "+00:00")).timestamp()
-        et = datetime.datetime.fromisoformat(en["dateTime"].replace("Z", "+00:00")).timestamp()
-        summary = e.get("summary") if isinstance(e.get("summary"), str) else ""
-        title = e.get("summary_clean") if isinstance(e.get("summary_clean"), str) and e["summary_clean"] else summary
-        low = summary.lower()
-        etype = e.get("eventType", "default")
-        background = etype in ("focusTime", "outOfOffice") or any(k in low for k in self.background)
-        timed.append((st, et, {"title": title, "focus": background, "suppress": any(k in low for k in self.suppress)}))
-        if background or etype not in ("default", None):
-            return
-        if e.get("transparency") == "transparent" or _plain(summary).startswith(sb.PROCESS_PREFIXES):
-            return
-        attendees = e.get("attendees") if isinstance(e.get("attendees"), list) else []
-        if any(isinstance(a, dict) and a.get("self") and a.get("responseStatus") == "declined" for a in attendees):
-            return
-        ov = e.get("_status_overlay")
-        if isinstance(ov, dict) and str(ov.get("name", "")).strip().lower() in CALL_OFF:
-            return
-        meetings.append((st, et, self._kind(title), any(k in low for k in self.suppress)))
 
     def _update_now_on(self, now):
         out = []
@@ -164,31 +127,29 @@ class NextMeetingWidget:
 
     def __init__(self, bar, spec):
         self.bar = bar
-        self.calls_only = spec.get("show") == "calls"
+        self.rules = meetings.rules(spec)
+        self.weekday = self.rules["weekday"]
+        self._events = None
+        self.meetings = []                  # [(start, end, kind, suppressed)] that count, by start
         self._state_at = -1.0
         self._state = None
         self.burst = False
 
+    def _counted(self):
+        ev = self.bar.feed.events
+        if ev is not self._events:          # the rules run once per new calendar file
+            self._events = ev
+            self.meetings = meetings.counted(ev, self.rules, self.bar.feed.ctx)
+        return self.meetings
+
     def _pick(self, now):
         """(mode, start, end, kind): "alert" | "now" | "next", or None. Worked out at most every 0.25 s."""
-        if now - self._state_at < 0.25 and self._state_at <= now:
+        if 0 <= now - self._state_at < 0.25:
             return self._state
         self._state_at = now
-        alert = cur = nxt = None
-        self.burst = False
-        for st, et, kind, suppressed in self.bar.feed.meetings:
-            if st - now > LOOKAHEAD_SEC:
-                break
-            if self.calls_only and kind is None:
-                continue
-            if not suppressed and -ALERT_AFTER <= st - now <= ALERT_BEFORE:
-                alert = (st, et, kind)                       # the latest start in the window wins
-                self.burst = self.burst or -BURST < st - now <= 0     # any start in the last 30 s: fast flashing
-            if st <= now < et and cur is None:
-                cur = (st, et, kind)
-            elif st > now and nxt is None:
-                nxt = (st, et, kind)
-        self._state = ("alert",) + alert if alert else ("now",) + cur if cur else ("next",) + nxt if nxt else None
+        p = meetings.pick(self._counted(), self.rules, now)
+        self.burst = bool(p and p[4])
+        self._state = p[:4] if p else None
         return self._state
 
     def _chip_w(self, label):
@@ -205,18 +166,25 @@ class NextMeetingWidget:
             return [self._alert_need(ctx, start, full)]
         if mode == "now":
             return [self._chip_w(full) + 3 + text_w(f, "NOW"), self._chip_w(short) + 3 + text_w(f, "NOW")]
-        day, at = self._when(start)
-        tail = 3 + text_w(tt, day + " ") + text_w(f, at)
+        day, at = self._when(start, ctx.now)
+        tail = 3 + (text_w(tt, day + " ") if day else 0) + text_w(f, at)
         return [self._chip_w(full) + tail, self._chip_w(short) + tail]
 
     def fill(self, ctx):
         st = self._pick(ctx.now)
         return bool(st and st[0] == "alert")
 
-    @staticmethod
-    def _when(start):
+    def _when(self, start, now=None):
+        """(day label, HH:MM): the weekday, nothing today (``not_today``), or TODAY / TMRW (``relative``)."""
         d = datetime.datetime.fromtimestamp(start)
-        return DAYS[d.weekday()], d.strftime("%H:%M")
+        day = DAYS[d.weekday()]
+        if self.weekday != "always" and now is not None:
+            ahead = (d.date() - datetime.datetime.fromtimestamp(now).date()).days
+            if ahead == 0:
+                day = "" if self.weekday == "not_today" else "TODAY"
+            elif ahead == 1 and self.weekday == "relative":
+                day = "TMRW"
+        return day, d.strftime("%H:%M")
 
     def _alert_text(self, ctx, start):
         u = start - ctx.now
@@ -244,8 +212,9 @@ class NextMeetingWidget:
         if mode == "now":
             graphics.DrawText(canvas, f, cx, y + 10, bar.c(ALERT_RED), "NOW")
             return
-        day, at = self._when(start)
-        cx += graphics.DrawText(canvas, tt, cx, y + 10, bar.c(GREY), day + " ")
+        day, at = self._when(start, ctx.now)
+        if day:
+            cx += graphics.DrawText(canvas, tt, cx, y + 10, bar.c(GREY), day + " ")
         graphics.DrawText(canvas, f, cx, y + 10, bar.c(WHITE), at)
 
     def _draw_alert(self, canvas, x, y, w, h, ctx, start, col, label):
@@ -823,7 +792,7 @@ class HealthWidget:
                 out.append(("WX " + self._age(now - wx), (230, 160, 0)))
         try:
             from display import pihealth
-            pi = pihealth.snapshot()
+            pi = {} if self.bar.preview else pihealth.snapshot()
         except Exception:
             pi = {}
         last = pi.get("undervoltage_last")

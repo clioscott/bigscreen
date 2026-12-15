@@ -8,7 +8,7 @@ at all shows, the ``idle`` look does: a message, stars and a pixel cat, or nothi
 
 ``modules.status_bar``::
 
-    {"widgets": [{"type": "next_meeting", "place": "taskbar", "on": true, "show": "all"},
+    {"widgets": [{"type": "next_meeting", "place": "taskbar", "on": true, "rules": {...}},
                  {"type": "pickup", "place": "tray", "on": true}],
      "idle": {"look": "message", "text": "System Online"},       # look: message | stars | blank
      "pickup_schedule": {"2027-02-03": ["RECYCLE", "GREEN"], ...}}
@@ -27,17 +27,16 @@ PLACES = ("taskbar", "tray")
 BINS = ("GARBAGE", "RECYCLE", "GREEN")
 
 # Calendar entries the Next meeting widget passes over: title prefixes (compared without emoji variation selectors)
-PROCESS_PREFIXES = ("\u2699", "\u2192\u260e", "\u260e\u2192", "\U0001f4c5\u260e")   # gear, →phone, phone→, calendar+phone
+from common import meetings
+
+PROCESS_PREFIXES = meetings.PROCESS_PREFIXES      # gear, →phone, phone→, calendar+phone
 
 # type -> name, what it shows, and its options: {key: {"label", "default", "choices": [[value, label], ...]}}
 WIDGET_TYPES = {
     "next_meeting": {"name": "Next meeting",
                      "about": "Call type (or Meeting), weekday and start time; NOW while it's on. When it starts "
-                              "(10 s before to 2 min after) it flashes and grows into the free space. Skips process, "
-                              "prep, follow-up and scheduling blocks, Focus Time, working location, free and "
-                              "declined events.",
-                     "options": {"show": {"label": "Show", "default": "all",
-                                          "choices": [["all", "Calls and meetings"], ["calls", "Calls only"]]}}},
+                              "it flashes and grows into the free space. Its rules say which events count.",
+                     "rules": True, "options": {}},
     "weather": {"name": "Weather",
                 "about": "An animated icon (sun, cloud, rain, snow, moon), the temperature and two small lines: "
                          "rain or snow on the way (or the sky now) and today's high and low.",
@@ -77,7 +76,7 @@ WIDGET_TYPES = {
 }
 
 DEFAULT_WIDGETS = [                    # list order is priority: alerts and problems before the nice-to-haves
-    {"type": "next_meeting", "place": "taskbar", "on": True, "show": "all"},
+    {"type": "next_meeting", "place": "taskbar", "on": True},
     {"type": "alert_icons", "place": "tray", "on": True, "show": "active"},
     {"type": "health", "place": "tray", "on": True, "show": "problems"},
     {"type": "weather", "place": "taskbar", "on": True, "text": "detail"},
@@ -183,6 +182,8 @@ def problems(section) -> list[str]:
                     out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: on must be true or false")
                 if w.get("place", "taskbar") not in PLACES:
                     out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: place must be taskbar or tray")
+                if w["type"] == "next_meeting":
+                    out += meetings.problems(w.get("rules"))
                 for key, opt in WIDGET_TYPES[w["type"]]["options"].items():
                     if key in w and w[key] not in [c[0] for c in opt["choices"]]:
                         out.append(f"status bar {WIDGET_TYPES[w['type']]['name']}: {opt['label'].lower()} "

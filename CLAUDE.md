@@ -137,7 +137,10 @@ priority (compact forms first, then a shared slot taking turns, then left out); 
 drawn into its own box on a scratch strip, so it can't spill. Settings `modules.status_bar.{widgets,idle,
 pickup_schedule}`; shape, option schema, defaults and checks in `common/status_bar.py` (shared by the hub's
 validation, its `/api/status_bar/meta` and the display). The Next meeting widget reads calendar.json itself
-(`CalendarFeed`) and owns the start alert (10 s before to 2 min after, 20 Hz for the first 30 s, else 0.5 s). A new
+(`CalendarFeed`) and owns the start alert (10 s before to 2 min after, 20 Hz for the first 30 s, else 0.5 s, all
+settable). Which events count is `common/meetings.py` (`rules`, `judge`, `counted`, `pick`), shared with the hub's
+`/api/status_bar/meetings` (the panel's "Coming up" list); `/api/status_bar/preview.png` draws unsaved settings
+with the display's code at any moment. A new
 widget: a class with `forms`/`draw` (and `fill`) in `status_widgets.py`, an entry in `StatusBarRenderer.TYPES` and
 in `WIDGET_TYPES`. Weather and the sun read weather.json (`current`, `daily`, `px.hours`, `px.sunrise_min` /
 `sunset_min` in local minutes with `px.utc_offset_h`) and hide when it's over 3 h old; the weather icon is

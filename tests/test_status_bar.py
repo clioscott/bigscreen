@@ -5,6 +5,7 @@ import datetime
 import numpy as np
 import pytest
 
+from common import meetings
 from common import status_bar as sb
 from display.config import Config
 from display.gfx import Canvas
@@ -114,7 +115,7 @@ def test_defaults_when_the_config_has_no_section():
         ("next_meeting", "taskbar", True), ("alert_icons", "tray", True), ("health", "tray", True),
         ("weather", "taskbar", True), ("pickup", "tray", True), ("sun", "taskbar", True), ("clock", "tray", True),
         ("market", "taskbar", False), ("calendar", "taskbar", False)]
-    assert st["widgets"][0]["show"] == "all"
+    assert "meetings" in meetings.rules(st["widgets"][0])["include"]
     assert st["idle"]["text"] == "System Online"
     assert st["pickup_schedule"]["2026-12-16"] == ["GARBAGE", "RECYCLE", "GREEN"]
 
@@ -125,8 +126,8 @@ def test_old_default_message_is_the_idle_text():
 
 
 def test_unknown_widget_types_are_dropped_and_options_filled():
-    st = sb.settings({"widgets": [{"type": "nope"}, {"type": "next_meeting"}]})
-    assert st["widgets"] == [{"type": "next_meeting", "place": "taskbar", "on": True, "show": "all"}]
+    st = sb.settings({"widgets": [{"type": "nope"}, {"type": "pickup"}]})
+    assert st["widgets"] == [{"type": "pickup", "place": "taskbar", "on": True, "style": "labels", "evening": "on"}]
 
 
 @pytest.mark.parametrize("section, words", [
@@ -134,7 +135,13 @@ def test_unknown_widget_types_are_dropped_and_options_filled():
     ({"widgets": [{"type": "pickup"}, {"type": "pickup"}]}, "twice"),
     ({"widgets": [{"type": "pickup", "place": "middle"}]}, "taskbar or tray"),
     ({"widgets": [{"type": "pickup", "on": "false"}]}, "true or false"),
-    ({"widgets": [{"type": "next_meeting", "show": "some"}]}, "show must be one of"),
+    ({"widgets": [{"type": "pickup", "style": "some"}]}, "look must be one of"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"free": "maybe"}}]}, "free must be one of"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"lookahead_days": 90}}]}, "from 1 to 31"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"from": "8am"}}]}, "time like 08:30"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"alert": {"before_s": -1}}}]}, "alert before_s"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"skip_words": "x"}}]}, "list of text"),
+    ({"widgets": [{"type": "next_meeting", "rules": {"colour": 1}}]}, "unknown setting"),
     ({"widgets": {}}, "must be a list"),
     ({"idle": {"text": "x" * 81}}, "80 characters"),
     ({"pickup_schedule": {"2027-02-30": ["GREEN"]}}, "not a YYYY-MM-DD"),
@@ -701,3 +708,137 @@ def test_idle_stars_stay_on_the_bar(make, width):
     outside = c.buf.copy()
     outside[Y:Y + H, X:X + width] = 0
     assert not outside.any()
+
+
+# --- Next meeting rules (common/meetings.py) -----------------------------------
+def nm(rules=None, **spec):
+    return {"widgets": [{"type": "next_meeting", **({"rules": rules} if rules is not None else {}), **spec}]}
+
+
+def judged(e, **rules):
+    r = meetings.rules({"rules": rules})
+    return meetings.judge(e, r, meetings.Context({"event_processing": {}}))
+
+
+def test_old_calls_only_setting_still_works(make):
+    events = [ev("Team sync", at(13, 30), 30), EXPORT]
+    assert state(make(nm(show="calls"), events)) == ("next", "14:00", "Export")
+
+
+@pytest.mark.parametrize("event, rules, reason", [
+    (ev("Acme Law - Export", at(14)), {"include": ["Consult", "Review", "meetings"]}, "Export calls not counted"),
+    (ev("Team sync", at(14)), {"include": ["Export"]}, "meetings not counted"),
+    (ev("Acme Law - Export", at(14), _source_calendar="work"), {"skip_calendars": ["work"]}, "calendar skipped"),
+    (ev("Lunch with Bo", at(14)), {"skip_words": ["lunch"]}, "title has 'lunch'"),
+    (ev("Team sync", at(14)), {"only_words": ["export", "review"]}, "none of the words"),
+    (ev("Team sync", at(14), attendees=[{"self": True, "responseStatus": "needsAction"}]), {"tentative": "skip"},
+     "not accepted"),
+    (ev("Hold", at(14), transparency="transparent"), {}, "marked free"),
+    (ev("Team sync", at(14)), {"video_only": True}, "no video link"),
+    (ev("Quick", at(14), 10), {"min_minutes": 15}, "shorter than 15"),
+    (ev("Day block", at(9), 300), {"max_minutes": 240}, "longer than 240"),
+    (ev("Late", at(19)), {"to": "18:00"}, "outside the hours"),
+    (ev("Early", at(7)), {"from": "08:00"}, "outside the hours"),
+    (ev("Acme Law - Export", at(14), _status_overlay={"name": "Postponed"}), {}, "marked Postponed"),
+    (ev("Prep thing", at(14)), {"skip_prefixes": ["Prep"]}, "starts with Prep"),
+])
+def test_rules_say_why_an_event_doesnt_count(event, rules, reason):
+    j = judged(event, **rules)
+    assert not j[4] and reason in j[5]
+
+
+def test_rules_count_what_they_should():
+    assert judged(ev("Team sync", at(14), transparency="transparent"), free="count")[4]
+    assert judged(ev("Acme Law - Export", at(14), _status_overlay={"name": "Postponed"}), markers=[])[4]
+    assert judged(ev("Team sync", at(14), conferenceData={"x": 1}), video_only=True)[4]
+    assert judged(ev("Team sync", at(14), attendees=[{"self": True, "responseStatus": "tentative"}]))[4]
+    assert judged(ev("Late", at(17, 59)), to="18:00")[4]
+
+
+def test_other_call_types_follow_their_switch():
+    ctx = meetings.Context({"event_processing": {"client_call_title_suffixes": [" - Export", " - Intake"]}})
+    e = ev("Acme Law - Intake", at(14))
+    assert meetings.judge(e, meetings.rules({}), ctx)[4]
+    r = meetings.rules({"rules": {"include": ["Export", "meetings"]}})
+    assert meetings.judge(e, r, ctx)[5] == "Intake calls not counted"
+
+
+def test_switch_to_the_next_one_part_way_through(make):
+    events = [ev("Acme Law - Export", at(13), 60), ev("Beta Co - Review", at(15))]
+    assert state(make(nm({"switch_after_min": 10}), events, now=at(13, 5))) == ("now", "13:00", "Export")
+    assert state(make(nm({"switch_after_min": 10}), events, now=at(13, 15))) == ("next", "15:00", "Review")
+
+
+def test_lookahead_days(make):
+    far = ev("Acme Law - Export", at(14) + datetime.timedelta(days=3))
+    assert state(make(nm({"lookahead_days": 2}), [far])) is None
+    assert state(make(nm({"lookahead_days": 4}), [far])) is not None
+
+
+def test_alert_settings(make):
+    assert state(make(nm({"alert": {"on": False}}), [EXPORT], now=at(14, 0, 5)))[0] == "now"
+    assert state(make(nm({"alert": {"before_s": 60}}), [EXPORT], now=at(13, 59, 10)))[0] == "alert"
+    assert state(make(nm({"alert": {"after_s": 30}}), [EXPORT], now=at(14, 0, 40)))[0] == "now"
+
+
+@pytest.mark.parametrize("weekday, when, day", [
+    ("always", at(14), "TUE"), ("not_today", at(14), ""), ("relative", at(14), "TODAY"),
+    ("relative", at(14) + datetime.timedelta(days=1), "TMRW"), ("relative", at(14) + datetime.timedelta(days=2), "THU"),
+    ("not_today", at(14) + datetime.timedelta(days=1), "WED"),
+])
+def test_weekday_label(make, weekday, when, day):
+    r = make(nm({"weekday": weekday}), [ev("Acme Law - Export", when)])
+    from display.modules.status_widgets import NextMeetingWidget
+    w = next(w for _, w in r.widgets if isinstance(w, NextMeetingWidget))
+    assert w._when(when.timestamp(), TUE.timestamp())[0] == day
+    assert lit(draw(r)) is not None
+
+
+# --- hub: the panel's endpoints -----------------------------------------------
+@pytest.fixture
+def hub(monkeypatch, tmp_path):
+    import json as _json
+    from hub import app, paths
+    now = datetime.datetime.now().astimezone().replace(microsecond=0)
+    soon = now + datetime.timedelta(hours=1)
+    events = [ev("Acme Law - Export", soon, 30, _source_calendar="work"),
+              ev("⚙️ Process (S): Acme Law", soon - datetime.timedelta(minutes=20), 15, _source_calendar="work"),
+              ev("Team sync", soon + datetime.timedelta(hours=1), 30, _source_calendar="home")]
+    (tmp_path / "calendar.json").write_text(_json.dumps(events), encoding="utf-8")
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+    cfg = {"fonts": FONTS, "colors": COLORS, "modules": {"calendar": {"event_processing": {}, "calendars": ["work"]}}}
+    monkeypatch.setattr(app.config, "load", lambda: cfg)
+    return app, soon
+
+
+def test_meta_lists_calendars_and_markers(hub):
+    app, _ = hub
+    m = app.status_bar_meta()
+    assert m["calendars"] == ["work", "home"] and "Postponed" in m["markers"]
+    assert m["rules_defaults"]["alert"]["before_s"] == 10
+
+
+def test_meetings_endpoint_says_what_counts(hub):
+    app, soon = hub
+    d = app.status_bar_meetings({"rules": {}})
+    rows = [(r["title"], r["counts"], r["reason"]) for r in d["events"]]
+    assert rows[0][1] is False and "starts with" in rows[0][2]
+    assert rows[1] == ("Acme Law - Export", True, "")
+    assert d["picked"]["start"] == soon.timestamp() and d["picked"]["mode"] == "next"
+    d = app.status_bar_meetings({"rules": {"skip_calendars": ["work"]}})
+    assert d["picked"]["kind"] is None                                  # only the home meeting is left
+    with pytest.raises(Exception):
+        app.status_bar_meetings({"rules": {"free": "maybe"}})
+
+
+def test_preview_draws_the_unsaved_section(hub):
+    app, soon = hub
+    import io as _io
+    from PIL import Image
+    r = app.status_bar_preview({"section": {"widgets": [{"type": "next_meeting"}]}, "scale": 1, "width": 200})
+    img = np.array(Image.open(_io.BytesIO(r.body)).convert("RGB"))
+    assert img.shape == (16, 200, 3) and has(img, EXPORT_BLUE)
+    r = app.status_bar_preview({"section": {"widgets": [{"type": "next_meeting"}]}, "scale": 1, "width": 200,
+                                "time": soon.timestamp() - 3})
+    img = np.array(Image.open(_io.BytesIO(r.body)).convert("RGB"))
+    assert has(img, BORDER_RED)                                        # the start alert at that moment

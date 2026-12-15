@@ -40,6 +40,7 @@ class StatusBarRenderer(ModuleRenderer):
         super().__init__(config)
         self.loader = loader
         self.screen = None                     # the display's Screen (its alert screens), set by display.main
+        self.preview = False                   # drawn by the hub for the control panel (no Pi to ask about)
         self.font = graphics.Font()
         font_path = self.config.get_font_path("bottom_bar")
         if font_path and os.path.exists(font_path):
@@ -155,10 +156,11 @@ class StatusBarRenderer(ModuleRenderer):
             print(f"[STATUS] {type(w).__name__} failed, left off the bar:\n{traceback.format_exc()}")
 
     # -- drawing --------------------------------------------------------------
-    def render(self, canvas, x, y, width, height, *_legacy):
+    def render(self, canvas, x, y, width, height, *_legacy, now=None):
+        """Draw the bar; ``now`` (a timestamp) draws it as it would be then (the control panel's preview)."""
         ctx = _Ctx()
-        ctx.now = time.time()
-        ctx.today = date.today().isoformat()
+        ctx.now = time.time() if now is None else now
+        ctx.today = date.today().isoformat() if now is None else date.fromtimestamp(now).isoformat()
         self.feed.refresh(ctx.now)
         items, slot, filler, used = self.layout(ctx, width)
         if self._scratch is None or self._scratch.width != width or self._scratch.height != height:
