@@ -49,6 +49,7 @@ export const SECTIONS = [
   ["Ticker", ["modules", "finance"]],
   ["Headlines", ["modules", "headlines"]],
   ["Calendar", ["modules", "calendar"]],
+  ["Status bar", ["modules", "status_bar"]],
   ["Weather maps", ["modules", "weather_maps"]],
   ["Webcams", ["modules", "webcams"]],
   ["Bridges now", ["modules", "bridges"]],

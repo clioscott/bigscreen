@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from common import logring, webcam_globals
+from common import logring, status_bar, webcam_globals
 from hub import config, paths, pi, sync, traffic, webcams
 from hub.jobs import news as news_job
 from hub.util import atomic_write_json, read_json
@@ -2353,6 +2353,14 @@ def _save_icon(data, path):
 def calendar_blocked():
     """{"ts", "words": {word: events hidden}} from the last calendar fetch."""
     return read_json(paths.CACHE_DIR / "calendar_blocked.json", {}) or {}
+
+
+# --- status bar --------------------------------------------------------------
+@app.get("/api/status_bar/meta")
+def status_bar_meta():
+    """The status bar's widget types and the settings a config without the section gets (common/status_bar.py)."""
+    return {"types": status_bar.WIDGET_TYPES, "places": list(status_bar.PLACES), "bins": list(status_bar.BINS),
+            "defaults": status_bar.defaults()}
 
 
 # --- headlines ---------------------------------------------------------------

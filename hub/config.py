@@ -12,6 +12,7 @@ import threading
 import time
 from datetime import datetime
 
+from common import status_bar
 from hub import paths
 from hub.util import atomic_write_json, read_json
 
@@ -143,6 +144,8 @@ def validate(cfg):
     _validate_sats_overhead(mods.get("sats_overhead"))
     _validate_bridges(mods.get("bridges"))
     _validate_timezones(mods.get("timezones"))
+    for problem in status_bar.problems(mods.get("status_bar")):
+        raise ConfigError(problem)
 
 
 def _validate_timezones(tz):
