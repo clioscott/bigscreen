@@ -128,6 +128,15 @@ Profiling on the Pi: `sudo /tmp/pyspy/bin/py-spy record --pid <pid> --duration 2
 `tray/Install BigScreen Tray.cmd` into `%LOCALAPPDATA%\BigScreenTray`. See `tray/README.md`. Plays are always
 once (`hold: false`), so the rotation resumes by itself.
 
+## Status bar
+
+The strip between the clock and the date (`display/modules/status.py`) is a row of widgets: `taskbar` ones from
+the left, `tray` ones from the right, in list order; empty ones take no room, ones that don't fit are left out, and
+the calendar widget fills what's left (else the idle message). Settings `modules.status_bar.{widgets,idle,
+pickup_schedule}`, shape, defaults and checks in `common/status_bar.py` (shared by the hub's validation, its
+`/api/status_bar/meta` and the display). A new widget: a class in `status.py` (`width`/`draw`, or `fills`) plus an
+entry in `WIDGET_TYPES`. Panel page: `hub/web/ui/pages/statusbar.js`.
+
 ## Weather maps
 
 - `hub/weather/`: `geo.py` (areas = centre + km/px → mercator view; XYZ tile basemaps), `carto.py`

@@ -122,6 +122,12 @@ hot-reload on the wall, no restart needed.
 - **438 bitmap fonts**, always drawn at native size ([credits](assets/fonts/CREDITS.md)).
 <!-- /gen:features -->
 
+**Status bar**: the strip between the clock and the date is a row of widgets, like a PC taskbar: taskbar widgets
+line up from the left and tray widgets from the right. Today that's the garbage-day labels and the calendar (the
+start alert, then what's on now), with an idle message in the room left over. The control panel's Status bar page
+turns widgets on and off, orders them, picks taskbar or tray, and edits the garbage-day schedule, with the wall's
+strip shown live above.
+
 **Live webcams**: video from YouTube live streams or any HLS / MJPEG / RTSP camera. The rotation has one **Webcams**
 entry that plays the Webcams list (its order, which ones are on and how long each shows are set on the Webcams page),
 on one side, full width, above the clock (over the ticker; the clock and date stay) or the whole wall, at another size
