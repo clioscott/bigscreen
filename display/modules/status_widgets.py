@@ -463,6 +463,9 @@ def anim_frames(kind, night):
     return frames
 
 
+DEG_MASK = np.array([[0, 1, 0], [1, 0, 1], [0, 1, 0]], bool)     # the degree sign, the same in every font
+
+
 class WeatherWidget:
     """An animated icon, the temperature, and (``detail``) two small lines: what's coming (``RAIN 2PM``) or the
     condition now, and today's high and low. Compact: the icon and the temperature."""
@@ -514,7 +517,7 @@ class WeatherWidget:
         return self.data
 
     def _temp_w(self, d):
-        return text_w(self.fs.main, d["temp"]) + text_w(self.fs.small, "\u00b0")
+        return text_w(self.fs.main, d["temp"]) + DEG_MASK.shape[1] + 1
 
     def forms(self, ctx):
         d = self._refresh(ctx.now)
@@ -538,7 +541,8 @@ class WeatherWidget:
         bar, f, tt = self.bar, self.fs.main, self.fs.small
         cx = x + ICON + 3
         cx += graphics.DrawText(canvas, f, cx, y + self.fs.base, bar.c(self.fs.ink), d["temp"])
-        cx += graphics.DrawText(canvas, tt, cx, y + self.fs.deg, bar.c(self.fs.ink), "\u00b0")
+        canvas.BlitMask(DEG_MASK, cx, y + self.fs.deg_top, self.fs.ink)
+        cx += DEG_MASK.shape[1] + 1
         if form == 0 and self.detail:
             cx += 4
             if self.fs.two_lines:

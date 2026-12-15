@@ -43,7 +43,12 @@ class FontSet:
         self.two_lines = 2 * small.height + 1 <= BAR_H                             # weather's two small lines
         self.l1 = (BAR_H - 2 * small.height) // 2 + small.baseline
         self.l2 = self.l1 + small.height + 1
-        self.deg = max(small.baseline, self.base - main.baseline + small.baseline - 3)   # the degree sign
+        # the degree sign is drawn, not taken from a font (many have none, or a blank one): its top three rows above
+        # top of the digits
+        probe = Canvas(16, 40)
+        graphics.DrawText(probe, main, 0, 30, graphics.Color(255, 255, 255), "8")
+        rows = probe.buf.any(axis=(1, 2)).nonzero()[0]
+        self.deg_top = max(0, self.base - (30 - int(rows[0])) - 3) if len(rows) else 0
 
 
 class StatusBarRenderer(ModuleRenderer):
