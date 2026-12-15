@@ -5,7 +5,7 @@ status_widgets.py. Taskbar widgets line up from the left and tray widgets from t
 neighbours. List order is priority: when they don't all fit, the lowest-priority ones switch to their compact form
 first, then take turns (6 s each, a 0.5 s slide) in one slot at the end of the taskbar, and any still too wide are
 left out. A widget that fills (the start alert, In progress) takes the room left over. With nothing to show at all,
-the idle message shows.
+the idle look shows: a message, stars and a pixel cat, or nothing.
 
 Each widget is drawn into its own box on a scratch strip and copied over, so nothing it draws can spill onto its
 neighbours.
@@ -33,11 +33,13 @@ class _Ctx:
 
 class StatusBarRenderer(ModuleRenderer):
     TYPES = {"calendar": sw.InProgressWidget, "weather": sw.WeatherWidget, "sun": sw.SunWidget,
-             "clock": sw.ClockWidget, "market": sw.MarketWidget}
+             "clock": sw.ClockWidget, "market": sw.MarketWidget, "alert_icons": sw.AlertIconsWidget,
+             "health": sw.HealthWidget}
 
     def __init__(self, config, loader=None):
         super().__init__(config)
         self.loader = loader
+        self.screen = None                     # the display's Screen (its alert screens), set by display.main
         self.font = graphics.Font()
         font_path = self.config.get_font_path("bottom_bar")
         if font_path and os.path.exists(font_path):
@@ -53,7 +55,9 @@ class StatusBarRenderer(ModuleRenderer):
         self.feed = sw.CalendarFeed(self.config, loader)
 
         st = sb.settings(self.config.modules.get("status_bar"))
-        self.message = st["idle"]["text"]
+        self.idle_look = st["idle"]["look"]
+        self.message = st["idle"]["text"] if self.idle_look == "message" else ""
+        self.idle_stars = sw.IdleStars() if self.idle_look == "stars" else None
         self.widgets = []                      # (place, widget), in list (priority) order
         seen = set()
         for spec in st["widgets"]:
@@ -162,6 +166,13 @@ class StatusBarRenderer(ModuleRenderer):
         self._animating = any(getattr(it["w"], "is_animating", False) for it in items) or len(slot) > 1
 
         if not items:
+            if self.idle_stars is not None:
+                self._animating = True
+                s = self._scratch
+                s.FillRect(0, 0, width, height, (0, 0, 0))
+                self.idle_stars.draw(s, 0, 0, width, height, ctx.now)      # on the strip: it can't spill
+                canvas.Blit(s.buf[:height, :width], x, y)
+                return
             if self.message:
                 baseline = y + (height // 2) + (self.font.height // 2) - 1
                 graphics.DrawText(canvas, self.font, x + 2, baseline, self.color, self.message)

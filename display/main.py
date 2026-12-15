@@ -397,6 +397,9 @@ class Screen:
             self.map_panel = keep("map_panel", (), lambda: MapPanel(cfg, maps))
             self.panels["map"] = self.map_panel.draw
             self.full_panels["map_full"] = self.map_panel.draw
+        # last, once the whole Screen is built: the status bar's alert icons ask its alert screens (a build that
+        # fails part-way leaves the bar on the Screen still in use)
+        self.status.screen = self
 
     def _reuse(self, prev, name, sections, make):
         """``make()`` a module, or hand over the previous one when nothing it reads (fonts, colours, layout,

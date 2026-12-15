@@ -16,11 +16,13 @@ function fillDefaults(meta) {
     const d = meta.defaults;
     if (!Array.isArray(sb.widgets)) sb.widgets = clone(d.widgets);
     for (const [type, t] of Object.entries(meta.types)) {
-      if (!sb.widgets.some((w) => w.type === type)) sb.widgets.push({ type, place: "taskbar", on: false });
+      if (!sb.widgets.some((w) => w.type === type))
+        sb.widgets.push({ type, place: (d.widgets.find((x) => x.type === type) || {}).place || "taskbar", on: false });
       const w = sb.widgets.find((x) => x.type === type);
       for (const [k, o] of Object.entries(t.options || {})) if (w[k] === undefined) w[k] = o.default;
     }
     if (!sb.idle) sb.idle = { text: typeof sb.default_message === "string" ? sb.default_message : d.idle.text };
+    if (!sb.idle.look) sb.idle.look = "message";
     if (!sb.pickup_schedule) sb.pickup_schedule = clone(d.pickup_schedule);
   }
   return store.draft.modules.status_bar;
@@ -129,7 +131,9 @@ export const StatusBar = {
 
     <div class="card"><div class="card-head"><Icon name="MessageSquare" :size="16"/><h3>When nothing shows</h3></div>
       <div class="card-body stack">
-        <Field label="Message" hint="Shows when no widget has anything to show. Leave empty for none.">
+        <Field label="Look" hint="What the bar shows when no widget has anything to show.">
+          <Seg v-model="sb.idle.look" :options="[{value: 'message', label: 'Message'}, {value: 'stars', label: 'Stars and a cat'}, {value: 'blank', label: 'Nothing'}]"/></Field>
+        <Field v-if="sb.idle.look === 'message'" label="Message" hint="Leave empty for none.">
           <input class="input" style="max-width: 320px" v-model="sb.idle.text" maxlength="80"></Field>
       </div></div>
 

@@ -111,8 +111,9 @@ def ctx(now):
 def test_defaults_when_the_config_has_no_section():
     st = sb.settings(None)
     assert [(w["type"], w["place"], w["on"]) for w in st["widgets"]] == [
-        ("next_meeting", "taskbar", True), ("weather", "taskbar", True), ("sun", "taskbar", True),
-        ("pickup", "tray", True), ("clock", "tray", True), ("market", "taskbar", False), ("calendar", "taskbar", False)]
+        ("next_meeting", "taskbar", True), ("alert_icons", "tray", True), ("health", "tray", True),
+        ("weather", "taskbar", True), ("pickup", "tray", True), ("sun", "taskbar", True), ("clock", "tray", True),
+        ("market", "taskbar", False), ("calendar", "taskbar", False)]
     assert st["widgets"][0]["show"] == "all"
     assert st["idle"]["text"] == "System Online"
     assert st["pickup_schedule"]["2026-12-16"] == ["GARBAGE", "RECYCLE", "GREEN"]
@@ -260,10 +261,12 @@ def test_a_line_between_neighbours(make):
 
 def test_compact_form_then_left_out_when_space_is_short(make):
     r = make(BASE, [WED_EXPORT], now=WED)
-    full, narrow = draw(r), draw(r, 190)                           # labels + a full Export chip won't fit in 190
-    assert has(narrow, GARBAGE_BROWN) and has(narrow, EXPORT_BLUE)
-    assert len(cols(narrow, EXPORT_BLUE)) < len(cols(full, EXPORT_BLUE))      # EXP instead of EXPORT
-    tiny = draw(r, 100)                                            # the labels don't fit even alone: left out
+    full, narrow = draw(r), draw(r, 190)               # the labels (lowest priority) go tiny first
+    assert len(cols(narrow, GARBAGE_BROWN)) < len(cols(full, GARBAGE_BROWN))
+    assert len(cols(narrow, EXPORT_BLUE)) == len(cols(full, EXPORT_BLUE))
+    narrower = draw(r, 170)                            # then EXP instead of EXPORT
+    assert has(narrower, GARBAGE_BROWN) and len(cols(narrower, EXPORT_BLUE)) < len(cols(full, EXPORT_BLUE))
+    tiny = draw(r, 100)                                # the labels don't fit even alone: left out
     assert has(tiny, EXPORT_BLUE) and not has(tiny, GARBAGE_BROWN)
 
 
@@ -271,12 +274,12 @@ def test_shared_slot_takes_turns(make):
     from display.modules import status
     r = make(BASE, [WED_EXPORT], now=WED)
     r.feed.refresh(WED.timestamp())
-    items, slot, _filler, need = r.layout(ctx(WED), 165)
-    assert len(slot) == 2 and need <= 165
+    items, slot, _filler, need = r.layout(ctx(WED), 150)
+    assert len(slot) == 2 and need <= 150
     seen = set()
     for t in (0.1, status.DWELL_SEC + 0.1):
         make.set_now(WED + datetime.timedelta(seconds=t))
-        s = draw(r, 165)
+        s = draw(r, 150)
         seen.add((has(s, EXPORT_BLUE), has(s, GARBAGE_BROWN)))
     assert seen == {(True, False), (False, True)}
 
@@ -528,3 +531,173 @@ def _need(items, slot):
     shown = [it for it in items if it not in slot]
     n = len(shown) + (1 if slot else 0)
     return sum(it["forms"][it["form"]] for it in shown) + SEP * (n - 1) + (max(it["forms"][it["form"]] for it in slot) if slot else 0)
+
+
+# --- garbage evening before, alert icons, health ------------------------------
+TUE_EVE = datetime.datetime(2026, 12, 15, 17, 30, tzinfo=TZ)        # the evening before a Wednesday pickup
+
+
+def test_garbage_shows_tomorrow_from_the_evening_before(make):
+    sec = {"widgets": [{"type": "pickup"}]}
+    r, w = make(sec, [], now=TUE_EVE), None
+    w = r.widgets[0][1]
+    assert w.forms(ctx(TUE_EVE)) and w._tmrw
+    assert has(draw(r), GARBAGE_BROWN)
+    afternoon = TUE_EVE.replace(hour=16)
+    r = make(sec, [], now=afternoon)
+    assert r.widgets[0][1].forms(ctx(afternoon)) == []
+    r = make({"widgets": [{"type": "pickup", "evening": "off"}]}, [], now=TUE_EVE)
+    assert r.widgets[0][1].forms(ctx(TUE_EVE)) == []
+
+
+def test_garbage_bin_icons(make):
+    r = make({"widgets": [{"type": "pickup", "style": "icons"}]}, [], now=WED)
+    w = r.widgets[0][1]
+    assert w.forms(ctx(WED)) == [3 * 7 + 2 * 2]
+    strip = draw(r)
+    assert not has(strip, GARBAGE_BROWN) and has(strip, (170, 110, 60))
+
+
+class FakeScreen:
+    def __init__(self, live):
+        class S:
+            def __init__(self, on):
+                self.on = on
+
+            def active(self, phase=None):
+                return self.on
+        self.bc = {k: S(k in live) for k in ("naad", "roads", "quakes", "tsunami", "wildfire")}
+        self.weather_alerts = S("weather" in live)
+
+
+def test_alert_icons_only_when_active(make):
+    sec = {"widgets": [{"type": "alert_icons"}]}
+    r = make(sec, [])
+    w = r.widgets[0][1]
+    assert w.forms(ctx(TUE)) == []                      # no screen yet (tests, or before the display is built)
+    r.screen = FakeScreen({"wildfire", "quakes"})
+    w._at = -10
+    assert w.forms(ctx(TUE)) == [9 + 3 + 9]
+    assert has(draw(r), (255, 100, 0))                  # the flame
+    r = make({"widgets": [{"type": "alert_icons", "show": "always"}]}, [])
+    r.screen = FakeScreen(set())
+    assert r.widgets[0][1].forms(ctx(TUE)) == [6 * 9 + 5 * 3]
+    assert has(draw(r), (45, 45, 45)) and not has(draw(r), (255, 100, 0))
+
+
+def test_alert_icons_survive_a_failing_screen(make):
+    r = make({"widgets": [{"type": "alert_icons"}]}, [])
+
+    class Bad:
+        bc = {"wildfire": None}
+
+        @property
+        def weather_alerts(self):
+            raise RuntimeError("x")
+    r.screen = Bad()
+    assert r.widgets[0][1].forms(ctx(TUE)) == []
+
+
+def test_health_quiet_when_fine_and_says_what_is_wrong(make, monkeypatch):
+    from display import pihealth
+    monkeypatch.setattr(pihealth, "snapshot", lambda: {"temp_c": 50, "undervoltage_now": False})
+    now = TUE.timestamp()
+    r = make({"widgets": [{"type": "health"}]}, [])
+    r.loader.mtimes = {"calendar": now - 30, "weather": now - 600}
+    w = r.widgets[0][1]
+    assert w.forms(ctx(TUE)) == []
+    r.loader.mtimes = {"calendar": now - 30, "weather": now - 3 * 3600}
+    w._at = -100
+    assert w.forms(ctx(TUE)) and w.problems[0][0] == "WX 3H"
+    r.loader.mtimes = {"calendar": now - 14 * 60, "weather": now - 3 * 3600}
+    w._at = -100
+    w.forms(ctx(TUE))
+    assert [t for t, _ in w.problems] == ["SYNC 14M"]   # the weather is only late because nothing is arriving
+    monkeypatch.setattr(pihealth, "snapshot", lambda: {"temp_c": 79.4, "undervoltage_now": True})
+    r.loader.mtimes = {"calendar": now - 30}
+    w._at = -100
+    w.forms(ctx(TUE))
+    assert [t for t, _ in w.problems] == ["PWR", "HOT 79"]
+    assert lit(draw(r)) is not None
+
+
+def test_health_always_shows_ok(make, monkeypatch):
+    from display import pihealth
+    monkeypatch.setattr(pihealth, "snapshot", lambda: {})
+    r = make({"widgets": [{"type": "health", "show": "always"}]}, [])
+    assert r.widgets[0][1].forms(ctx(TUE))
+    assert has(draw(r), (0, 170, 60))
+
+
+# --- idle looks ----------------------------------------------------------------
+def test_idle_look_settings_and_checks():
+    assert sb.settings(None)["idle"] == {"look": "message", "text": "System Online"}
+    assert sb.settings({"idle": {"look": "stars"}})["idle"] == {"look": "stars", "text": "System Online"}
+    assert sb.settings({"idle": {"look": "disco"}})["idle"]["look"] == "message"
+    assert sb.settings({"default_message": "Hi"})["idle"] == {"look": "message", "text": "Hi"}
+    assert any("look" in p for p in sb.problems({"idle": {"look": "disco"}}))
+    assert not sb.problems({"idle": {"look": "blank", "text": ""}})
+
+
+def test_idle_stars_and_cat(make):
+    sec = {"widgets": [], "idle": {"look": "stars"}}
+    r = make(sec, [])
+    a = draw(r)
+    assert has(a, (210, 140, 70))                                # the cat
+    make.set_now(TUE + datetime.timedelta(seconds=10))
+    b = draw(r)
+    assert cols(a, (210, 140, 70)).min() != cols(b, (210, 140, 70)).min()      # it walked
+    assert not has(a, (255, 255, 255))                          # no message
+
+
+def test_idle_cat_walks_both_ways_and_sits():
+    from display.modules.status_widgets import IdleStars
+    st = IdleStars()
+    run = (278 - 12) / st.WALK_PX_S
+    seen = {st.cat_at(t, 278)[1:3] for t in np.arange(0, 2 * (run + st.SIT_SEC), 0.5)}
+    assert seen == {(True, False), (True, True), (False, False), (False, True)}
+    assert all(0 <= st.cat_at(t, 278)[0] <= 278 - 12 for t in np.arange(0, 200, 0.37))
+
+
+def test_idle_blank_is_dark(make):
+    assert lit(draw(make({"widgets": [], "idle": {"look": "blank", "text": "System Online"}}, []))) is None
+
+
+# --- PR 170 review fixes -------------------------------------------------------
+def test_health_keeps_a_recent_power_sag(make, monkeypatch):
+    from display import pihealth
+    now = TUE.timestamp()
+    monkeypatch.setattr(pihealth, "snapshot", lambda: {"undervoltage_now": False, "undervoltage_last": now - 120})
+    r = make({"widgets": [{"type": "health"}]}, [])
+    r.loader.mtimes = {"calendar": now - 30}
+    w = r.widgets[0][1]
+    w.forms(ctx(TUE))
+    assert [t for t, _ in w.problems] == ["PWR"]
+    monkeypatch.setattr(pihealth, "snapshot", lambda: {"undervoltage_now": False, "undervoltage_last": now - 3600})
+    w._at = -100
+    assert w.forms(ctx(TUE)) == []
+
+
+def test_health_says_when_nothing_ever_arrived(make, monkeypatch):
+    from display import pihealth
+    monkeypatch.setattr(pihealth, "snapshot", lambda: {})
+    r = make({"widgets": [{"type": "health"}]}, [])
+    r.loader.mtimes = {}
+    w = r.widgets[0][1]
+    w.born = TUE.timestamp() - 60
+    assert w.forms(ctx(TUE)) == []                       # just started: give the hub a moment
+    w.born, w._at = TUE.timestamp() - 600, -100
+    w.forms(ctx(TUE))
+    assert [t for t, _ in w.problems] == ["NO DATA"]
+
+
+@pytest.mark.parametrize("width", [8, 20, 60, 278])
+def test_idle_stars_stay_on_the_bar(make, width):
+    r = make({"widgets": [], "idle": {"look": "stars"}}, [])
+    c = Canvas(448, 192)
+    for s in (0, 3.3, 40, 77):
+        make.set_now(TUE + datetime.timedelta(seconds=s))
+        r.render(c, X, Y, width, H)
+    outside = c.buf.copy()
+    outside[Y:Y + H, X:X + width] = 0
+    assert not outside.any()

@@ -142,8 +142,10 @@ widget: a class with `forms`/`draw` (and `fill`) in `status_widgets.py`, an entr
 in `WIDGET_TYPES`. Weather and the sun read weather.json (`current`, `daily`, `px.hours`, `px.sunrise_min` /
 `sunset_min` in local minutes with `px.utc_offset_h`) and hide when it's over 3 h old; the weather icon is
 wx_icons' 13 px art animated by `anim_frames` (rain and snow get one frame per row of their fall). The market clock
-works in New York time (`zoneinfo`; no holidays). Panel page: `hub/web/ui/pages/statusbar.js` (options render
-from the schema).
+works in New York time (`zoneinfo`; no holidays). Alert icons ask the display's own alert screens (`active()` on
+`Screen.bc[...]` and `Screen.weather_alerts`; `display/main.py` sets `status.screen`); health reads the data
+loader's mtimes and `pihealth.snapshot()`. Idle: `idle.look` message | stars (`IdleStars`) | blank. A widget that
+raises is logged once and left off. Panel page: `hub/web/ui/pages/statusbar.js` (options render from the schema).
 
 ## Weather maps
 
