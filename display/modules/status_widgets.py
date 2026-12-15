@@ -848,3 +848,83 @@ class HealthWidget:
         cx = x + 4
         for text, colour in probs:
             cx += graphics.DrawText(canvas, tt, cx, y + 9, self.bar.c(colour), text) + 4
+
+
+# --- idle: stars and a pixel cat ----------------------------------------------------------------------------------
+CAT_WALK = (
+    _art("........#.#.",
+         "#.......###.",
+         ".#......#.##",
+         ".#########..",
+         ".#.#...#.#..",
+         ".#.#...#.#.."),
+    _art("........#.#.",
+         "#.......###.",
+         ".#......#.##",
+         ".#########..",
+         "..#.#.#.#...",
+         "..#.#.#.#..."),
+)
+CAT_SIT = _art("........#.#.",
+               "........###.",
+               "........#.##",
+               "...######...",
+               "#.#######...",
+               ".#########..")
+CAT_COLOUR = (210, 140, 70)
+CAT_EYE = (120, 230, 120)
+
+
+class IdleStars:
+    """When nothing else shows: a field of twinkling stars and a small cat that walks along the bar, sits for a
+    while, and walks back. Stars are placed once per width; each frame is a few dozen pixels."""
+
+    WALK_PX_S, SIT_SEC = 6.0, 8.0
+
+    def __init__(self):
+        self._w = None
+        self.stars = []                                    # (x, y, phase, period, colour)
+
+    def _layout(self, width):
+        if width == self._w:
+            return
+        self._w = width
+        rng = np.random.default_rng(7)
+        n = max(4, width // 9)
+        xs = rng.choice(np.arange(1, max(2, width - 1)), size=min(n, max(1, width - 2)), replace=False)
+        self.stars = [(int(x), int(rng.integers(1, 12)), float(rng.uniform(0, 6.3)), float(rng.uniform(2.5, 6.0)),
+                       ((200, 200, 255), (255, 240, 200), (170, 200, 255))[int(rng.integers(0, 3))]) for x in xs]
+
+    def cat_at(self, now, width):
+        """(x, facing right?, sitting?, walk frame) for now: walk across, sit, walk back, sit."""
+        cw = CAT_SIT.shape[1]
+        run = max(1.0, (width - cw) / self.WALK_PX_S)
+        cycle = 2 * (run + self.SIT_SEC)
+        t = now % cycle
+        if t < run:
+            return int(t * self.WALK_PX_S), True, False, int(now * 4) % 2
+        if t < run + self.SIT_SEC:
+            return width - cw, True, True, 0
+        t -= run + self.SIT_SEC
+        if t < run:
+            return width - cw - int(t * self.WALK_PX_S), False, False, int(now * 4) % 2
+        return 0, False, True, 0
+
+    def draw(self, canvas, x, y, width, h, now):
+        import math
+        self._layout(width)
+        cx, right, sitting, frame = self.cat_at(now, width)
+        for sx, sy, ph, per, colour in self.stars:
+            if cx - 1 <= sx <= cx + 12 and sy >= 6:
+                continue                                   # behind the cat
+            b = 0.5 + 0.5 * math.sin(now * 6.283 / per + ph)
+            if b < 0.15:
+                continue
+            canvas.FillRect(x + sx, y + sy, 1, 1, tuple(int(c * b) for c in colour))
+        mask = CAT_SIT if sitting else CAT_WALK[frame]
+        if not right:
+            mask = mask[:, ::-1]
+        canvas.BlitMask(mask, x + cx, y + h - 1 - mask.shape[0], CAT_COLOUR)
+        eye = 9 if right else mask.shape[1] - 1 - 9
+        if int(now / 4.0) % 9 != 0 or (now % 4.0) > 0.15:  # a blink now and then
+            canvas.FillRect(x + cx + eye, y + h - 1 - mask.shape[0] + 2, 1, 1, CAT_EYE)

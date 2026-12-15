@@ -132,7 +132,8 @@ before with TMRW, **Alert icons** one icon per alert screen with something live 
 tsunami, wildfire, DriveBC), **System health** only when something's wrong (no data from the hub, stale weather, the
 Pi short of power or hot), a **market clock** (off by default) the time to the bell, and **In progress** (off by
 default) what's on now with its title.
-List order is priority: when the bar is full, widgets go compact, then take turns in one slot. The control panel's
+List order is priority: when the bar is full, widgets go compact, then take turns in one slot. When nothing shows,
+the bar shows a message ("System Online"), twinkling stars with a pixel cat walking along, or nothing. The control panel's
 Status bar page turns widgets on and off, orders them, picks taskbar or tray and their options, and edits the
 garbage-day schedule, with the wall's strip shown live above.
 

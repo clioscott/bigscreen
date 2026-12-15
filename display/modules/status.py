@@ -55,7 +55,9 @@ class StatusBarRenderer(ModuleRenderer):
         self.feed = sw.CalendarFeed(self.config, loader)
 
         st = sb.settings(self.config.modules.get("status_bar"))
-        self.message = st["idle"]["text"]
+        self.idle_look = st["idle"]["look"]
+        self.message = st["idle"]["text"] if self.idle_look == "message" else ""
+        self.idle_stars = sw.IdleStars() if self.idle_look == "stars" else None
         self.widgets = []                      # (place, widget), in list (priority) order
         seen = set()
         for spec in st["widgets"]:
@@ -164,6 +166,10 @@ class StatusBarRenderer(ModuleRenderer):
         self._animating = any(getattr(it["w"], "is_animating", False) for it in items) or len(slot) > 1
 
         if not items:
+            if self.idle_stars is not None:
+                self._animating = True
+                self.idle_stars.draw(canvas, x, y, width, height, ctx.now)
+                return
             if self.message:
                 baseline = y + (height // 2) + (self.font.height // 2) - 1
                 graphics.DrawText(canvas, self.font, x + 2, baseline, self.color, self.message)

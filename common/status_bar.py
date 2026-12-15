@@ -4,13 +4,13 @@ The bar is the strip between the clock and the date. It shows a row of widgets, 
 widgets line up from the left, ``tray`` widgets from the right, with a thin line between neighbours. List order is
 priority: when the bar is full the widgets lower down switch to their compact form first, then take turns in one
 shared slot, and any that still don't fit are left out. A widget with nothing to show takes no room. When nothing
-at all shows, the ``idle`` message does.
+at all shows, the ``idle`` look does: a message, stars and a pixel cat, or nothing.
 
 ``modules.status_bar``::
 
     {"widgets": [{"type": "next_meeting", "place": "taskbar", "on": true, "show": "all"},
                  {"type": "pickup", "place": "tray", "on": true}],
-     "idle": {"text": "System Online"},
+     "idle": {"look": "message", "text": "System Online"},       # look: message | stars | blank
      "pickup_schedule": {"2027-02-03": ["RECYCLE", "GREEN"], ...}}
 
 Everything is optional: a missing key takes the default here (the old section, ``default_message`` only, keeps its
@@ -124,9 +124,12 @@ DEFAULT_PICKUP_SCHEDULE = {
 }
 
 
+IDLE_LOOKS = ("message", "stars", "blank")
+
+
 def defaults() -> dict:
     """The whole section as the display draws it when the config has none (what the control panel starts from)."""
-    return {"widgets": copy.deepcopy(DEFAULT_WIDGETS), "idle": {"text": DEFAULT_IDLE_TEXT},
+    return {"widgets": copy.deepcopy(DEFAULT_WIDGETS), "idle": {"look": "message", "text": DEFAULT_IDLE_TEXT},
             "pickup_schedule": copy.deepcopy(DEFAULT_PICKUP_SCHEDULE)}
 
 
@@ -141,10 +144,13 @@ def settings(section: dict | None) -> dict:
                 opts = {k: o["default"] for k, o in WIDGET_TYPES[w["type"]]["options"].items()}
                 out["widgets"].append({"place": "taskbar", "on": True, **opts, **w})
     idle = sb.get("idle")
-    if isinstance(idle, dict) and isinstance(idle.get("text"), str):
-        out["idle"] = {"text": idle["text"]}
+    if isinstance(idle, dict):
+        if isinstance(idle.get("text"), str):
+            out["idle"]["text"] = idle["text"]
+        if idle.get("look") in IDLE_LOOKS:
+            out["idle"]["look"] = idle["look"]
     elif isinstance(sb.get("default_message"), str):
-        out["idle"] = {"text": sb["default_message"]}
+        out["idle"]["text"] = sb["default_message"]
     if isinstance(sb.get("pickup_schedule"), dict):
         out["pickup_schedule"] = {k: list(v) for k, v in sb["pickup_schedule"].items() if isinstance(v, list)}
     return out
@@ -185,6 +191,8 @@ def problems(section) -> list[str]:
     if idle is not None and not (isinstance(idle, dict) and isinstance(idle.get("text", ""), str)
                                  and len(idle.get("text", "")) <= 80):
         out.append("status bar idle text must be text, 80 characters at most")
+    if isinstance(idle, dict) and idle.get("look", "message") not in IDLE_LOOKS:
+        out.append(f"status bar idle look must be one of {', '.join(IDLE_LOOKS)}")
     sched = section.get("pickup_schedule")
     if sched is not None:
         if not isinstance(sched, dict):

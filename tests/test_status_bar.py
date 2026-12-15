@@ -627,3 +627,37 @@ def test_health_always_shows_ok(make, monkeypatch):
     r = make({"widgets": [{"type": "health", "show": "always"}]}, [])
     assert r.widgets[0][1].forms(ctx(TUE))
     assert has(draw(r), (0, 170, 60))
+
+
+# --- idle looks ----------------------------------------------------------------
+def test_idle_look_settings_and_checks():
+    assert sb.settings(None)["idle"] == {"look": "message", "text": "System Online"}
+    assert sb.settings({"idle": {"look": "stars"}})["idle"] == {"look": "stars", "text": "System Online"}
+    assert sb.settings({"idle": {"look": "disco"}})["idle"]["look"] == "message"
+    assert sb.settings({"default_message": "Hi"})["idle"] == {"look": "message", "text": "Hi"}
+    assert any("look" in p for p in sb.problems({"idle": {"look": "disco"}}))
+    assert not sb.problems({"idle": {"look": "blank", "text": ""}})
+
+
+def test_idle_stars_and_cat(make):
+    sec = {"widgets": [], "idle": {"look": "stars"}}
+    r = make(sec, [])
+    a = draw(r)
+    assert has(a, (210, 140, 70))                                # the cat
+    make.set_now(TUE + datetime.timedelta(seconds=10))
+    b = draw(r)
+    assert cols(a, (210, 140, 70)).min() != cols(b, (210, 140, 70)).min()      # it walked
+    assert not has(a, (255, 255, 255))                          # no message
+
+
+def test_idle_cat_walks_both_ways_and_sits():
+    from display.modules.status_widgets import IdleStars
+    st = IdleStars()
+    run = (278 - 12) / st.WALK_PX_S
+    seen = {st.cat_at(t, 278)[1:3] for t in np.arange(0, 2 * (run + st.SIT_SEC), 0.5)}
+    assert seen == {(True, False), (True, True), (False, False), (False, True)}
+    assert all(0 <= st.cat_at(t, 278)[0] <= 278 - 12 for t in np.arange(0, 200, 0.37))
+
+
+def test_idle_blank_is_dark(make):
+    assert lit(draw(make({"widgets": [], "idle": {"look": "blank", "text": "System Online"}}, []))) is None
