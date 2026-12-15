@@ -289,7 +289,7 @@ def test_shared_slot_takes_turns(make):
     items, slot, _filler, need = r.layout(ctx(WED), 150)
     assert len(slot) == 2 and need <= 150
     seen = set()
-    for t in (0.1, status.DWELL_SEC + 0.1):
+    for t in (0.1, r.dwell + 0.1):
         make.set_now(WED + datetime.timedelta(seconds=t))
         s = draw(r, 150)
         seen.add((has(s, EXPORT_BLUE), has(s, GARBAGE_BROWN)))
@@ -539,7 +539,7 @@ def test_room_freed_goes_back_to_full_forms(make):
 
 
 def _need(items, slot):
-    from display.modules.status import SEP
+    SEP = 7                                  # the default gap: 3 + line + 3
     shown = [it for it in items if it not in slot]
     n = len(shown) + (1 if slot else 0)
     return sum(it["forms"][it["form"]] for it in shown) + SEP * (n - 1) + (max(it["forms"][it["form"]] for it in slot) if slot else 0)
