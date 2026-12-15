@@ -1,7 +1,9 @@
 """Control panel HTTP API + static UI (served on hub.panel_port, default 8800)."""
 
 import asyncio
+import datetime
 import io
+import math
 import os
 import re
 import threading
@@ -2358,9 +2360,133 @@ def calendar_blocked():
 # --- status bar --------------------------------------------------------------
 @app.get("/api/status_bar/meta")
 def status_bar_meta():
-    """The status bar's widget types and the settings a config without the section gets (common/status_bar.py)."""
+    """The status bar's widget types and the settings a config without the section gets (common/status_bar.py),
+    and what Next meeting's rules can name: call types, calendars, status markers."""
+    from common import meetings
+    cfg = config.load()
+    mods = cfg.get("modules") or {}
+    ctx = meetings.Context(mods.get("calendar"))
+    cals = [c for c in (mods.get("calendar") or {}).get("calendars") or [] if isinstance(c, str)]
+    for e in _calendar_events():
+        c = e.get("_source_calendar") if isinstance(e, dict) else None
+        if isinstance(c, str) and c not in cals:
+            cals.append(c)
+    rules = ((mods.get("client_calls_panel") or {}).get("status_overlay_rules")) or []
+    markers = [r.get("name") for r in rules if isinstance(r, dict) and isinstance(r.get("name"), str)] or meetings.MARKERS
     return {"types": status_bar.WIDGET_TYPES, "places": list(status_bar.PLACES), "bins": list(status_bar.BINS),
-            "defaults": status_bar.defaults()}
+            "defaults": status_bar.defaults(), "rules_defaults": meetings.DEFAULT_RULES,
+            "call_types": meetings.DEFAULT_TYPES, "other_call_types": [t for t in ctx.call_types() if t not in meetings.DEFAULT_TYPES],
+            "calendars": cals, "markers": markers}
+
+
+_cal_cache = {"key": None, "events": []}
+
+
+def _calendar_events():
+    """calendar.json's events, read again only when the file changes (the panel's preview asks twice a second)."""
+    p = paths.DATA_DIR / "calendar.json"
+    try:
+        st = p.stat()
+        key = (str(p), st.st_mtime, st.st_size)
+    except OSError:
+        return []
+    if _cal_cache["key"] != key:
+        raw = read_json(p, []) or []
+        ev = raw if isinstance(raw, list) else (raw.get("events") if isinstance(raw, dict) else None)
+        _cal_cache.update(key=key, events=ev if isinstance(ev, list) else [])
+    return _cal_cache["events"]
+
+
+@app.post("/api/status_bar/meetings")
+def status_bar_meetings(payload: dict = Body(...)):
+    """Upcoming events under Next meeting's rules (``payload.rules``, unsaved ones too): whether each counts and why
+    not, and which the widget shows now. For the control panel's list; read from calendar.json."""
+    from common import meetings
+    spec = {"rules": payload.get("rules") or {}}
+    probs = meetings.problems(spec["rules"])
+    if probs:
+        raise HTTPException(400, "; ".join(probs))
+    r = meetings.rules(spec)
+    ctx = meetings.Context((config.load().get("modules") or {}).get("calendar"))
+    now = time.time()
+    horizon = now + r["lookahead_days"] * 86400
+    events = _calendar_events()
+    rows = []
+    for e in events:
+        try:
+            j = meetings.judge(e, r, ctx)
+        except Exception:
+            continue
+        if j is None or j[1] <= now - 3600 or j[0] > horizon:
+            continue
+        rows.append({"start": j[0], "end": j[1], "kind": j[2], "title": j[3], "counts": j[4], "reason": j[5],
+                     "no_alert": j[6], "calendar": e.get("_source_calendar")})
+    rows.sort(key=lambda x: x["start"])
+    rows = rows[:80]
+    picked = meetings.pick(meetings.counted(events, r, ctx), r, now)
+    row = None if picked is None else next((i for i, x in enumerate(rows) if x["counts"] and x["start"] == picked[1]
+                                            and x["kind"] == picked[3]), None)
+    return {"now": now, "events": rows, "picked": None if picked is None else
+            {"mode": picked[0], "start": picked[1], "kind": picked[3], "row": row}}
+
+
+class _PreviewLoader:
+    """The display's data loader, reading the hub's own data files (for the status bar preview). ``shift``: how far
+    the preview's clock is from now; file times move with it, so data that's fresh now is fresh in the preview."""
+
+    def __init__(self, shift=0.0):
+        self.mtimes = {}
+        self._cache = {}
+        self.shift = shift
+
+    def get_data(self, name):
+        if name not in self._cache:
+            p = paths.DATA_DIR / f"{name}.json"
+            data = read_json(p, None)
+            if self.shift and isinstance(data, dict) and isinstance(data.get("_fetched_utc"), (int, float)):
+                data = {**data, "_fetched_utc": data["_fetched_utc"] + self.shift}
+            self._cache[name] = data
+            try:
+                self.mtimes[name] = p.stat().st_mtime + self.shift
+            except OSError:
+                pass
+        return self._cache[name]
+
+
+@app.post("/api/status_bar/preview.png")
+def status_bar_preview(payload: dict = Body(...)):
+    """The status bar drawn by the display's own code with ``payload.section`` (unsaved settings too), as it would
+    look ``payload.at`` seconds from now (or at ``payload.time``, a timestamp), with the hub's data."""
+    from display.config import Config
+    from display.gfx import Canvas
+    from display.modules.status import StatusBarRenderer
+    section = payload.get("section")
+    probs = status_bar.problems(section)
+    if probs:
+        raise HTTPException(400, "; ".join(probs))
+    cfg = config.load()
+    cfg = {**cfg, "modules": {**(cfg.get("modules") or {}), "status_bar": section or {}}}
+    try:
+        width = max(60, min(448, int(payload.get("width") or 278)))
+        t = float(payload["time"]) if payload.get("time") else time.time() + float(payload.get("at") or 0)
+        k = max(1, min(6, int(payload.get("scale") or 3)))
+        if not math.isfinite(t) or abs(t - time.time()) > 400 * 86400:
+            raise ValueError
+        datetime.datetime.fromtimestamp(t)
+    except (TypeError, ValueError, OverflowError, OSError):
+        raise HTTPException(400, "width, scale and time must be numbers (time within a year or so of now)")
+    loader = _PreviewLoader(t - time.time())
+    for name in ("calendar", "weather"):                # what the health check looks at
+        loader.get_data(name)
+    r = StatusBarRenderer(Config(cfg), loader)
+    r.preview = True
+    c = Canvas(width, 16)
+    r.render(c, 0, 1, width, 14, now=t)
+    frame = c.buf
+    img = Image.fromarray(frame).resize((frame.shape[1] * k, frame.shape[0] * k), Image.NEAREST)
+    bio = io.BytesIO()
+    img.save(bio, "PNG", compress_level=1)
+    return Response(bio.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 # --- headlines ---------------------------------------------------------------

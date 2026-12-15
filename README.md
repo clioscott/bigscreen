@@ -135,7 +135,11 @@ default) what's on now with its title.
 List order is priority: when the bar is full, widgets go compact, then take turns in one slot. When nothing shows,
 the bar shows a message ("System Online"), twinkling stars with a pixel cat walking along, or nothing. The control panel's
 Status bar page turns widgets on and off, orders them, picks taskbar or tray and their options, and edits the
-garbage-day schedule, with the wall's strip shown live above.
+garbage-day schedule, with the wall's strip shown live above and a preview of unsaved changes (now, this evening,
+tomorrow morning, or any coming event's start). Next meeting's rules say what counts: call types and meetings,
+calendars, title prefixes and words, status markers, free and unanswered events, video links, length, time of day,
+how far ahead, when to move on to the next one, the weekday label and the start alert's timing; beside them, the
+coming events with whether each counts and why not.
 
 **Live webcams**: video from YouTube live streams or any HLS / MJPEG / RTSP camera. The rotation has one **Webcams**
 entry that plays the Webcams list (its order, which ones are on and how long each shows are set on the Webcams page),

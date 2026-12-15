@@ -20,6 +20,7 @@ function fillDefaults(meta) {
         sb.widgets.push({ type, place: (d.widgets.find((x) => x.type === type) || {}).place || "taskbar", on: false });
       const w = sb.widgets.find((x) => x.type === type);
       for (const [k, o] of Object.entries(t.options || {})) if (w[k] === undefined) w[k] = o.default;
+      if (t.rules) fillRules(w, meta.rules_defaults);
     }
     if (!sb.idle) sb.idle = { text: typeof sb.default_message === "string" ? sb.default_message : d.idle.text };
     if (!sb.idle.look) sb.idle.look = "message";
@@ -27,6 +28,163 @@ function fillDefaults(meta) {
   }
   return store.draft.modules.status_bar;
 }
+
+// Next meeting's rules with every default filled in (common/meetings.py). The old "Calls only" setting becomes
+// rules that leave meetings out.
+function fillRules(w, d) {
+  if (!w.rules) {
+    w.rules = clone(d);
+    if (w.show === "calls") w.rules.include = w.rules.include.filter((i) => i !== "meetings");
+  }
+  delete w.show;
+  for (const [k, v] of Object.entries(d)) if (w.rules[k] === undefined) w.rules[k] = clone(v);
+  for (const [k, v] of Object.entries(d.alert)) if (w.rules.alert[k] === undefined) w.rules.alert[k] = v;
+}
+
+// A list of words or prefixes: chips with an X, and a box that adds on Enter.
+const TagList = {
+  props: { list: Array, placeholder: String },
+  setup(props) {
+    const entry = ref("");
+    const add = () => { const v = entry.value.trim(); if (v && !props.list.includes(v)) props.list.push(v); entry.value = ""; };
+    return { entry, add };
+  },
+  template: `<div class="stack" style="gap:7px">
+    <div class="chips" v-if="list.length"><span class="chip" v-for="(t, i) in list" :key="i + ':' + t">{{ t }}
+      <button @click="list.splice(i, 1)" title="Remove"><Icon name="X" :size="13"/></button></span></div>
+    <div class="row nowrap"><input class="input" style="max-width: 240px" v-model="entry" :placeholder="placeholder" @keydown.enter.prevent="add">
+      <button class="btn sm" :disabled="!entry.trim()" @click="add"><Icon name="Plus" :size="14"/>Add</button></div></div>`,
+};
+
+const KIND_STYLE = { Export: "rgb(24,62,109)", Consult: "rgb(147,42,42)", Review: "rgb(22,82,51)" };
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+// How Next meeting picks its event: the rules, and beside them the coming events with whether each counts.
+const RulesEditor = {
+  components: { TagList },
+  props: { w: Object, meta: Object },
+  emits: ["jump"],
+  setup(props, { emit }) {
+    const r = computed(() => props.w.rules);
+    const has = (k) => r.value.include.includes(k);
+    const flip = (list, k) => { const i = list.indexOf(k); if (i >= 0) list.splice(i, 1); else list.push(k); };
+    const calOn = (c) => !r.value.skip_calendars.includes(c);
+    const markerOn = (m) => r.value.markers.includes(m);
+    const rows = ref([]);
+    const picked = ref(null);
+    const err = ref("");
+    let timer;
+    const load = async () => {
+      try {
+        const d = await api("/api/status_bar/meetings", { json: { rules: r.value } });
+        rows.value = d.events; picked.value = d.picked; err.value = "";
+      } catch (e) { err.value = String(e.message || e); }
+    };
+    watch(() => JSON.stringify(r.value), () => { clearTimeout(timer); timer = setTimeout(load, 250); }, { immediate: true });
+    const ival = setInterval(load, 60000);
+    onBeforeUnmount(() => { clearInterval(ival); clearTimeout(timer); });
+    const when = (t) => { const d = new Date(t * 1000); return `${DAYS[d.getDay()]} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    const isPicked = (e, i) => picked.value && picked.value.row === i;
+    // the client calls panel's markers, and any the rules name that it doesn't (so they can be switched off)
+    const markers = computed(() => [...props.meta.markers, ...r.value.markers.filter((m) => !props.meta.markers.includes(m))]);
+    const switching = computed({ get: () => r.value.switch_after_min > 0, set: (v) => { r.value.switch_after_min = v ? 10 : 0; } });
+    return { r, has, flip, calOn, markerOn, markers, rows, picked, err, when, isPicked, switching, KIND_STYLE,
+      jumpTo: (e) => emit("jump", e.start - 5) };
+  },
+  template: `<div class="two-col">
+    <div class="stack" style="gap:16px">
+      <div class="section-title">What counts</div>
+      <div class="chips">
+        <span v-for="k in meta.call_types" :key="k" class="chip" :class="{off: !has(k)}" style="cursor:pointer; padding-right:11px" @click="flip(r.include, k)">{{ k }} calls</span>
+        <span class="chip" :class="{off: !has('other_calls')}" style="cursor:pointer; padding-right:11px" @click="flip(r.include, 'other_calls')"
+              :title="meta.other_call_types.length ? meta.other_call_types.join(', ') : 'Call types the calendar settings add later'">Other call types</span>
+        <span class="chip" :class="{off: !has('meetings')}" style="cursor:pointer; padding-right:11px" @click="flip(r.include, 'meetings')">Meetings</span></div>
+      <Field v-if="meta.calendars.length > 1" label="Calendars" hint="Events from a calendar that's off never count.">
+        <div class="stack" style="gap:6px"><ToggleRow v-for="c in meta.calendars" :key="c" :label="c" :modelValue="calOn(c)" @update:modelValue="flip(r.skip_calendars, c)"/></div></Field>
+      <Field label="Skip titles starting with" hint="Process, prep, follow-up and booking blocks by default (the emoji at the start of the title).">
+        <TagList :list="r.skip_prefixes" placeholder="e.g. ⚙ or Hold"/></Field>
+      <Field label="Skip titles containing" hint="Any case, anywhere in the title."><TagList :list="r.skip_words" placeholder="e.g. lunch"/></Field>
+      <Field label="Only titles containing" hint="When there are words here, an event must have one of them to count."><TagList :list="r.only_words" placeholder="e.g. Export"/></Field>
+      <Field label="Status markers that take a call off" hint="The client calls panel's markers: a call marked like this isn't shown and doesn't alert.">
+        <div class="chips"><span v-for="m in markers" :key="m" class="chip" :class="{off: !markerOn(m)}" style="cursor:pointer; padding-right:11px" @click="flip(r.markers, m)">{{ m }}</span></div></Field>
+      <div class="fields">
+        <Field label="Events marked free"><Seg v-model="r.free" :options="[{value:'skip', label:'Skip'}, {value:'count', label:'Count'}]"/></Field>
+        <Field label="Not accepted yet" hint="Unanswered or maybe"><Seg v-model="r.tentative" :options="[{value:'count', label:'Count'}, {value:'skip', label:'Skip'}]"/></Field>
+        <Field label="Video link"><ToggleRow label="Only events with one" v-model="r.video_only"/></Field>
+        <Field label="Shortest" hint="0: no limit"><Stepper v-model="r.min_minutes" :min="0" :max="600" :step="5" unit="min"/></Field>
+        <Field label="Longest" hint="0: no limit"><Stepper v-model="r.max_minutes" :min="0" :max="1440" :step="15" unit="min"/></Field>
+        <Field label="Starting from" hint="Empty: any time"><input class="input" type="time" v-model="r.from"></Field>
+        <Field label="Starting before" hint="Empty: any time"><input class="input" type="time" v-model="r.to"></Field>
+        <Field label="Look ahead"><Stepper v-model="r.lookahead_days" :min="1" :max="31" unit="days"/></Field>
+      </div>
+      <div class="section-title">How it shows</div>
+      <div class="fields">
+        <Field label="While it's on"><Seg v-model="switching" :options="[{value:false, label:'NOW until it ends'}, {value:true, label:'Next one after…'}]"/></Field>
+        <Field v-if="switching" label="Minutes in"><Stepper v-model="r.switch_after_min" :min="1" :max="240" unit="min"/></Field>
+        <Field label="Weekday"><Seg v-model="r.weekday" :options="[{value:'always', label:'TUE 14:00'}, {value:'not_today', label:'Not today'}, {value:'relative', label:'TODAY / TMRW'}]"/></Field>
+      </div>
+      <div class="section-title">Start alert</div>
+      <ToggleRow label="Flash and fill the free space when an event starts" v-model="r.alert.on"/>
+      <div class="fields" v-if="r.alert.on">
+        <Field label="From"><Stepper v-model="r.alert.before_s" :min="0" :max="600" :step="5" unit="s before"/></Field>
+        <Field label="Until"><Stepper v-model="r.alert.after_s" :min="0" :max="1800" :step="10" unit="s after"/></Field>
+        <Field label="Fast flashing" hint="20 times a second, then twice"><Stepper v-model="r.alert.burst_s" :min="0" :max="600" :step="5" unit="s"/></Field>
+      </div>
+      <div class="faint" style="font-size:12.5px">Events with a word from the calendar's "no alert" list still count but never flash.</div>
+    </div>
+    <div class="stack">
+      <div class="section-title">Coming up <span class="faint" style="text-transform:none; letter-spacing:0">(click one to preview its start)</span></div>
+      <div class="callout" v-if="err"><Icon name="TriangleAlert" :size="15"/>{{ err }}</div>
+      <div class="list" style="max-height: 640px; overflow:auto">
+        <div class="list-row" v-for="(e, i) in rows" :key="i + ':' + e.start + e.title" @click="jumpTo(e)" style="cursor:pointer"
+             :style="isPicked(e, i) ? {background: 'var(--accent-soft)'} : (e.counts ? {} : {opacity: .5})">
+          <span class="mono" style="width: 80px">{{ when(e.start) }}</span>
+          <span class="pill" :style="e.kind && KIND_STYLE[e.kind] ? {background: KIND_STYLE[e.kind], color: '#fff'} : {}">{{ e.kind || 'Meeting' }}</span>
+          <span class="ellipsis" style="flex:1; min-width:0">{{ e.title }}</span>
+          <span v-if="isPicked(e, i)" class="pill accent">{{ picked.mode === 'next' ? 'Showing' : picked.mode === 'now' ? 'On now' : 'Alert' }}</span>
+          <span v-else-if="e.counts" class="pill ok">Counts</span>
+          <span v-else class="faint" style="font-size:12px; text-align:right">{{ e.reason }}</span>
+        </div>
+        <div class="faint" v-if="!rows.length && !err" style="padding: 10px">Nothing in the calendar for the next {{ r.lookahead_days }} days.</div>
+      </div>
+    </div></div>`,
+};
+
+// The bar with the page's unsaved settings, drawn on the hub by the display's own code, at a chosen moment.
+const DraftPreview = {
+  props: { section: Object, at: Number },        // at: a timestamp to show, or null for now
+  setup(props) {
+    const src = ref("");
+    const err = ref("");
+    let timer, last, alive = true, busy = false;
+    const draw = async () => {
+      if (!alive || busy) return;
+      busy = true;
+      try {
+        const body = { section: props.section, scale: 3 };
+        if (props.at) body.time = props.at + (Date.now() / 1000 - started);
+        const r = await fetch("/api/status_bar/preview.png", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        if (r.ok) {
+          const url = URL.createObjectURL(await r.blob());
+          src.value = url;
+          if (last) URL.revokeObjectURL(last);
+          last = url; err.value = "";
+        } else { const d = await r.json().catch(() => ({})); err.value = d.detail || "Preview failed."; }
+      } catch { err.value = "Hub unreachable."; }
+      busy = false;
+    };
+    let started = Date.now() / 1000;
+    watch(() => props.at, () => { started = Date.now() / 1000; draw(); });
+    watch(() => JSON.stringify(props.section), () => draw(), { immediate: true });
+    const loop = () => { if (!alive) return; if (!document.hidden) draw(); timer = setTimeout(loop, document.hidden ? 2000 : 500); };
+    onMounted(loop);
+    onBeforeUnmount(() => { alive = false; clearTimeout(timer); if (last) URL.revokeObjectURL(last); });
+    return { src, err };
+  },
+  template: `<div class="led" style="padding:8px">
+    <img v-if="src && !err" :src="src" alt="The status bar with these settings" style="display:block; width:100%; image-rendering:pixelated">
+    <div v-else class="placeholder" style="aspect-ratio: 278 / 16; padding: 4px">{{ err || 'Drawing…' }}</div></div>`,
+};
 
 // The bottom strip of the wall's live mirror.
 const StripView = {
@@ -59,7 +217,7 @@ const StripView = {
 };
 
 export const StatusBar = {
-  components: { StripView },
+  components: { StripView, DraftPreview, RulesEditor },
   setup() {
     const meta = ref(null);
     // Save and Discard replace store.draft (and a save store.saved): fill the new copies in before they're drawn,
@@ -103,29 +261,52 @@ export const StatusBar = {
     };
     const removePast = () => { for (const d of past.value) delete sb.value.pickup_schedule[d]; };
 
-    return { meta, sb, upcoming, past, last, runsOutSoon, weekday, toggleBin, newDate, canAdd, addDate, addWeek, removePast,
+    const open = ref("next_meeting");
+    const at = ref(null);                       // the preview's moment (null: now)
+    const atLabel = ref("Now");
+    const jump = (t, label) => { at.value = t; atLabel.value = label; };
+    const jumpEvent = (t) => jump(t, new Date((t + 5) * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" }) + " start");
+    const eveningTime = () => { const d = new Date(); d.setHours(17, 30, 0, 0); if (d < new Date()) d.setDate(d.getDate() + 1); return d.getTime() / 1000; };
+    const morningTime = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); return d.getTime() / 1000; };
+    return { open, at, atLabel, jump, jumpEvent, eveningTime, morningTime, meta, sb, upcoming, past, last, runsOutSoon, weekday, toggleBin, newDate, canAdd, addDate, addWeek, removePast,
       BIN_STYLE, today, live: computed(() => store.display?.status) };
   },
   template: `<div class="page">
     <div class="page-head"><div class="grow"><h1>Status bar</h1><p>The strip between the clock and the date. Widgets sit side by side like a taskbar: taskbar widgets from the left, tray widgets from the right. Order is priority: when the bar is full, the ones lower down switch to a compact form first, then take turns in one slot, and any that still don't fit are left out. A widget with nothing to show takes no room.</p></div></div>
 
-    <div class="card"><div class="card-head"><span class="live">LIVE</span><h3>On the wall now</h3></div>
+    <div class="card sticky" style="z-index: 5"><div class="card-head"><span class="live">LIVE</span><h3>On the wall now</h3></div>
       <div class="card-body stack"><StripView/>
-        <div class="faint" style="font-size:12.5px">Try unsaved changes with "Preview on display" below; the strip shows them within a second.</div></div></div>
+        <template v-if="sb">
+        <div class="row"><b style="font-size:13px">With your changes</b><span class="pill accent">{{ atLabel }}</span><span class="spacer"></span>
+          <button class="btn sm" @click="jump(null, 'Now')">Now</button>
+          <button class="btn sm" @click="jump(eveningTime(), 'Evening 17:30')">This evening</button>
+          <button class="btn sm" @click="jump(morningTime(), 'Tomorrow 08:00')">Tomorrow morning</button></div>
+        <DraftPreview :section="sb" :at="at"/>
+        <div class="faint" style="font-size:12.5px">Drawn by the hub with the display's own code and today's data, before you save. Alert icons and the Pi's own health only show on the wall. Click an event under Next meeting to see its start.</div>
+        </template></div></div>
 
     <template v-if="sb">
     <div class="card"><div class="card-head"><Icon name="PanelBottom" :size="16"/><h3>Widgets</h3></div>
       <div class="list" v-sortable="{ list: sb.widgets, handle: '.handle' }">
-        <div class="list-row" v-for="w in sb.widgets" :key="w.type">
-          <span class="handle"><Icon name="GripVertical" :size="16"/></span>
-          <Toggle :modelValue="w.on !== false" @update:modelValue="v => w.on = v"/>
-          <div style="flex:1; min-width: 220px"><b>{{ meta.types[w.type]?.name || w.type }}</b>
-            <div class="faint" style="font-size:12.5px">{{ meta.types[w.type]?.about }}</div></div>
-          <select class="input" style="width: 170px" v-for="(o, k) in (meta.types[w.type]?.options || {})" :key="k"
-                  v-model="w[k]" :title="o.label"><option v-for="c in o.choices" :key="c[0]" :value="c[0]">{{ c[1] }}</option></select>
-          <span v-if="meta.types[w.type]?.fills" class="faint" style="font-size:12.5px; width: 140px; text-align:right">Fills the free room</span>
-          <Seg v-else :modelValue="w.place || 'taskbar'" @update:modelValue="v => w.place = v"
-               :options="[{value: 'taskbar', label: 'Taskbar'}, {value: 'tray', label: 'Tray'}]"/>
+        <div v-for="w in sb.widgets" :key="w.type" style="border-bottom: 1px solid var(--line)">
+          <div class="list-row" style="border:none">
+            <span class="handle"><Icon name="GripVertical" :size="16"/></span>
+            <Toggle :modelValue="w.on !== false" @update:modelValue="v => w.on = v"/>
+            <div style="flex:1; min-width: 220px; cursor:pointer" @click="open = open === w.type ? null : w.type"><b>{{ meta.types[w.type]?.name || w.type }}</b>
+              <div class="faint" style="font-size:12.5px">{{ meta.types[w.type]?.about }}</div></div>
+            <span v-if="meta.types[w.type]?.fills" class="faint" style="font-size:12.5px; width: 140px; text-align:right">Fills the free room</span>
+            <Seg v-else :modelValue="w.place || 'taskbar'" @update:modelValue="v => w.place = v"
+                 :options="[{value: 'taskbar', label: 'Taskbar'}, {value: 'tray', label: 'Tray'}]"/>
+            <button class="btn sm ghost" @click="open = open === w.type ? null : w.type">
+              <Icon :name="open === w.type ? 'ChevronUp' : 'SlidersHorizontal'" :size="14"/>{{ open === w.type ? 'Close' : 'Settings' }}</button>
+          </div>
+          <div v-if="open === w.type" class="card-body stack" style="padding-top: 4px; padding-left: 58px">
+            <div class="fields" v-if="Object.keys(meta.types[w.type]?.options || {}).length">
+              <Field v-for="(o, k) in meta.types[w.type].options" :key="k" :label="o.label">
+                <select class="input" v-model="w[k]"><option v-for="c in o.choices" :key="c[0]" :value="c[0]">{{ c[1] }}</option></select></Field></div>
+            <RulesEditor v-if="meta.types[w.type]?.rules" :w="w" :meta="meta" @jump="jumpEvent"/>
+            <div v-if="!Object.keys(meta.types[w.type]?.options || {}).length && !meta.types[w.type]?.rules" class="faint">Nothing else to set for this one.</div>
+          </div>
         </div>
       </div></div>
 
