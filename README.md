@@ -100,12 +100,13 @@ hot-reload on the wall, no restart needed.
 - **Tsunami**: 4 themes (North Pacific, BC zones, Bulletin, Hazard sign), 3 built-in samples.
 - **Wildfire**: 4 themes (Situation map, Incident card, Fire danger sign, Evacuation notice), 3 built-in samples.
 - **Japan EEW**: 12 themes (Kyoshin Monitor, JQuake style, TV broadcast, LED countdown, Departure board, Pachinko, Fever mode, Data terminal, 号外 extra edition, Seismograph lab, Arcade cabinet, Instrument panel).
-- **18 fetch jobs** on the hub, each a short-lived subprocess with a timeout:
+- **19 fetch jobs** on the hub, each a short-lived subprocess with a timeout:
   - `alerts`: Current ECCC alerts for the configured area → data/alerts.json
   - `bridges`: Bridges now: the latest DriveBC still from a camera on each Metro Vancouver bridge → data/bridges.json + tiles
   - `calendar`: Google Calendar events → data/calendar.json (v1 format, via the v1 CalendarService)
   - `drivebc`: Road incidents and closures in Metro Vancouver → data/drivebc.json (+ webcam stills)
   - `finance`: Stock + crypto quotes via yfinance — one fetch per process
+  - `indoor`: Indoor temperatures from Home Assistant → data/indoor.json, for the status bar's Rooms widget
   - `iss`: The International Space Station for webcam captions (a webcam whose location is Space) → data/iss.json
   - `maps`: Keep the radar archive current, then re-render tracks that are due
   - `naad`: The stored NAAD messages (hub/bc/naad_listener.py) → data/naad.json
@@ -130,8 +131,9 @@ the temperature, rain or snow on the way and today's high and low. **Sunset / su
 **second clock** Tokyo time (or another city), **Garbage day** the bin labels (or bin icons), from 5 pm the evening
 before with TMRW, **Alert icons** one icon per alert screen with something live (weather, Alert Ready, earthquake,
 tsunami, wildfire, DriveBC), **System health** only when something's wrong (no data from the hub, stale weather, the
-Pi short of power or hot), a **market clock** (off by default) the time to the bell, and **In progress** (off by
-default) what's on now with its title.
+Pi short of power or hot), a **market clock** (off by default) the time to the bell, **Rooms** (off by default)
+indoor temperatures from Home Assistant's thermostats, each room with its own label and icon and a flame while it's
+heating, one room at a time or all side by side, and **In progress** (off by default) what's on now with its title.
 List order is priority: when the bar is full, widgets go compact, then take turns in one slot. When nothing shows,
 the bar shows a message ("System Online"), twinkling stars with a pixel cat walking along, or nothing. The control panel's
 Status bar page turns widgets on and off, orders them, picks taskbar or tray and their options, and edits the
