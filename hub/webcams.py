@@ -7,8 +7,12 @@ and, when a crop needs more detail than that, a "hi" picture at the resolution t
 own (yt-dlp lists every resolution a YouTube stream has: 720p, 1080p, 4K...). A zoomed crop is never upscaled from a
 small picture: at the most, one source pixel per LED. Hi frames are never kept: each consumer (one wall zone, crop
 and colour, or a panel preview) gets its frame rendered from them as they're decoded (Feed.consumer), so a 4K stream
-costs no more memory than a 480p one. When the whole frame at the detail needed is over HI_BUDGET pixels, the hi
-picture is just the region the crops cover.
+costs no more memory than a 480p one. Each wall zone playing a feed (up to MAX_HI_OUTS) gets its own hi picture, cut
+and scaled to the zone by ffmpeg on its own pipe (plans), so per frame Python only sharpens a zone-sized picture: the
+hub has one Python core for every feed, and a feed whose frames it can't keep up with plays slower than real time on
+the wall until the Pi's buffer runs dry. When the whole frame at the detail needed is over HI_BUDGET pixels, the hi
+picture is just the region the crops cover. A run restarted for more detail carries on from the frame it stopped at
+(Feed._resume_point), so the restart doesn't show.
 
 Segments: a live YouTube feed doesn't hand ffmpeg a URL. Feed._feed_segments reads the HLS playlist and feeds each
 segment into ffmpeg's stdin as soon as it's listed, starting START_BACK_SEC behind the newest (YouTube keeps the last
@@ -62,6 +66,10 @@ DEFAULT_QUALITY_H = 1080     # a webcam with no quality of its own plays the str
 OVERSAMPLE = 1.5             # a crop gets this many source pixels per LED pixel when the stream has them (then
                              # scaled down: sharper than 1:1, which shows the encoder's blocks)
 HI_BUDGET = 1920 * 1088      # the hi picture is at most this many pixels (a 4K zoom gets just its region)
+MAX_HI_OUTS = 3              # zones a run cuts and scales in ffmpeg, each on its own pipe (plans): more than this share one
+                             # region scaled here. (One shared region for two zones, e.g. the left half at 224 px and the
+                             # right at 223, was most of the frame: 1080p RGB into Python 30 times a second and scaled
+                             # with PIL there, which starved every other feed of the hub's one Python core.)
 RAISE_GAP = 15.0             # a running feed restarts for more detail at most this often (a crop being zoomed)
 DRAFT_SETTLE = 1.5           # a preview's crop counts towards the detail needed once it's held still this long
 HW_DEVICE = "/dev/dri/renderD128"   # the N100's video engine (VAAPI): decodes 4K for almost nothing
@@ -734,6 +742,24 @@ def plan(src_w, src_h, wants, force=False) -> dict | None:
     return {"full_w": round(src_w * out_w / w), "x": x, "y": y, "w": w, "h": h, "out_w": out_w, "out_h": out_h}
 
 
+def plans(src_w, src_h, wants, force=False) -> list:
+    """The hi pictures a run makes for these consumers: with ``force`` (a feed's run) and up to MAX_HI_OUTS zones,
+    one "exact" picture per zone, cut from the stream's own pixels and scaled to the zone by ffmpeg, each on its own
+    pipe, so nothing is scaled here; else [plan()] (one region, each consumer scaled from it here). [] when the lo
+    picture is enough."""
+    if force and src_w > WORK_W * 1.1 and src_h >= 16:
+        cuts = []
+        for ow, oh, c in wants:
+            cut_ = (int(ow), int(oh), crop_box(src_w, src_h, ow, oh, c))
+            if cut_ not in cuts:
+                cuts.append(cut_)
+        if 1 < len(cuts) <= MAX_HI_OUTS and all(r - l >= ow and b - t >= oh for ow, oh, (l, t, r, b) in cuts):
+            return [{"full_w": src_w, "x": l, "y": t, "w": r - l, "h": b - t, "out_w": ow, "out_h": oh, "exact": True}
+                    for ow, oh, (l, t, r, b) in cuts]
+    p = plan(src_w, src_h, wants, force)
+    return [p] if p is not None else []
+
+
 def covers(p, src_w, src_h, want) -> bool:
     """Does hi plan p give this consumer [(out_w, out_h, crop)] what it needs: inside the region, enough detail?"""
     if p is None:
@@ -884,7 +910,10 @@ class Feed:
         self.native = None               # the stream's own resolution: {"w", "h", "fps", "vcodec"}
         self.source = None               # what's being decoded now: {"w", "h", "fps", "vcodec"}
         self.hi = None                   # the hi picture now (plan()), or None: the lo one is enough
-        self.hw = False                  # decoding on the video engine
+        self.extra = []                  # more exact hi pictures (plans()): one per other zone, each on its own pipe
+        self._resume = False             # the next run carries on where this one stopped (_kick: more detail, a
+        self._last_run = None            # higher rate): the last run's notes (_decode, _feed_segments)
+        self.hw = False                 # decoding on the video engine
         self._run_t = 0.0                # when the current ffmpeg started
         self._run_hi = False             # the current ffmpeg gives a hi picture (its reader renders the consumers)
         self._hi_broken = False          # a run with a hi picture wouldn't open: this feed sticks to lo
@@ -938,10 +967,32 @@ class Feed:
         self._kick()
 
     def _kick(self):
+        """Run again now (more detail, a higher rate), carrying on from the last frame decoded (_resume_point)."""
         proc = self._proc
         if proc is not None and proc.poll() is None:
-            self._restart = True
+            self._restart = self._resume = True
             proc.kill()
+
+    def _resume_point(self, prev):
+        """Where a run started by _kick carries on: (segment to feed first, frames of it to drop), from the last run's
+        notes ``prev`` ({"base", "fps", "fed": [(seq, start s, duration s)]}). Killing ffmpeg loses what it had read but
+        not yet put out (the rest of the segment in flight, up to 5 s): the next run starting on the segment after it
+        skipped that much video, a jump the wall showed ~17 times an hour. So the new run feeds the segment in flight
+        again and drops the frames of it already shown: frame k of a run is k / fps seconds after its first segment's
+        start (the fps filter puts out frames on that grid), and segments follow on by their durations. None: start
+        as usual."""
+        fed = (prev or {}).get("fed") or []
+        fps = (prev or {}).get("fps") or 0
+        done = self.dseq - (prev or {}).get("base", self.dseq)
+        if not fed or fps <= 0 or done <= 0:
+            return None
+        t = done / fps
+        for seq, start, dur in reversed(fed):
+            if start <= t + 1e-6:
+                if t > start + dur + 1.0:                 # past the last segment fed (not expected): start as usual
+                    return None
+                return seq, max(0, round((t - start) * max(1, self.fps)))
+        return None
 
     # consumers (hub/app.py: the wall's stream, the panel's preview) ------------------------------------------
     def consumer(self, w, h, crop=None, colour=None, key=None, draft=False):
@@ -1041,10 +1092,11 @@ class Feed:
             out += [c.want() for c in self.consumers.values() if c.settled()]
         return out
 
-    def _render_consumers(self, frame, dseq, hi=None, run=None):
+    def _render_consumers(self, frame, dseq, hi=None, run=None, others=()):
         """Every consumer's frame for decoded frame dseq: from the hi picture when it covers the consumer, else
         from lo (``frame``; None: lo hasn't come, so only the ones hi covers). ``run``: (plan, source) of the
-        ffmpeg run hi came from (a new run may have started meanwhile)."""
+        ffmpeg run hi came from (a new run may have started meanwhile). ``others``: the run's other hi pictures
+        (plans), whose own readers make the consumers they cover."""
         now = time.time()
         if now - getattr(self, "_expired_t", 0.0) >= 1.0:       # (a warm that isn't asked again lapses)
             self._expired_t = now
@@ -1058,6 +1110,8 @@ class Feed:
             try:
                 if hi is not None and covers(p, src.get("w", 0), src.get("h", 0), (w, h, crop)):
                     out = render_region(hi, p, src["w"], src["h"], w, h, crop, colour)
+                elif any(covers(q, src.get("w", 0), src.get("h", 0), (w, h, crop)) for q in others):
+                    continue
                 elif frame is not None:
                     out = render(frame, w, h, crop, colour)
                 else:
@@ -1112,7 +1166,8 @@ class Feed:
                 "buffered_sec": round(len(self._buf) / max(1, self.fps), 1), "underflows": self.underflows,
                 "still": self.kind in STILLS,
                 "image_age_sec": round(time.time() - self.image_t) if self.image_t else None,
-                "native": self.native, "source": self.source, "hi": self.hi, "hw": self.hw, "gpu": self.gpu,
+                "native": self.native, "source": self.source, "hi": self.hi, "extra": getattr(self, "extra", []),
+                "hw": self.hw, "gpu": self.gpu,
                 "consumers": len(self.consumers),
                 "formats": [{k: f[k] for k in ("w", "h", "fps", "vcodec")} for f in self.formats]}
 
@@ -1147,7 +1202,8 @@ class Feed:
         src = self.source or {}
         live = self.live_wants()
         force = True                                         # the wall is always cut from the stream's own pixels
-        self.hi = plan(src.get("w", 0), src.get("h", 0), live, force) if src and live and not self._hi_broken             else None
+        ps = plans(src.get("w", 0), src.get("h", 0), live, force) if src and live and not self._hi_broken else []
+        self.hi, self.extra = (ps[0] if ps else None), ps[1:]
         return media, title
 
     def _wants_more(self) -> bool:
@@ -1165,13 +1221,14 @@ class Feed:
             if fmt and (fmt["w"] > src["w"] or (quality != "auto" and fmt["w"] != src["w"])):
                 return True                                   # (a quality chosen lower, or the default: down to it too)
         force = True
-        live = self.live_wants()                              # the hi picture: for the zones playing now
+        live = self.live_wants()                              # the hi pictures: for the zones playing now
+        have = [p for p in [self.hi, *getattr(self, "extra", [])] if p is not None]
         lacking = [w for w in live if (force or need_of(src["w"], src["h"], *w) > WORK_W * 1.1)
-                   and not covers(self.hi, src["w"], src["h"], w)]
+                   and not any(covers(p, src["w"], src["h"], w) for p in have)]
         if not lacking:
             return False
-        better = plan(src["w"], src["h"], live, force)
-        return better is not None and better != self.hi
+        better = plans(src["w"], src["h"], live, force)
+        return bool(better) and better != have
 
     def _run(self):
         if self.kind in STILLS:
@@ -1301,40 +1358,49 @@ class Feed:
         args += ["-i", media]
         return self._filters(args, hi_fd, gpu)
 
+    def _outs(self, hi_fd):
+        """[(plan, fd)]: the run's hi pictures (self.hi, then self.extra) and the pipe each goes out on."""
+        fds = [] if hi_fd is None else list(hi_fd) if isinstance(hi_fd, (list, tuple)) else [hi_fd]
+        ps = [p for p in [self.hi, *getattr(self, "extra", [])] if p is not None]
+        return list(zip(ps, fds))
+
+    @staticmethod
+    def _graph(args, head, lo, his):
+        """ffmpeg's outputs: ``lo`` on pipe:1 and each of ``his`` [(filters, fd)] on its own pipe, all split from one
+        decoded frame after ``head``."""
+        if not his:
+            return args + ["-an", "-sn", "-dn", "-vf", f"{head},{lo}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+        names = ["b"] + [f"b{i}" for i in range(1, len(his))]
+        outs = ["hi"] + [f"hi{i}" for i in range(1, len(his))]
+        graph = f"[0:v:0]{head},split={len(his) + 1}[a]" + "".join(f"[{n}]" for n in names) + f";[a]{lo}[lo]"
+        graph += "".join(f";[{n}]{f}[{o}]" for n, o, (f, _) in zip(names, outs, his))
+        args = args + ["-filter_complex", graph, "-map", "[lo]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+        for o, (_, fd) in zip(outs, his):
+            args += ["-map", f"[{o}]", "-f", "rawvideo", "-pix_fmt", "rgb24", f"pipe:{fd}"]
+        return args
+
     def _gpu_filters(self, args, hi_fd):
         """The filters of a run that scales on the video engine: each frame is mapped to Vulkan once, and the lo
-        picture (pipe:1) and the hi one (plan, hi_fd) are each cut and scaled from it there (gpu_filter)."""
-        src = self.source
+        picture (pipe:1) and each hi one (plans, hi_fd) are cut and scaled from it there (gpu_filter)."""
         head = f"fps={self.fps},hwmap=derive_device=vulkan"
         # (the whole frame whatever its size, like the CPU chain's scale=640:-2: the lookup's size isn't trusted here)
         lo = gpu_filter(WORK_W, f"trunc(ih*{WORK_W}/iw/2+0.5)*2")
-        p = self.hi
-        if p is None or hi_fd is None:
-            return args + ["-an", "-sn", "-dn", "-vf", f"{head},{lo}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
-        hi = gpu_filter(p["out_w"], p["out_h"], (p["x"], p["y"], p["w"], p["h"]))
-        graph = f"[0:v:0]{head},split=2[a][b];[a]{lo}[lo];[b]{hi}[hi]"
-        return args + ["-filter_complex", graph,
-                       "-map", "[lo]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
-                       "-map", "[hi]", "-f", "rawvideo", "-pix_fmt", "rgb24", f"pipe:{hi_fd}"]
+        his = [(gpu_filter(p["out_w"], p["out_h"], (p["x"], p["y"], p["w"], p["h"])), fd) for p, fd in self._outs(hi_fd)]
+        return self._graph(args, head, lo, his)
 
     def _filters(self, args, hi_fd, gpu=False):
-        """The filters after the input: the lo picture on pipe:1, and the hi one (plan) on hi_fd. On the CPU
-        (swscale), or with ``gpu`` on the video engine."""
+        """The filters after the input: the lo picture on pipe:1, and each hi one (plans) on its own pipe (hi_fd: one
+        or a list). On the CPU (swscale), or with ``gpu`` on the video engine."""
         if gpu:
             return self._gpu_filters(args, hi_fd)
         lo = f"scale={WORK_W}:-2:{SWS},format=rgb24"
-        p = self.hi
-        if p is None or hi_fd is None:
-            return args + ["-an", "-sn", "-dn", "-vf", f"fps={self.fps},{lo}",
-                           "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
-        crop = "" if (p["x"], p["y"], p["w"], p["h"]) == (0, 0, self.source["w"], self.source["h"]) else \
-            cut(p["x"], p["y"], p["w"], p["h"])
-        # (always through scale, at the same size too: it is what turns the stream's YUV into RGB, with SWS)
-        scale = f"scale={p['out_w']}:{p['out_h']}:{SWS},format=rgb24"
-        graph = f"[0:v:0]fps={self.fps},split=2[a][b];[a]{lo}[lo];[b]{crop}{scale}[hi]"
-        return args + ["-filter_complex", graph,
-                       "-map", "[lo]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
-                       "-map", "[hi]", "-f", "rawvideo", "-pix_fmt", "rgb24", f"pipe:{hi_fd}"]
+        his = []
+        for p, fd in self._outs(hi_fd):
+            crop = "" if (p["x"], p["y"], p["w"], p["h"]) == (0, 0, self.source["w"], self.source["h"]) else \
+                cut(p["x"], p["y"], p["w"], p["h"])
+            # (always through scale, at the same size too: it is what turns the stream's YUV into RGB, with SWS)
+            his.append((f"{crop}scale={p['out_w']}:{p['out_h']}:{SWS},format=rgb24", fd))
+        return self._graph(args, f"fps={self.fps}", lo, his)
 
     def _dash_args(self, args, hi_fd, gpu=False):
         """A DASH (4K) run: WebM segments on stdin. With ``gpu`` the video engine decodes, cuts and scales all the
@@ -1364,15 +1430,8 @@ class Feed:
             trim = "" if (x0, y0, x1 - x0, y1 - y0) == (x, y, w, h) else                 cut(x - x0, y - y0, w, h)
             return pre + tail.format(trim)
         lo = gpu(0, 0, src["w"], src["h"], WORK_W, max(2, round(WORK_W * src["h"] / src["w"] / 2) * 2), keep=2)
-        p = self.hi
-        if p is None or hi_fd is None:
-            return args + ["-an", "-sn", "-dn", "-vf", f"fps={self.fps},{lo}",
-                           "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
-        hi = gpu(p["x"], p["y"], p["w"], p["h"], p["out_w"], p["out_h"])
-        graph = f"[0:v:0]fps={self.fps},split=2[a][b];[a]{lo}[lo];[b]{hi}[hi]"
-        return args + ["-filter_complex", graph,
-                       "-map", "[lo]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
-                       "-map", "[hi]", "-f", "rawvideo", "-pix_fmt", "rgb24", f"pipe:{hi_fd}"]
+        his = [(gpu(p["x"], p["y"], p["w"], p["h"], p["out_w"], p["out_h"]), fd) for p, fd in self._outs(hi_fd)]
+        return self._graph(args, f"fps={self.fps}", lo, his)
 
     def _feed_segments(self, proc, run):
         """A run's input: the stream's segments in order into ffmpeg's stdin (each is a whole MPEG-TS or WebM file,
@@ -1385,6 +1444,8 @@ class Feed:
         seg, sink = self._seg, proc.stdin
         idx = {}                              # seq -> Seg (from the playlist)
         polled, prev = 0.0, None
+        fed = run.setdefault("fed", [])       # (seq, start s, duration s) of each segment fed, for _resume_point
+        t = 0.0                               # this run's timeline: where the next segment starts
         try:
             while proc.poll() is None:
                 now = time.time()
@@ -1411,6 +1472,7 @@ class Feed:
                             return
                     if n is None or (n not in idx and n < segs[0].seq):
                         self._next_seq = start_seq(segs)
+                        run["skip"] = 0                           # (not where a resumed run meant to carry on)
                     for k in [k for k in idx if k < (self._next_seq or 0) - 2]:
                         del idx[k]
                     continue
@@ -1424,11 +1486,14 @@ class Feed:
                 except urllib.error.HTTPError as e:
                     if e.code == 404:                             # gone (or never made): on to the next; ffmpeg's
                         self._next_seq, prev = n + 1, s           # fps filter holds the picture over the gap
+                        t += s.dur
                         continue
                     if e.code == 403:                             # the URL expired: look the stream up again
                         self._expired = self._restart = True
                         return
                     raise
+                fed.append((n, t, s.dur))                         # (before: a run stopped while it's being read
+                t += s.dur                                        # may have put out some of it already)
                 try:
                     write_all(sink, data)
                 except (BrokenPipeError, ValueError):             # ffmpeg ended (or was stopped)
@@ -1455,25 +1520,24 @@ class Feed:
         # YouTube (H.264, VP9, AV1: all decoded on the video engine, sizes known): scaled there too
         gpu = bool(hw and GPU_SCALE and not self._gpu_broken and self.kind == "youtube"
                    and (self.source or {}).get("w") and (self.source or {}).get("h"))
-        hi_r = hi_w = None
-        if self.hi is not None:
-            hi_r, hi_w = os.pipe()
-        args = self._args(media, hi_w, hw, piped, gpu)
+        outs = [p for p in [self.hi, *getattr(self, "extra", [])] if p is not None] if self.hi is not None else []
+        pipes = [os.pipe() for _ in outs]                # one per hi picture: (read end here, write end for ffmpeg)
+        hi_rs, hi_ws = [r for r, _ in pipes], [w for _, w in pipes]
+        args = self._args(media, hi_ws or None, hw, piped, gpu)
         try:
             proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
-                                    stdin=subprocess.PIPE if piped else None,
-                                    pass_fds=(hi_w,) if hi_w is not None else ())
+                                    stdin=subprocess.PIPE if piped else None, pass_fds=tuple(hi_ws))
         except BaseException as e:
-            if hi_r is not None:
-                os.close(hi_r)
+            for r in hi_rs:
+                os.close(r)
             if isinstance(e, FileNotFoundError):
                 raise SourceError("ffmpeg is not installed on the hub")
             raise
         finally:
-            if hi_w is not None:
-                os.close(hi_w)                           # the child has its own copy
+            for w in hi_ws:
+                os.close(w)                              # the child has its own copy
         self._proc, self.hw, self.gpu = proc, hw, gpu
-        self._run_hi = hi_r is not None
+        self._run_hi = bool(hi_rs)
         self._run_t = time.time()
         self._new_run = True                       # the pacer restarts its clock (the fps may have changed)
         with self._buf_lock:
@@ -1482,14 +1546,23 @@ class Feed:
         threading.Thread(target=self._stderr, args=(proc, size_box, tail, src_box, gpu_errs), daemon=True).start()
         threading.Thread(target=self._watchdog, args=(proc,), daemon=True).start()
         got = False
-        base = self.dseq                           # this run's frame n is dseq base + n, in both pictures
-        run = {}                                   # this run's segment feeder's notes (DASH numbering checked)
+        base = self.dseq                           # this run's frame n is dseq base + n, in every picture
+        # this run's notes: the segment feeder's (DASH numbering checked, the segments fed), and the frames to drop at
+        # its start (a run carrying on from the last one: _resume_point)
+        run = {"base": base, "fps": self.fps, "skip": 0}
+        prev, resume = self._last_run, self._resume
+        self._resume = False
+        if piped and resume:
+            at = self._resume_point(prev)
+            if at is not None:
+                self._next_seq, run["skip"] = at
+        self._last_run = run
         if piped:
             threading.Thread(target=self._feed_segments, args=(proc, run), daemon=True,
                              name="webcam-segments").start()
         try:
             t0 = time.time()
-            while 0 not in size_box or (hi_r is not None and 1 not in size_box):   # sizes: in ffmpeg's banner
+            while 0 not in size_box or any(i + 1 not in size_box for i in range(len(hi_rs))):   # in ffmpeg's banner
                 if proc.poll() is not None or time.time() - t0 > 45:
                     msg = (tail[-1] if tail else "ffmpeg could not open the stream")[:300]
                     if self._restart:                      # stopped on purpose (more frames or detail wanted;
@@ -1522,7 +1595,7 @@ class Feed:
                         _hw["failed"] = True               # the video engine won't open: decode in software
                         print(f"[webcams] no hardware decoding ({msg[:120]}); software from now on", flush=True)
                         self._restart = True
-                    elif hi_r is not None or self._run_hi:  # the two-picture run didn't open: lo only next time
+                    elif hi_rs or self._run_hi:            # the two-picture run didn't open: lo only next time
                         self._hi_broken = True
                         self._restart = True
                     self.error = msg
@@ -1544,13 +1617,15 @@ class Feed:
                                              "vcodec": codec}
             w, h = size_box[0]
             self.size = [w, h]
-            if hi_r is not None:
-                hw_, hh = size_box[1]
-                threading.Thread(target=self._read_hi, args=(proc, hi_r, hw_, hh, base), daemon=True,
+            for i, (p, r) in enumerate(zip(outs, hi_rs)):
+                hw_, hh = size_box[i + 1]
+                others = [q for q in outs if q is not p]
+                threading.Thread(target=self._read_hi, args=(proc, r, hw_, hh, base),
+                                 kwargs={"plan": p, "others": others, "lo": i == 0, "run": run}, daemon=True,
                                  name="webcam-hi").start()
-                hi_r = None                            # the hi reader closes it
+            hi_rs = []                                 # each hi reader closes its own
             n = w * h * 3
-            k = 0
+            k = dropped = 0
             while True:
                 frame = np.empty((h, w, 3), np.uint8).view(Frame)   # read straight into the frame: no copies
                 view = memoryview(frame.view(np.ndarray)).cast("B")
@@ -1566,6 +1641,9 @@ class Feed:
                                   f"{self.url[:80]}", flush=True)
                         return got
                     got_n += r
+                if dropped < run["skip"]:                 # already shown by the run this one carries on from
+                    dropped += 1
+                    continue
                 k += 1
                 frame.dseq = base + k
                 frame.flags.writeable = False             # shared by every reader once published
@@ -1592,20 +1670,22 @@ class Feed:
                 if not got:
                     got, self.error = True, ""
         finally:
-            if hi_r is not None:
-                os.close(hi_r)
+            for r in hi_rs:
+                os.close(r)
             if proc.poll() is None:
                 proc.kill()
             proc.wait()
 
-    def _read_hi(self, proc, fd, w, h, base):
-        """The hi picture's reader: every consumer's frame rendered from it as it's decoded. One buffer, reused:
-        hi frames are never kept."""
-        run = (self.hi, self.source)
+    def _read_hi(self, proc, fd, w, h, base, plan=None, others=(), lo=True, run=None):
+        """A hi picture's reader: the consumers it covers rendered from it as it's decoded (``lo``: the run's first
+        hi picture, which also renders, from lo, the consumers no hi picture of the run covers; ``others``: the run's
+        other hi pictures). One buffer, reused: hi frames are never kept. ``run``: the run's notes (frames to drop at
+        its start, as the lo reader does)."""
+        where = (plan or self.hi, self.source)
         n = w * h * 3
         buf = np.empty((h, w, 3), np.uint8)
         view = memoryview(buf).cast("B")
-        k = 0
+        k = dropped = 0
         try:
             with os.fdopen(fd, "rb", buffering=0) as f:
                 while True:
@@ -1615,8 +1695,12 @@ class Feed:
                         if not r:
                             return
                         got += r
+                    if run is not None and dropped < run.get("skip", 0):
+                        dropped += 1
+                        continue
                     k += 1
-                    self._render_consumers(self._lo_twin(base + k), base + k, hi=buf, run=run)
+                    self._render_consumers(self._lo_twin(base + k) if lo else None, base + k, hi=buf, run=where,
+                                           others=others)
         except Exception as e:
             self.error = f"hi: {type(e).__name__}: {e}"[:300]
 
