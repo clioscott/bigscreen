@@ -75,6 +75,11 @@ def test_automatic_labels_and_icons(name, entity, label, icon):
     assert rooms.auto_icon(name, entity) == icon
 
 
+def test_a_room_can_use_the_townhouse():
+    section = {"widgets": [{"type": "rooms", "rooms": [{"id": "climate.office_thermostat", "icon": "townhouse"}]}]}
+    assert sb.problems(section) == []
+
+
 def test_icons_fit_the_bar():
     for name, art in rooms.ROOM_ICONS.items():
         assert len(art) <= 7 and len({len(r) for r in art}) == 1 and len(art[0]) <= 9, name

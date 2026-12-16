@@ -54,6 +54,13 @@ ROOM_ICONS = {
               ".#.....#.",
               ".#..#..#.",
               ".#######."),
+    "townhouse": ("#####....",     # a two-unit townhouse: the upper floor over a recessed porch, the next unit
+                  "######...",     # stepped back with a lower roof
+                  "#...#####",
+                  "#####...#",
+                  "##..#####",
+                  "##..##..#",
+                  "#########"),
     "door": ("######",
              "#....#",
              "#....#",
