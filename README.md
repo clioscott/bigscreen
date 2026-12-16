@@ -140,7 +140,8 @@ Status bar page turns widgets on and off, orders them, picks taskbar or tray and
 garbage-day schedule, with the wall's strip shown live above and a preview of unsaved changes (now, this evening,
 tomorrow morning, or any coming event's start). Next meeting's rules say what counts: call types and meetings,
 calendars, title prefixes and words, status markers, free and unanswered events, video links, length, time of day,
-how far ahead, when to move on to the next one, the weekday label and the start alert's timing; beside them, the
+how far ahead, when to move on to the next one, the weekday label, which label it shows (auto, full EXPORT, short
+EXP or the icon) and the start alert's timing; beside them, the
 coming events with whether each counts and why not. The Look card sets the bar's font and small font (approved
 fonts that fit the 14-px strip, centred from their metrics), text, dim, background and separator colours, the space
 between widgets and the shared slot's timing; each widget can have its own fonts and colours. Next meeting's

@@ -1010,6 +1010,25 @@ def test_labels_drop_to_icon_then_short(make):
     assert len(w.forms(ctx(TUE))) == 3
 
 
+@pytest.mark.parametrize("form, icon, want", [
+    ("full", "export", [("", "EXPORT"), ("", "EXP"), ("export", "")]),
+    ("short", "export", [("", "EXP"), ("export", "")]),
+    ("icon", "export", [("export", "")]),
+    ("icon", "", [("", "EXP")]),                         # no icon on the kind: the short text
+    ("full", "", [("", "EXPORT"), ("", "EXP")]),
+])
+def test_label_setting_picks_the_form(make, form, icon, want):
+    from display.modules.status_widgets import NextMeetingWidget
+    r = make(kinds_section([{"id": "Export", "icon": icon}], rules={"label": form}), [EXPORT])
+    w = next(x for _, x in r.widgets if isinstance(x, NextMeetingWidget))
+    assert [(v[1], v[2]) for v in w._variants(("Export", "Export"))] == want
+
+
+def test_label_setting_is_checked():
+    assert meetings.rules({"rules": {"label": "huge"}})["label"] == "auto"
+    assert meetings.problems({"label": "huge"}) and not meetings.problems({"label": "icon"})
+
+
 def test_icon_only_plain_and_swatch(make):
     from display.modules.status_widgets import NextMeetingWidget
     r = make(kinds_section([{"id": "Export", "icon": "export", "label": "", "short": "", "look": "plain", "color": "#00ff00"},

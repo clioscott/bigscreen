@@ -149,15 +149,24 @@ class NextMeetingWidget:
     # -- the label: a kind's text and icon, as a chip or plain -----------------
     def _variants(self, kind):
         """The kind's label from widest to narrowest: [(k, icon name, text, width)]. ``kind``: (kind id, call
-        type) from ``counted``. Text and icon, then the icon and the short text, then the icon (or short text)
-        alone; with nothing at all, a small swatch of the kind's colour."""
+        type) from ``counted``. ``label: auto``: text and icon, then the icon and the short text, then the icon (or
+        short text) alone. ``full`` / ``short`` / ``icon``: just that (the short text for a kind with no icon), then
+        narrower forms only when there isn't room. With nothing at all, a small swatch of the kind's colour."""
         v = self._labels.get(kind)
         if v is None:
             kid, ctype = kind if isinstance(kind, tuple) else (None, kind)
             k = next((x for x in self.kinds if x["id"] == kid), None) or meeting_kinds.classify("", ctype, self.kinds)
             label, short = meeting_kinds.texts(k, ctype)
             icon = k["icon"]
-            cands = [(icon, label), (icon, short), (icon, "")] if icon else [("", label), ("", short)]
+            form = self.rules["label"]
+            if form == "full":
+                cands = [("", label or short), ("", short), (icon, "")]
+            elif form == "short":
+                cands = [("", short or label), (icon, "")]
+            elif form == "icon":
+                cands = [(icon, "")] if icon else [("", short or label)]
+            else:
+                cands = [(icon, label), (icon, short), (icon, "")] if icon else [("", label), ("", short)]
             v, seen = [], set()
             for ic, tx in cands:
                 if (ic or tx) and (ic, tx) not in seen:
@@ -165,6 +174,8 @@ class NextMeetingWidget:
                     v.append((k, ic, tx, self._label_w(k, ic, tx)))
             if not v:
                 v = [(k, "", "", 6)]
+            if form != "auto":              # the chosen form, and narrower ones only when the bar is short of room
+                v = v[:1] + [x for x in v[1:] if x[3] < v[0][3]]
             v.sort(key=lambda x: -x[3])
             self._labels[kind] = v
         return v
