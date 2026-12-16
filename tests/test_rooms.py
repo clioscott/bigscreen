@@ -195,3 +195,21 @@ def test_preview_and_meta(monkeypatch, tmp_path):
     from PIL import Image
     img = np.asarray(Image.open(BytesIO(resp.body)).convert("RGB"))
     assert width_of(img) > 60                                        # three rooms drawn
+
+
+def test_an_empty_room_list_shows_nothing():
+    assert width_of(draw(bar({"rooms": []}))) == 0
+
+
+def test_in_the_shared_slot_every_room_gets_a_turn():
+    from display.modules.status import StatusBarRenderer
+    cfg = Config({"fonts": FONTS, "colors": COLORS, "modules": {"status_bar": {"widgets": [
+        {"type": "clock", "place": "tray"}, {"type": "rooms", "show": "cycle"}], "idle": {"look": "blank"}}}})
+    r = StatusBarRenderer(cfg, Loader({"indoor": indoor_data(NOW)}))
+    w = next(w for _, w in r.widgets if w.__class__.__name__ == "RoomsWidget")
+    seen = []
+    real = w._draw_room
+    w._draw_room = lambda canvas, x, y, room, form: (seen.append(room["label"]), real(canvas, x, y, room, form))
+    for k in range(12):                                              # mid-period, no slide: one widget a frame
+        r.render(Canvas(50, 14), 0, 0, 50, 14, now=NOW + k * 6 + 2)
+    assert set(seen) == {"KITCHEN", "OFFICE", "GARAGE"}

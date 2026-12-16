@@ -5,8 +5,8 @@ Icons are 1-px art, at most 7 rows and 9 columns, drawn in the bar's dim colour 
 lit. The control panel's icon picker draws them from these rows.
 
 A widget's ``rooms``: ``[{"id": "climate.office_thermostat", "label": "OFFICE", "icon": "desk"}, ...]``, in the
-order they show. A missing label or icon is worked out from the room's name; an empty one means none. An empty or
-missing list: every room Home Assistant reports, labelled and given icons from their names."""
+order they show. A missing label or icon is worked out from the room's name; an empty one means none. No list: every
+room Home Assistant reports, labelled and given icons from their names; an empty list: no rooms."""
 
 from __future__ import annotations
 

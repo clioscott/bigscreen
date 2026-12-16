@@ -208,14 +208,14 @@ const KindsEditor = {
 
 
 // Rooms: which of Home Assistant's rooms show, in what order, with what label and icon. No list saved yet: every
-// room shows with the label and icon its name suggests; the first change saves the whole list.
+// room shows with the label and icon its name suggests; the first change saves the whole list (an empty one: none).
 const RoomsEditor = {
   components: { IconPick, PixIcon },
   props: { w: Object, meta: Object },
   setup(props) {
     const known = computed(() => props.meta.rooms || []);
     const byId = computed(() => Object.fromEntries(known.value.map((r) => [r.id, r])));
-    const picked = computed(() => Array.isArray(props.w.rooms) && props.w.rooms.length > 0);
+    const picked = computed(() => Array.isArray(props.w.rooms));
     // the list the display uses: the saved one, or every room with its automatic label and icon
     const own = () => {
       if (!picked.value) props.w.rooms = known.value.map((r) => ({ id: r.id, label: r.auto_label, icon: r.auto_icon }));

@@ -232,6 +232,8 @@ class StatusBarRenderer(ModuleRenderer):
         if self._scratch is None or self._scratch.width != width or self._scratch.height != height:
             self._scratch = Canvas(width, height)
         self._animating = any(getattr(it["w"], "is_animating", False) for it in items) or len(slot) > 1
+        for it in items:
+            it["w"].slot_turn = None            # set by _draw_slot for the widgets taking turns there
 
         if not items:
             if self.idle_stars is not None:
@@ -300,6 +302,9 @@ class StatusBarRenderer(ModuleRenderer):
         cyc = ctx.now / dwell
         i = int(cyc) % n
         phase = (cyc % 1) * dwell
+        # which of its turns each widget is on (a widget with turns of its own, Rooms, moves on once per turn)
+        order[i]["w"].slot_turn = int(cyc) // n
+        order[(i + 1) % n]["w"].slot_turn = (int(cyc) + 1) // n
         if slide > 0 and phase > dwell - slide:
             off = round(bw * (phase - (dwell - slide)) / slide)
             self._draw_clipped(canvas, [(order[i], bx - off), (order[(i + 1) % n], bx + bw - off)], bx, y, bw, h, ctx, x0)

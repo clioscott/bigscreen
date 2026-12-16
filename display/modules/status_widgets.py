@@ -952,11 +952,13 @@ class RoomsWidget:
         self.fs = bar.fontset(spec)
         self.col = bar.colours(spec)
         self.cycle = spec.get("show", "cycle") != "all"
+        self.slot_turn = None              # in the bar's shared slot: which turn there (one room per turn)
         self.decimals = spec.get("decimals", "one") != "none"
         self.flame = spec.get("heating", "flame") != "off"
         chosen = spec.get("rooms")
+        # None: every room Home Assistant reports; a list (even an empty one): those rooms
         self.chosen = [r for r in chosen if isinstance(r, dict) and isinstance(r.get("id"), str)] \
-            if isinstance(chosen, list) else []
+            if isinstance(chosen, list) else None
         self._raw = None
         self._at = -100.0
         self.rooms = []                    # [{"icon": mask | None, "label", "full", "short", "heating", "w": [full, compact]}]
@@ -989,7 +991,7 @@ class RoomsWidget:
             return self.rooms
         have = {r["id"]: r for r in raw.get("rooms") or []
                 if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("temp"), (int, float))}
-        picks = [(have[s["id"]], s) for s in self.chosen if s["id"] in have] if self.chosen else \
+        picks = [(have[s["id"]], s) for s in self.chosen if s["id"] in have] if self.chosen is not None else \
             [(r, {}) for r in have.values()]
         self.rooms = [self._room(d, s) for d, s in picks]
         return self.rooms
@@ -1033,6 +1035,9 @@ class RoomsWidget:
                 cx += r["w"][form] + ROOM_GAP
             return
         n = len(rooms)
+        if self.slot_turn is not None:             # taking turns with other widgets: the slot slides, one room a turn
+            self._draw_room(canvas, x, y, rooms[self.slot_turn % n], form)
+            return
         dwell, slide = self.bar.dwell, self.bar.slide
         i = int(ctx.now // dwell) % n
         phase = ctx.now % dwell
