@@ -271,11 +271,11 @@ const RoomsEditor = {
         <template v-if="row.on">
           <Field label="Label" hint="Empty: icon only"><input class="input mono" style="width:100px" :value="row.r.label" :maxlength="meta.room_label_max" @input="set(row, 'label', $event.target.value)"></Field>
           <Field label="Icon"><IconPick :modelValue="row.r.icon" @update:modelValue="v => set(row, 'icon', v)" :icons="meta.room_icons"/></Field>
-          <Field label="Outline" hint="1 px round the temperature">
+          <Field label="Outline" hint="1 px round the temperature: a dark colour keeps the digits readable">
             <div class="row nowrap" style="gap:6px">
               <template v-if="row.r.outline"><ColorPick :modelValue="row.r.outline" @update:modelValue="v => set(row, 'outline', v)"/>
                 <button class="btn sm ghost icon-only" title="No outline" @click="set(row, 'outline', '')"><Icon name="X" :size="13"/></button></template>
-              <button v-else class="btn sm" @click="set(row, 'outline', '#ff7a1a')">Add</button></div></Field>
+              <button v-else class="btn sm" @click="set(row, 'outline', '#123a80')">Add</button></div></Field>
           <span class="spacer"></span>
           <div class="row nowrap" style="padding-top: 18px">
             <button class="btn sm ghost icon-only" title="Earlier" @click="move(row, -1)"><Icon name="ArrowUp" :size="14"/></button>
