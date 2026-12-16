@@ -16,7 +16,7 @@ at all shows, the ``idle`` look does: a message, stars and a pixel cat, or nothi
 
 A widget can also have ``font`` / ``small_font`` (instead of the bar's) and ``colors`` ({key: "#rrggbb"}, the keys
 in its type's ``colors``). Fonts are paths under assets/fonts; the control panel offers approved Latin fonts that
-fit the 14-px strip.
+fit the 14-px strip. Rooms has its room list in ``rooms`` (common/rooms.py has the shape).
 
 Everything is optional: a missing key takes the default here (the old section, ``default_message`` only, keeps its
 message as the idle text).
@@ -32,7 +32,7 @@ PLACES = ("taskbar", "tray")
 BINS = ("GARBAGE", "RECYCLE", "GREEN")
 
 # Calendar entries the Next meeting widget passes over: title prefixes (compared without emoji variation selectors)
-from common import meeting_kinds, meetings
+from common import meeting_kinds, meetings, rooms
 
 PROCESS_PREFIXES = meetings.PROCESS_PREFIXES      # gear, →phone, phone→, calendar+phone
 
@@ -75,6 +75,16 @@ WIDGET_TYPES = {
                         "old, the Pi short of power or running hot.",
                "options": {"show": {"label": "Show", "default": "problems",
                                     "choices": [["problems", "Only when something's wrong"], ["always", "Always (OK when fine)"]]}}},
+    "rooms": {"name": "Rooms",
+              "about": "Indoor temperatures from Home Assistant's thermostats, each with a label and an icon, and a "
+                       "flame while a room is heating. One room at a time in turn, or all of them side by side.",
+              "rooms": True,
+              "options": {"show": {"label": "Show", "default": "cycle",
+                                   "choices": [["cycle", "One room at a time"], ["all", "All side by side"]]},
+                          "decimals": {"label": "Temperature", "default": "one",
+                                       "choices": [["one", "21.5°"], ["none", "22°"]]},
+                          "heating": {"label": "Heating", "default": "flame",
+                                      "choices": [["flame", "A flame while heating"], ["off", "Not shown"]]}}},
     "calendar": {"name": "In progress", "fills": True,
                  "about": "What's on now, with its title: events (blue) and Focus Time (grey), taking turns every "
                           "15 s. Fills the room the other widgets leave.",
@@ -95,6 +105,8 @@ for _t, _c in {
                "recycle_icon": ["Blue Box icon", "#2878f0"], "green_icon": ["Green Cart icon", "#28b450"]},
     "alert_icons": {"off": ["Quiet icons (Always)", "#2d2d2d"]},
     "health": {"ok": ["OK", "#00aa3c"]},
+    "rooms": {"heating": ["Heating flame", "#ff7a1a"], "label": ["Room label", "#787878"],
+              "icon": ["Room icon", "#9a9ea3"]},
     "calendar": {"event": ["Event", "#000064"], "focus": ["Focus Time", "#323232"]},
 }.items():
     WIDGET_TYPES[_t]["colors"] = _c
@@ -156,6 +168,7 @@ DEFAULT_WIDGETS = [                    # list order is priority: alerts and prob
     {"type": "sun", "place": "taskbar", "on": True},
     {"type": "clock", "place": "tray", "on": True, "zone": "tokyo"},
     {"type": "market", "place": "taskbar", "on": False, "weekends": "hide"},
+    {"type": "rooms", "place": "tray", "on": False, "show": "cycle", "decimals": "one", "heating": "flame"},
     {"type": "calendar", "place": "taskbar", "on": False},
 ]
 DEFAULT_IDLE_TEXT = "System Online"
@@ -258,6 +271,8 @@ def problems(section) -> list[str]:
                 if w["type"] == "next_meeting":
                     out += meetings.problems(w.get("rules"))
                     out += meeting_kinds.problems(w.get("kinds"))
+                if w["type"] == "rooms":
+                    out += rooms.problems(w.get("rooms"))
                 name = WIDGET_TYPES[w["type"]]["name"]
                 for k in ("font", "small_font"):
                     if k in w and not font_ok(w[k]):

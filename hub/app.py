@@ -2382,7 +2382,20 @@ def status_bar_meta():
             "kind_names": __import__("common.meeting_kinds", fromlist=["x"]).NAMES,
             "bar_font": bar_font.removeprefix("fonts/"),
             "call_types": meetings.DEFAULT_TYPES, "other_call_types": [t for t in ctx.call_types() if t not in meetings.DEFAULT_TYPES],
-            "calendars": cals, "markers": markers}
+            "calendars": cals, "markers": markers, **_rooms_meta()}
+
+
+def _rooms_meta():
+    """For the Rooms widget: its icons, and the rooms Home Assistant reported last (indoor.json), each with the
+    label and icon it gets when none is set, and whether the hub has a Home Assistant token."""
+    from common import rooms
+    from hub.jobs import indoor
+    raw = read_json(paths.DATA_DIR / "indoor.json", {}) or {}
+    found = [{**r, "auto_label": rooms.auto_label(r.get("name") or "", r["id"]),
+              "auto_icon": rooms.auto_icon(r.get("name") or "", r["id"])}
+             for r in raw.get("rooms") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)]
+    return {"room_icons": rooms.ROOM_ICONS, "room_label_max": rooms.LABEL_MAX, "rooms": found,
+            "rooms_fetched": raw.get("_fetched_utc"), "ha_token": bool(indoor.token())}
 
 
 _cal_cache = {"key": None, "events": []}

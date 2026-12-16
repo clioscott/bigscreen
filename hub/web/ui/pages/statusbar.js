@@ -207,6 +207,74 @@ const KindsEditor = {
 };
 
 
+// Rooms: which of Home Assistant's rooms show, in what order, with what label and icon. No list saved yet: every
+// room shows with the label and icon its name suggests; the first change saves the whole list (an empty one: none).
+const RoomsEditor = {
+  components: { IconPick, PixIcon },
+  props: { w: Object, meta: Object },
+  setup(props) {
+    const known = computed(() => props.meta.rooms || []);
+    const byId = computed(() => Object.fromEntries(known.value.map((r) => [r.id, r])));
+    const picked = computed(() => Array.isArray(props.w.rooms));
+    // the list the display uses: the saved one, or every room with its automatic label and icon
+    const own = () => {
+      if (!picked.value) props.w.rooms = known.value.map((r) => ({ id: r.id, label: r.auto_label, icon: r.auto_icon }));
+      return props.w.rooms;
+    };
+    const rows = computed(() => {
+      const chosen = picked.value ? props.w.rooms : known.value.map((r) => ({ id: r.id, label: r.auto_label, icon: r.auto_icon }));
+      const ids = new Set(chosen.map((r) => r.id));
+      return [...chosen.map((r) => ({ r, on: true, data: byId.value[r.id] })),
+              ...known.value.filter((k) => !ids.has(k.id)).map((k) => ({ r: { id: k.id, label: k.auto_label, icon: k.auto_icon }, on: false, data: k }))];
+    });
+    const find = (id) => own().findIndex((r) => r.id === id);
+    const toggle = (row) => {
+      const list = own(), i = find(row.r.id);
+      if (i >= 0) list.splice(i, 1); else list.push({ ...row.r });
+    };
+    const set = (row, f, v) => {
+      const list = own(), i = find(row.r.id);
+      if (i < 0) return;
+      list[i][f] = f === "label" ? v.toUpperCase().slice(0, props.meta.room_label_max) : v;
+    };
+    const move = (row, d) => {
+      const list = own(), i = find(row.r.id), j = i + d;
+      if (i < 0 || j < 0 || j >= list.length) return;
+      [list[i], list[j]] = [list[j], list[i]];
+    };
+    const temp = (d) => d ? `${d.temp.toFixed(1)}°` + (d.setpoint != null ? ` → ${d.setpoint.toFixed(1)}°` : "") : "";
+    const fetched = computed(() => {
+      const t = props.meta.rooms_fetched;
+      return t ? new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
+    });
+    return { rows, picked, toggle, set, move, temp, fetched, reset: () => { delete props.w.rooms; } };
+  },
+  template: `<div class="stack" style="gap:12px">
+    <div class="section-title">Rooms</div>
+    <div class="callout" v-if="!meta.ha_token"><Icon name="KeyRound" :size="15"/>
+      <span>The hub needs a Home Assistant token. In Home Assistant: your profile → Security → Long-lived access tokens → Create token, then save it on the server in <span class="mono">~/bigscreen-state/secrets/homeassistant.token</span>. Rooms show here within 2 minutes.</span></div>
+    <div class="callout" v-else-if="!rows.length"><Icon name="Hourglass" :size="15"/>No rooms from Home Assistant yet: the Room temperatures job runs every 2 minutes (see Overview).</div>
+    <div class="list" v-if="rows.length">
+      <div class="list-row" v-for="row in rows" :key="row.r.id" :style="row.on ? {} : {opacity: .55}" style="flex-wrap: wrap; gap:10px">
+        <Toggle :modelValue="row.on" @update:modelValue="toggle(row)"/>
+        <div style="width: 210px; min-width:0"><b class="ellipsis" style="display:block">{{ row.data ? row.data.name : row.r.id }}</b>
+          <span class="faint mono" style="font-size:12px">{{ row.data ? temp(row.data) : 'not reported now' }}<span v-if="row.data && row.data.heating" style="color:#ff7a1a"> · heating</span></span></div>
+        <template v-if="row.on">
+          <Field label="Label" hint="Empty: icon only"><input class="input mono" style="width:100px" :value="row.r.label" :maxlength="meta.room_label_max" @input="set(row, 'label', $event.target.value)"></Field>
+          <Field label="Icon"><IconPick :modelValue="row.r.icon" @update:modelValue="v => set(row, 'icon', v)" :icons="meta.room_icons"/></Field>
+          <span class="spacer"></span>
+          <div class="row nowrap" style="padding-top: 18px">
+            <button class="btn sm ghost icon-only" title="Earlier" @click="move(row, -1)"><Icon name="ArrowUp" :size="14"/></button>
+            <button class="btn sm ghost icon-only" title="Later" @click="move(row, 1)"><Icon name="ArrowDown" :size="14"/></button></div>
+        </template>
+      </div>
+    </div>
+    <div class="row" v-if="rows.length"><span class="faint" style="font-size:12.5px">{{ picked ? 'Your rooms, in this order.' : 'Every room, labelled from its name: change anything to make the list your own.' }}
+      <template v-if="fetched"> Temperatures as of {{ fetched }}.</template> In one-at-a-time mode each room shows for the Look card's "Shared slot" time.</span>
+      <span class="spacer"></span><button v-if="picked" class="btn sm ghost" @click="reset"><Icon name="RotateCcw" :size="13"/>Every room, automatic labels</button></div>
+  </div>`,
+};
+
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // How Next meeting picks its event: the rules, and beside them the coming events with whether each counts.
@@ -444,7 +512,7 @@ const StripView = {
 };
 
 export const StatusBar = {
-  components: { StripView, DraftPreview, RulesEditor, LookEditor, WidgetLook, KindsEditor },
+  components: { StripView, DraftPreview, RulesEditor, LookEditor, WidgetLook, KindsEditor, RoomsEditor },
   setup() {
     const meta = ref(null);
     // Save and Discard replace store.draft (and a save store.saved): fill the new copies in before they're drawn,
@@ -533,6 +601,7 @@ export const StatusBar = {
                 <select class="input" v-model="w[k]"><option v-for="c in o.choices" :key="c[0]" :value="c[0]">{{ c[1] }}</option></select></Field></div>
             <RulesEditor v-if="meta.types[w.type]?.rules" :w="w" :meta="meta" @jump="jumpEvent"/>
             <KindsEditor v-if="meta.types[w.type]?.kinds" :w="w" :meta="meta" :look="sb.style"/>
+            <RoomsEditor v-if="meta.types[w.type]?.rooms" :w="w" :meta="meta"/>
             <WidgetLook :w="w" :meta="meta"/>
           </div>
         </div>

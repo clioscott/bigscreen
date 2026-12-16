@@ -114,7 +114,7 @@ def test_defaults_when_the_config_has_no_section():
     assert [(w["type"], w["place"], w["on"]) for w in st["widgets"]] == [
         ("next_meeting", "taskbar", True), ("alert_icons", "tray", True), ("health", "tray", True),
         ("weather", "taskbar", True), ("pickup", "tray", True), ("sun", "taskbar", True), ("clock", "tray", True),
-        ("market", "taskbar", False), ("calendar", "taskbar", False)]
+        ("market", "taskbar", False), ("rooms", "tray", False), ("calendar", "taskbar", False)]
     assert "meetings" in meetings.rules(st["widgets"][0])["include"]
     assert st["idle"]["text"] == "System Online"
     assert st["pickup_schedule"]["2026-12-16"] == ["GARBAGE", "RECYCLE", "GREEN"]
