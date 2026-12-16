@@ -108,11 +108,11 @@ class DateRenderer(ModuleRenderer):
         return w if w > 0 else (self.kanji_font.height if hasattr(self.kanji_font, "height") else 10)
 
     def render_weekday_beside_clock(self, canvas, x, clock_baseline_y):
-        """Draw the single weekday kanji at x; color by day type; baseline 1px up to align with clock."""
+        """Draw the single weekday kanji at x, coloured by the day, on the clock's baseline (centred on its digits)."""
         if not self._kanji_font_loaded:
             return
         char = self.get_weekday_kanji_char()
-        baseline_y = clock_baseline_y - 1
+        baseline_y = clock_baseline_y
         color = self._weekday_color()
         graphics.DrawText(canvas, self.kanji_font, x, baseline_y, color, char)
 
@@ -132,7 +132,7 @@ class DateRenderer(ModuleRenderer):
     def update(self):
         pass
 
-    def render(self, canvas, x, y, width, height):
+    def render(self, canvas, x, y, width, height, nudge_x=0, nudge_y=0):
         # Black background for date zone
         for i in range(height):
             graphics.DrawLine(canvas, x, y + i, x + width - 1, y + i, self._bg_black)
@@ -144,8 +144,8 @@ class DateRenderer(ModuleRenderer):
             return
         # Match clock alignment: 3px from right and bottom (baseline); right-aligned
         margin = 3
-        text_x = (x + width) - margin - text_w
-        baseline_y = (y + height) - margin
+        text_x = (x + width) - margin - text_w + nudge_x
+        baseline_y = (y + height) - margin + nudge_y
         graphics.DrawText(canvas, self.clock_font, text_x, baseline_y, self._date_color, date_str)
 
     def get_next_update_time(self):

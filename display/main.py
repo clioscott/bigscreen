@@ -259,6 +259,9 @@ class Screen:
         self.clock_margin_left = L.get("clock_margin_left", 0)
         self.show_seconds = cfg.modules.get("clock", {}).get("show_seconds", True)
         self.border = Color(*cfg.get_color("zone_border"))
+        from common import status_bar as sb
+        look = sb.style(cfg.modules.get("status_bar"))
+        self.strip_nudge = {k: look[k] for k in ("clock_x", "clock_y", "kanji_x", "kanji_y", "date_x", "date_y")}
 
         self.loader = loader
         self.maps = maps
@@ -563,10 +566,13 @@ class Screen:
         clock_x = self.clock_margin_left - 3
         status_x = clock_x + clock_text_w + 3 + kanji_w + 7
         date_w = self.date.get_zone_width()
-        self.clock.render(c, clock_x, self.h - 14, status_x - clock_x, 14)
-        self.date.render_weekday_beside_clock(c, clock_x + clock_text_w + 3, self.h - 3)
-        self.status.render(c, status_x, self.h - 14, self.w - status_x - date_w, 14)
-        self.date.render(c, self.w - date_w, self.h - 14, date_w, 14)
+        n = self.strip_nudge
+        # the clock and date digits are centred in the 16 rows under the line, and the bar's 14 rows with them
+        self.clock.render(c, clock_x + n["clock_x"], self.h - 14, status_x - clock_x - n["clock_x"], 14,
+                          baseline_offset_y=n["clock_y"])
+        self.date.render_weekday_beside_clock(c, clock_x + clock_text_w + 3 + n["kanji_x"], self.h - 3 + n["kanji_y"])
+        self.status.render(c, status_x, self.h - 15, self.w - status_x - date_w, 14)
+        self.date.render(c, self.w - date_w, self.h - 14, date_w, 14, n["date_x"], n["date_y"])
         graphics.DrawLine(c, 0, self.status_top, self.w, self.status_top, self.border)
 
     def headlines_jump(self, index=None, delta=0, hold_sec=None):

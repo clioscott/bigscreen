@@ -32,12 +32,13 @@ class _Ctx:
 
 class FontSet:
     """A main and a small font and where text sits in the 14-px strip, worked out from their metrics so any font is
-    centred (the 5x7 and tom-thumb defaults land where the bar has always drawn them)."""
+    centred: the bar's rows 177-190 on the wall are centred on the clock's digits (179-188), so the default 5x7 text
+    lands on rows 181-186, its chips on 178-189, and small text sits on the same baseline."""
 
     def __init__(self, main, small, ink, dim):
         self.main, self.small, self.ink, self.dim = main, small, ink, dim
         self.base = (BAR_H - main.height + 1) // 2 + main.baseline                 # main text baseline
-        self.tbase = (BAR_H - small.height + 1) // 2 + small.baseline              # small text, centred
+        self.tbase = self.base                                                     # small text on the same baseline
         self.chip_top = max(0, self.base - main.baseline - 3)                      # a chip round main text
         self.chip_h = min(BAR_H - self.chip_top, main.height + 5)
         self.schip_top = max(0, self.tbase - small.baseline - 2)                   # round small text
@@ -50,7 +51,7 @@ class FontSet:
         probe = Canvas(16, 40)
         graphics.DrawText(probe, main, 0, 30, graphics.Color(255, 255, 255), "8")
         rows = probe.buf.any(axis=(1, 2)).nonzero()[0]
-        self.deg_top = max(0, self.base - (30 - int(rows[0])) - 3) if len(rows) else 0
+        self.deg_top = max(0, self.base - (30 - int(rows[0]))) if len(rows) else 0
 
 
 class StatusBarRenderer(ModuleRenderer):
@@ -270,12 +271,15 @@ class StatusBarRenderer(ModuleRenderer):
                 self.idle_stars.draw(s, 0, 0, width, height, ctx.now)      # on the strip: it can't spill
                 canvas.Blit(s.buf[:height, :width], x, y)
                 return
-            if self.bg != (0, 0, 0):
-                canvas.FillRect(x, y, width, height, self.bg)
             if self.message:
-                f = self.font                    # a row above the widgets' baseline, kept inside the strip
-                baseline = y + max(f.baseline, min(self.fs.base - 1, height - (f.height - f.baseline)))
-                graphics.DrawText(canvas, self.font, x + 2 + el, baseline, self.color, self.message)
+                f = self.font                    # on the widgets' baseline (kept inside the strip), then nudged
+                s = self._scratch
+                s.FillRect(0, 0, width, height, self.bg)
+                baseline = max(f.baseline, min(self.fs.base, height - (f.height - f.baseline))) + self.look["idle_y"]
+                graphics.DrawText(s, self.font, 2 + el, baseline, self.color, self.message)
+                canvas.Blit(s.buf[:height, :width], x, y)
+            elif self.bg != (0, 0, 0):
+                canvas.FillRect(x, y, width, height, self.bg)
             return
 
         if self.bg != (0, 0, 0):

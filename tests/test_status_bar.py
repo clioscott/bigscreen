@@ -890,10 +890,10 @@ def test_only_one_row_is_marked_shown(hub, monkeypatch, tmp_path):
 ALL = [{"type": t, "on": True} for t in sb.WIDGET_TYPES]
 
 
-def test_default_fonts_sit_where_the_bar_always_drew_them(make):
+def test_default_fonts_are_centred_on_the_clock(make):
     fs = make(BASE).fs
-    assert (fs.base, fs.tbase, fs.chip_top, fs.chip_h, fs.schip_top, fs.schip_h) == (10, 9, 1, 12, 2, 9)
-    assert (fs.l1, fs.l2, fs.deg_top, fs.two_lines) == (6, 13, 1, True)
+    assert (fs.base, fs.tbase, fs.chip_top, fs.chip_h, fs.schip_top, fs.schip_h) == (10, 10, 1, 12, 3, 9)
+    assert (fs.l1, fs.l2, fs.deg_top, fs.two_lines) == (6, 13, 4, True)
 
 
 def test_colours_and_background(make):
@@ -1223,3 +1223,84 @@ def test_weather_degree_gap_adds_its_full_value():
     w0 = WeatherWidget(Bar(), {"type": "weather"})
     w2 = WeatherWidget(Bar(), {"type": "weather", "spacing": {"deg_gap": 2}})
     assert w0.sp["deg_gap"] == 0 and w2.sp["deg_gap"] == 2
+
+
+# -- alignment on the wall, and moving any part -----------------------------------------------------------------------
+def rows_of(strip, rgb):
+    r = np.flatnonzero((strip == np.array(rgb, np.uint8)).all(axis=2).any(axis=1))
+    return (int(r[0]), int(r[-1])) if len(r) else None
+
+
+AUTO = {"type": "next_meeting", "rules": {"label": "auto"}, "kinds": [{"id": "Export", "icon": "export"}]}
+
+
+def test_text_chips_and_small_text_share_the_clocks_centre(make):
+    # in the bar's 14 rows (wall rows 177-190): the clock's digits are on bar rows 2-11, centre 6.5
+    s = draw(make({"widgets": [AUTO]}, [EXPORT]))
+    assert rows_of(s, EXPORT_BLUE) == (1, 12)                 # the chip, 3 rows clear of the text each side
+    assert rows_of(s, (120, 120, 120)) == (5, 9)              # TUE, on the time's baseline
+    t = s[:, lit(s)[1] - 20:]
+    assert rows_of(t, (235, 235, 235)) == (4, 9)              # 14:00
+    s = draw(make({"widgets": [{"type": "pickup", "style": "labels"}]}, now=WED))
+    assert rows_of(s, GARBAGE_BROWN) == (1, 12) and rows_of(s, (235, 235, 235)) == (4, 9)
+
+
+NUDGED = [("next_meeting", AUTO, k, [EXPORT], TUE) for k in ("chip_y", "icon_y", "label_y", "day_y", "time_y")] + [
+    ("pickup", {"type": "pickup", "style": s}, k, [], WED) for s, k in (("labels", "labels_y"), ("icons", "bins_y"))] + [
+    ("clock", {"type": "clock"}, k, [], TUE) for k in ("label_y", "time_y")]
+
+
+@pytest.mark.parametrize("t, w, key, events, now", NUDGED)
+def test_each_part_can_be_nudged(make, t, w, key, events, now):
+    assert key in sb.SPACING[t] and sb.SPACING[t][key][:3] == (0, -4, 4)
+    plain = draw(make({"widgets": [w]}, events, now=now))
+    for v in (1, -1):
+        moved = draw(make({"widgets": [{**w, "spacing": {key: v}}]}, events, now=now))
+        assert not (moved == plain).all(), (key, v)
+        assert lit(moved) == lit(plain)                        # up and down only
+
+
+def test_a_part_nudge_moves_only_that_part(make):
+    plain = draw(make({"widgets": [AUTO]}, [EXPORT]))
+    down = draw(make({"widgets": [{**AUTO, "spacing": {"label_y": 1}}]}, [EXPORT]))
+    assert rows_of(down, EXPORT_BLUE) == rows_of(plain, EXPORT_BLUE)          # the chip stays
+    assert rows_of(down, (120, 120, 120)) == rows_of(plain, (120, 120, 120))  # and so does TUE
+    chip = slice(*cols(plain, EXPORT_BLUE)[[0, -1]] + [0, 1])
+    a, b = rows_of(plain[:, chip], (235, 235, 235)), rows_of(down[:, chip], (235, 235, 235))
+    assert b[1] == a[1] + 1                                   # the label's bottom moved a row down
+
+
+def test_every_part_nudge_is_checked():
+    for t, parts in sb.NUDGES.items():
+        for k in parts:
+            assert sb.problems({"widgets": [{"type": t, "spacing": {k: 4}}]}) == []
+            assert sb.problems({"widgets": [{"type": t, "spacing": {k: 5}}]})
+            assert sb.spacing({"type": t})[k] == 0
+
+
+def test_clock_kanji_and_date_nudges_are_style_settings():
+    st = sb.style({"style": {"clock_x": 3, "date_y": -2, "kanji_y": 9}})
+    assert (st["clock_x"], st["date_y"], st["kanji_y"], st["idle_y"]) == (3, -2, 4, 0)
+    assert any("kanji_y" in p for p in sb.problems({"style": {"kanji_y": 9}}))
+
+
+def test_date_nudge_moves_the_date():
+    from display.modules.date_display import DateRenderer
+    cfg = Config({"fonts": {"clock": {"file": "fonts/8x13B.bdf"}}, "colors": COLORS, "modules": {}})
+    d = DateRenderer(cfg)
+    def box(**kw):
+        c = Canvas(448, 192)
+        d.render(c, 360, 178, 88, 14, **kw)
+        return lit(c.buf[176:192]), np.flatnonzero(c.buf[176:192].any(axis=(1, 2)))[[0, -1]].tolist()
+    (x0, x1), (r0, r1) = box()
+    assert box(nudge_x=-2, nudge_y=1) == ((x0 - 2, x1 - 2), [r0 + 1, r1 + 1])
+
+
+def test_idle_message_nudge_stays_inside_the_bar(make):
+    plain = draw(make({"widgets": [], "idle": {"look": "message", "text": "System Online"}}))
+    up = draw(make({"widgets": [], "idle": {"look": "message", "text": "System Online"}, "style": {"idle_y": -4}}))
+    rows = lambda s: np.flatnonzero(s.any(axis=(1, 2)))
+    assert rows(up)[0] == max(0, rows(plain)[0] - 4) and rows(up)[-1] == rows(plain)[-1] - 4
+    c = Canvas(448, 192)
+    make({"widgets": [], "style": {"idle_y": -4}}).render(c, X, Y, W, H)
+    assert not c.buf[:Y].any()                                # nothing above the bar

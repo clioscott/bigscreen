@@ -147,7 +147,10 @@ fonts that fit the 14-px strip, centred from their metrics), text, dim, backgrou
 between widgets and the shared slot's timing; each widget can have its own fonts and colours, and its own space and line before the widget to its right. Next meeting's
 Labels set each kind's text, short text, pixel icon, chip or plain look and colours (Export, Consult, Review, other
 call types, meetings, and your own kinds matched by title words); when room is short the label drops to the icon
-and short text, then the icon alone.
+and short text, then the icon alone. Everything on the strip is centred on the clock's digits (text, chips, icons
+and the weekday kanji share one centre line, small text sits on the same baseline as the main text), and any of it
+can be moved a pixel at a time: each part of each widget up or down (its icon, text, chip, weekday, temperature, °,
+flame...), and the clock, weekday and date beside the bar in any direction.
 
 **Live webcams**: video from YouTube live streams or any HLS / MJPEG / RTSP camera. The rotation has one **Webcams**
 entry that plays the Webcams list (its order, which ones are on and how long each shows are set on the Webcams page),

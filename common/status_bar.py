@@ -19,7 +19,9 @@ in its type's ``colors``). Fonts are paths under assets/fonts; the control panel
 fit the 14-px strip. ``gap_after`` (0-8 px each side) and ``line_after`` (true/false) set the space and the line
 between a widget and its right-hand neighbour; unset, the bar's ``gap`` and ``separators`` apply. ``pad_left`` /
 ``pad_right`` / ``nudge_x`` / ``nudge_y`` (BOX) pad and move a widget, and ``spacing`` ({key: px}, SPACING) sets
-the gaps inside it. The bar's ``style`` has ``edge_left`` / ``edge_right`` (margins) and ``line_inset``. Rooms has its room list in ``rooms`` (common/rooms.py has the shape).
+the gaps inside it and (keys ending ``_y``, NUDGES) moves each of its parts up or down. The bar's ``style`` has
+``edge_left`` / ``edge_right`` (margins), ``line_inset``, and nudges for the clock, kanji and date beside the bar
+and the idle message (``clock_x``, ``clock_y``, ... ``idle_y``). Rooms has its room list in ``rooms`` (common/rooms.py has the shape).
 
 Everything is optional: a missing key takes the default here (the old section, ``default_message`` only, keeps its
 message as the idle text).
@@ -120,10 +122,15 @@ for _t, _c in {
 # The bar's look. font "": the wall's bottom-bar font (config fonts.bottom_bar, 5x7)
 STYLE_DEFAULTS = {"font": "", "small_font": "tom-thumb.bdf", "text": "#ebebeb", "dim": "#787878",
                   "separator": "#2d2d2d", "background": "#000000", "separators": True, "gap": 3,
-                  "dwell_s": 6.0, "slide_s": 0.5, "edge_left": 0, "edge_right": 0, "line_inset": 2}
+                  "dwell_s": 6.0, "slide_s": 0.5, "edge_left": 0, "edge_right": 0, "line_inset": 2,
+                  "clock_x": 0, "clock_y": 0, "kanji_x": 0, "kanji_y": 0, "date_x": 0, "date_y": 0, "idle_y": 0}
 STYLE_COLOURS = ("text", "dim", "separator", "background")
 STYLE_NUMBERS = {"gap": (0, 8), "dwell_s": (2.0, 60.0), "slide_s": (0.0, 2.0),
-                 "edge_left": (0, 40), "edge_right": (0, 40), "line_inset": (0, 6)}
+                 "edge_left": (0, 40), "edge_right": (0, 40), "line_inset": (0, 6),
+                 # nudges (px; x: right, y: down) for the clock, the weekday kanji and the date either side of the
+                 # bar, and the idle message
+                 "clock_x": (-8, 8), "clock_y": (-4, 4), "kanji_x": (-8, 8), "kanji_y": (-4, 4),
+                 "date_x": (-8, 8), "date_y": (-4, 4), "idle_y": (-4, 4)}
 
 # A widget's box: ``pad_left`` / ``pad_right`` (extra room either side, inside its neighbours' gaps) and ``nudge_x``
 # / ``nudge_y`` (moves what it draws, clipped to its box). All 0 when unset.
@@ -153,6 +160,28 @@ SPACING = {
               "room_gap": (4, 0, 16, "Room → room"), "grid_icon_gap": (2, 0, 12, "Grid: townhouse → rooms"),
               "grid_gauge_gap": (2, 0, 8, "Grid: gauge → digits"), "grid_col_gap": (3, 0, 16, "Grid: column → column")},
 }
+
+# Moving each part of a widget up or down (px, down positive; keys end in "_y"), in ``spacing`` beside the gaps.
+# Parts stay inside the widget's box. 0: where the bar centres it on the clock's digits.
+NUDGE = (-4, 4)
+NUDGES = {
+    "next_meeting": {"chip_y": "Label (chip, icon and text)", "icon_y": "Label icon", "label_y": "Label text",
+                     "day_y": "Weekday", "time_y": "Time / NOW", "alert_label_y": "Start alert: label",
+                     "alert_text_y": "Start alert: STARTS IN and times"},
+    "pickup": {"bins_y": "Bin icons", "labels_y": "Labels", "tmrw_y": "TMRW"},
+    "calendar": {"chip_y": "Box", "text_y": "Text"},
+    "weather": {"icon_y": "Icon", "temp_y": "Temperature", "deg_y": "°", "detail_y": "Detail lines"},
+    "sun": {"icon_y": "Icon", "label_y": "RISE/SET", "time_y": "Time"},
+    "clock": {"label_y": "City", "time_y": "Time"},
+    "market": {"chip_y": "OPEN/CLOSED chip", "text_y": "Text"},
+    "alert_icons": {"icons_y": "Icons"},
+    "health": {"dot_y": "Dot", "text_y": "Text"},
+    "rooms": {"icon_y": "Room icon", "label_y": "Label", "temp_y": "Temperature", "deg_y": "°", "flame_y": "Flame",
+              "grid_icon_y": "Grid: townhouse", "grid_text_y": "Grid: temperatures"},
+}
+for _t, _parts in NUDGES.items():
+    for _k, _label in _parts.items():
+        SPACING[_t][_k] = (0, NUDGE[0], NUDGE[1], _label)
 
 
 def _int(v, lo, hi):
