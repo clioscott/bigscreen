@@ -17,7 +17,9 @@ at all shows, the ``idle`` look does: a message, stars and a pixel cat, or nothi
 A widget can also have ``font`` / ``small_font`` (instead of the bar's) and ``colors`` ({key: "#rrggbb"}, the keys
 in its type's ``colors``). Fonts are paths under assets/fonts; the control panel offers approved Latin fonts that
 fit the 14-px strip. ``gap_after`` (0-8 px each side) and ``line_after`` (true/false) set the space and the line
-between a widget and its right-hand neighbour; unset, the bar's ``gap`` and ``separators`` apply. Rooms has its room list in ``rooms`` (common/rooms.py has the shape).
+between a widget and its right-hand neighbour; unset, the bar's ``gap`` and ``separators`` apply. ``pad_left`` /
+``pad_right`` / ``nudge_x`` / ``nudge_y`` (BOX) pad and move a widget, and ``spacing`` ({key: px}, SPACING) sets
+the gaps inside it. The bar's ``style`` has ``edge_left`` / ``edge_right`` (margins) and ``line_inset``. Rooms has its room list in ``rooms`` (common/rooms.py has the shape).
 
 Everything is optional: a missing key takes the default here (the old section, ``default_message`` only, keeps its
 message as the idle text).
@@ -118,9 +120,60 @@ for _t, _c in {
 # The bar's look. font "": the wall's bottom-bar font (config fonts.bottom_bar, 5x7)
 STYLE_DEFAULTS = {"font": "", "small_font": "tom-thumb.bdf", "text": "#ebebeb", "dim": "#787878",
                   "separator": "#2d2d2d", "background": "#000000", "separators": True, "gap": 3,
-                  "dwell_s": 6.0, "slide_s": 0.5}
+                  "dwell_s": 6.0, "slide_s": 0.5, "edge_left": 0, "edge_right": 0, "line_inset": 2}
 STYLE_COLOURS = ("text", "dim", "separator", "background")
-STYLE_NUMBERS = {"gap": (1, 8), "dwell_s": (2.0, 60.0), "slide_s": (0.0, 2.0)}
+STYLE_NUMBERS = {"gap": (0, 8), "dwell_s": (2.0, 60.0), "slide_s": (0.0, 2.0),
+                 "edge_left": (0, 40), "edge_right": (0, 40), "line_inset": (0, 6)}
+
+# A widget's box: ``pad_left`` / ``pad_right`` (extra room either side, inside its neighbours' gaps) and ``nudge_x``
+# / ``nudge_y`` (moves what it draws, clipped to its box). All 0 when unset.
+BOX = {"pad_left": (0, 20, "Padding left"), "pad_right": (0, 20, "Padding right"),
+       "nudge_x": (-8, 8, "Nudge right"), "nudge_y": (-4, 4, "Nudge down")}
+
+# The gaps inside each widget, in ``spacing``: {key: (default, min, max, label)}. The defaults are how the bar has
+# always been drawn. Keys ending in "_extra" add to a gap that is a space in the font (negative: tighter).
+SPACING = {
+    "next_meeting": {"icon_text": (2, 0, 12, "Icon → label"), "chip_pad": (3, 0, 8, "Chip padding"),
+                     "label_gap": (3, 0, 12, "Label → time"), "day_time_extra": (0, -4, 8, "Weekday → time (extra)"),
+                     "alert_pad": (2, 0, 12, "Start alert: edge → label"),
+                     "alert_label": (4, 0, 12, "Start alert: label → STARTS IN"),
+                     "alert_value": (3, 0, 12, "Start alert: STARTS IN → countdown")},
+    "pickup": {"lead": (3, 0, 12, "TMRW → bins"), "bin_gap": (2, 0, 12, "Bin → bin"),
+               "chip_pad": (2, 0, 8, "Label padding"), "chip_gap": (2, 0, 12, "Label → label")},
+    "calendar": {"chip_pad": (3, 0, 12, "Text padding")},
+    "weather": {"icon_gap": (3, 0, 12, "Icon → temperature"), "deg_gap": (1, 0, 8, "Digits → °"),
+                "detail_gap": (4, 0, 12, "Temperature → details")},
+    "sun": {"icon_gap": (3, 0, 12, "Icon → RISE/SET"), "label_time_extra": (0, -4, 8, "RISE/SET → time (extra)")},
+    "clock": {"label_time_extra": (0, -4, 8, "City → time (extra)")},
+    "market": {"chip_pad": (2, 0, 8, "Chip padding"), "chip_gap": (3, 0, 12, "Chip → text")},
+    "alert_icons": {"icon_gap": (3, 0, 12, "Icon → icon")},
+    "health": {"dot_gap": (4, 0, 12, "Dot → text"), "item_gap": (4, 0, 12, "Problem → problem")},
+    "rooms": {"icon_gap": (2, 0, 12, "Icon → label/temperature"), "label_gap": (2, 0, 12, "Label → temperature"),
+              "deg_gap": (1, 0, 8, "Digits → °"), "flame_gap": (2, 0, 12, "° → flame"),
+              "room_gap": (4, 0, 16, "Room → room"), "grid_icon_gap": (2, 0, 12, "Grid: townhouse → rooms"),
+              "grid_gauge_gap": (2, 0, 8, "Grid: gauge → digits"), "grid_col_gap": (3, 0, 16, "Grid: column → column")},
+}
+
+
+def _int(v, lo, hi):
+    return v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else None
+
+
+def box(spec) -> dict:
+    """A widget's padding and nudges (0 when unset or bad)."""
+    spec = spec if isinstance(spec, dict) else {}
+    return {k: _int(spec.get(k), lo, hi) or 0 for k, (lo, hi, _l) in BOX.items()}
+
+
+def spacing(spec) -> dict:
+    """A widget's inner gaps: its type's defaults with its own ``spacing`` over them."""
+    spec = spec if isinstance(spec, dict) else {}
+    own = spec.get("spacing") if isinstance(spec.get("spacing"), dict) else {}
+    out = {}
+    for k, (d, lo, hi, _l) in SPACING.get(spec.get("type"), {}).items():
+        v = _int(own.get(k), lo, hi)
+        out[k] = d if v is None else v
+    return out
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 _FONT = re.compile(r"[\w.+-]+(/[\w.+-]+)*\.bdf")
 
@@ -298,6 +351,20 @@ def problems(section) -> list[str]:
                     out.append(f"status bar {name}: space after must be a whole number from {GAP_AFTER[0]} to {GAP_AFTER[1]}, or empty")
                 if w.get("line_after") is not None and not isinstance(w["line_after"], bool):
                     out.append(f"status bar {name}: line after must be true, false or empty")
+                for k, (lo, hi, label) in BOX.items():
+                    if w.get(k) is not None and _int(w[k], lo, hi) is None:
+                        out.append(f"status bar {name}: {label.lower()} must be a whole number from {lo} to {hi}")
+                sp = w.get("spacing")
+                if sp is not None:
+                    if not isinstance(sp, dict):
+                        out.append(f"status bar {name}: spacing must be an object")
+                    else:
+                        for k, v in sp.items():
+                            s = SPACING.get(w["type"], {}).get(k)
+                            if s is None:
+                                out.append(f"status bar {name}: unknown spacing {k!r}")
+                            elif _int(v, s[1], s[2]) is None:
+                                out.append(f"status bar {name}: {s[3]} must be a whole number from {s[1]} to {s[2]}")
                 cols = w.get("colors")
                 if cols is not None:
                     if not isinstance(cols, dict):

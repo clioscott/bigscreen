@@ -2377,6 +2377,7 @@ def status_bar_meta():
     return {"types": status_bar.WIDGET_TYPES, "places": list(status_bar.PLACES), "bins": list(status_bar.BINS),
             "defaults": status_bar.defaults(), "rules_defaults": meetings.DEFAULT_RULES,
             "style_defaults": status_bar.STYLE_DEFAULTS, "fonts": _bar_fonts(cfg),
+            "box": status_bar.BOX, "spacing": status_bar.SPACING,
             "icons": __import__("common.meeting_icons", fromlist=["x"]).ICONS,
             "kinds_defaults": __import__("common.meeting_kinds", fromlist=["x"]).DEFAULT_KINDS,
             "kind_names": __import__("common.meeting_kinds", fromlist=["x"]).NAMES,
