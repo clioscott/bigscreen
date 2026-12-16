@@ -6,7 +6,7 @@ lit. Colour icons (``COLOUR_ICONS``) are up to the bar's full height, in their o
 picker draws both from these rows.
 
 A widget's ``rooms``: ``[{"id": "climate.office_thermostat", "label": "OFFICE", "icon": "desk"}, ...]``, in the
-order they show. A missing label or icon is worked out from the room's name; an empty one means none. No list: every
+order they show. ``outline``: "#rrggbb" draws a 1-px outline of that colour round the room's temperature. A missing label or icon is worked out from the room's name; an empty one means none. No list: every
 room Home Assistant reports, labelled and given icons from their names; an empty list: no rooms."""
 
 from __future__ import annotations
@@ -166,4 +166,7 @@ def problems(rooms) -> list[str]:
             out.append(f"status bar Rooms: {r['id']} label must be text, {LABEL_MAX} characters at most")
         if r.get("icon", "") not in ("", *ICON_NAMES):
             out.append(f"status bar Rooms: {r['id']} has an unknown icon {r.get('icon')!r}")
+        o = r.get("outline", "")
+        if not (o == "" or (isinstance(o, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", o))):
+            out.append(f"status bar Rooms: {r['id']} outline must be a colour like #ff8800, or empty")
     return out

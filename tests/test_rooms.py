@@ -24,7 +24,7 @@ def states():
                         "heat_level": 40}},
         {"entity_id": "climate.kitchen_thermostat", "state": "heat",
          "attributes": {"friendly_name": "Kitchen thermostat", "current_temperature": 19, "temperature": 18,
-                        "hvac_action": "idle", "heat_level": 80}},
+                        "hvac_action": "idle", "heat_level": 0}},
         {"entity_id": "climate.unavailable", "state": "unavailable", "attributes": {"friendly_name": "Gone"}},
         {"entity_id": "sensor.garage_temperature", "state": "50",
          "attributes": {"friendly_name": "Garage", "device_class": "temperature", "unit_of_measurement": "°F"}},
@@ -42,7 +42,12 @@ def test_rooms_from_home_assistant_states():
     kitchen, office, garage = got
     assert office == {"id": "climate.office_thermostat", "name": "Office thermostat", "temp": 21.5,
                       "setpoint": 21.0, "heating": True, "heat_pct": 40, "humidity": None}   # neviweb130's heat level
-    assert kitchen["heating"] is False                                          # hvac_action wins
+    assert kitchen["heating"] is False and kitchen["heat_pct"] == 0
+    # neviweb130 says "idle" while a baseboard runs at part output: the output wins
+    s = [{"entity_id": "climate.x", "attributes": {"current_temperature": 20, "hvac_action": "idle", "heat_level": 60}}]
+    assert indoor.rooms_of(s)[0]["heating"] is True and indoor.rooms_of(s)[0]["heat_pct"] == 60
+    s = [{"entity_id": "climate.x", "attributes": {"current_temperature": 20, "hvac_action": "heating"}}]
+    assert indoor.rooms_of(s)[0]["heating"] is True and indoor.rooms_of(s)[0]["heat_pct"] is None
     assert garage["temp"] == 10.0 and garage["heating"] is None                 # °F sensor in °C
 
 
@@ -149,6 +154,19 @@ def test_grid_compact_form_is_whole_degrees():
     w = next(x for _, x in r.widgets if isinstance(x, RoomsWidget))
     full, compact = w.forms(type("C", (), {"now": NOW})())
     assert compact < full and [c["short"] for c in w.cells] == ["20", "23", "20", "19"]
+
+
+def test_a_room_can_have_an_outline():
+    rooms_ = [dict(r) for r in GRID]
+    rooms_[1]["outline"] = "#00ff00"
+    b = draw(bar({"show": "grid", "rooms": rooms_}, grid_data()))
+    green = np.flatnonzero((b == np.array([0, 255, 0], np.uint8)).all(axis=2).any(axis=0))
+    plain = draw(bar({"show": "grid", "rooms": GRID}, grid_data()))
+    assert len(green) and not has(plain, (0, 255, 0))
+    right_half = green.min() > width_of(plain) // 2                         # only the office, top right
+    assert right_half and not (b[8:] == np.array([0, 255, 0], np.uint8)).all(axis=2).any()
+    bad = {"widgets": [{"type": "rooms", "rooms": [{"id": "climate.office_thermostat", "outline": "green"}]}]}
+    assert any("outline" in p for p in sb.problems(bad))
 
 
 def test_icons_fit_the_bar():
