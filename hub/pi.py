@@ -111,7 +111,7 @@ def display_in_sync(cfg):
 
 
 def display_url(path):
-    p = _pi(config.load())
+    p = _pi(config.load_shared())
     return f"http://{p['host']}:{p['override_port']}{path}"
 
 

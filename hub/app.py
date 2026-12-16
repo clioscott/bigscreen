@@ -2560,7 +2560,7 @@ def status_bar_preview(payload: dict = Body(...)):
     probs = status_bar.problems(section)
     if probs:
         raise HTTPException(400, "; ".join(probs))
-    cfg = config.load()
+    cfg = config.load_shared()                          # (only read: this preview is polled while the bar is edited)
     cfg = {**cfg, "modules": {**(cfg.get("modules") or {}), "status_bar": section or {}}}
     try:
         width = max(60, min(448, int(payload.get("width") or 278)))

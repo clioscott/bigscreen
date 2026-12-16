@@ -179,7 +179,7 @@ class Scheduler:
 
 def _safe_config():
     try:
-        return config.load()
+        return config.load_shared()
     except Exception:
         return {}
 

@@ -32,6 +32,29 @@ def load():
     return cfg
 
 
+_shared = {"key": None, "cfg": None}
+_shared_lock = threading.Lock()
+
+
+def load_shared():
+    """The saved config, parsed once per change of the file and shared: for paths that run often and only read it
+    (the scheduler every second, the live mirror and previews several times a second). Never change what it returns;
+    use load() for a copy of your own. (The file is over 1 MB: each parse holds the hub's one Python core for ~11 ms,
+    and the panel's polling made that ~30 a second, which starved the webcam decoders and stuttered the wall.)"""
+    try:
+        st = paths.CONFIG_PATH.stat()
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return load()
+    with _shared_lock:
+        if _shared["key"] == key:
+            return _shared["cfg"]
+    cfg = load()
+    with _shared_lock:
+        _shared["key"], _shared["cfg"] = key, cfg
+    return cfg
+
+
 def save(cfg, reason=""):
     """Validate, back up, and atomically write. Returns the saved config."""
     validate(cfg)
