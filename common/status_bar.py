@@ -129,8 +129,9 @@ STYLE_NUMBERS = {"gap": (0, 8), "dwell_s": (2.0, 60.0), "slide_s": (0.0, 2.0),
                  "edge_left": (0, 40), "edge_right": (0, 40), "line_inset": (0, 6),
                  # nudges (px; x: right, y: down) for the clock, the weekday kanji and the date either side of the
                  # bar, and the idle message
-                 "clock_x": (-8, 8), "clock_y": (-4, 4), "kanji_x": (-8, 8), "kanji_y": (-4, 4),
-                 "date_x": (-8, 8), "date_y": (-4, 4), "idle_y": (-4, 4)}
+                 # (y: ±3 keeps the digits inside the strip; anything pushed past its edges is cut off)
+                 "clock_x": (-8, 8), "clock_y": (-3, 3), "kanji_x": (-8, 8), "kanji_y": (-3, 3),
+                 "date_x": (-8, 8), "date_y": (-3, 3), "idle_y": (-4, 4)}
 
 # A widget's box: ``pad_left`` / ``pad_right`` (extra room either side, inside its neighbours' gaps) and ``nudge_x``
 # / ``nudge_y`` (moves what it draws, clipped to its box). All 0 when unset.

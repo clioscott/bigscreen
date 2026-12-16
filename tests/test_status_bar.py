@@ -1280,7 +1280,7 @@ def test_every_part_nudge_is_checked():
 
 def test_clock_kanji_and_date_nudges_are_style_settings():
     st = sb.style({"style": {"clock_x": 3, "date_y": -2, "kanji_y": 9}})
-    assert (st["clock_x"], st["date_y"], st["kanji_y"], st["idle_y"]) == (3, -2, 4, 0)
+    assert (st["clock_x"], st["date_y"], st["kanji_y"], st["idle_y"]) == (3, -2, 3, 0)
     assert any("kanji_y" in p for p in sb.problems({"style": {"kanji_y": 9}}))
 
 

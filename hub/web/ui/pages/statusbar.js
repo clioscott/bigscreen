@@ -137,7 +137,7 @@ const KindsEditor = {
     const draw = async () => {
       try {
         const r = await fetch("/api/status_bar/kinds.png", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ widget: { kinds: props.w.kinds, font: props.w.font, small_font: props.w.small_font, rules: props.w.rules }, style: props.look, scale: 3 }) });
+          body: JSON.stringify({ widget: { kinds: props.w.kinds, font: props.w.font, small_font: props.w.small_font, rules: props.w.rules, spacing: props.w.spacing }, style: props.look, scale: 3 }) });
         if (!r.ok) { const d = await r.json().catch(() => ({})); err.value = d.detail || "Preview failed."; return; }
         const url = URL.createObjectURL(await r.blob());
         src.value = url; err.value = "";
@@ -145,7 +145,7 @@ const KindsEditor = {
         last = url;
       } catch { err.value = "Hub unreachable."; }
     };
-    watch(() => JSON.stringify([props.w.kinds, props.w.font, props.w.small_font, props.w.rules?.label, props.look]), () => { clearTimeout(timer); timer = setTimeout(draw, 200); }, { immediate: true });
+    watch(() => JSON.stringify([props.w.kinds, props.w.font, props.w.small_font, props.w.rules?.label, props.w.spacing, props.look]), () => { clearTimeout(timer); timer = setTimeout(draw, 200); }, { immediate: true });
     onBeforeUnmount(() => { clearTimeout(timer); if (last) URL.revokeObjectURL(last); });
     const own = computed(() => props.w.kinds.filter((k) => /^k\d{1,4}$/.test(k.id)));
     const builtIn = computed(() => props.w.kinds.filter((k) => !/^k\d{1,4}$/.test(k.id)));
@@ -437,11 +437,11 @@ const LookEditor = {
     <div class="faint" style="font-size:12.5px">Beside the bar: move the clock, the weekday and the date right / down (negative: left / up). Seen on the wall, not in the preview above.</div>
     <div class="fields">
       <Field label="Clock →"><Stepper v-model="st.clock_x" :min="-8" :max="8" unit="px"/></Field>
-      <Field label="Clock ↓"><Stepper v-model="st.clock_y" :min="-4" :max="4" unit="px"/></Field>
+      <Field label="Clock ↓"><Stepper v-model="st.clock_y" :min="-3" :max="3" unit="px"/></Field>
       <Field label="Weekday →"><Stepper v-model="st.kanji_x" :min="-8" :max="8" unit="px"/></Field>
-      <Field label="Weekday ↓"><Stepper v-model="st.kanji_y" :min="-4" :max="4" unit="px"/></Field>
+      <Field label="Weekday ↓"><Stepper v-model="st.kanji_y" :min="-3" :max="3" unit="px"/></Field>
       <Field label="Date →"><Stepper v-model="st.date_x" :min="-8" :max="8" unit="px"/></Field>
-      <Field label="Date ↓"><Stepper v-model="st.date_y" :min="-4" :max="4" unit="px"/></Field>
+      <Field label="Date ↓"><Stepper v-model="st.date_y" :min="-3" :max="3" unit="px"/></Field>
       <Field label="Idle message ↓"><Stepper v-model="st.idle_y" :min="-4" :max="4" unit="px"/></Field>
     </div>
     <div class="row"><span class="faint" style="font-size:12.5px">Fonts are approved Latin fonts no taller than the 14-px strip, drawn at their own size and centred in it. The preview above shows the result before you save.</span>

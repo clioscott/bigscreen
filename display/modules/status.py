@@ -46,8 +46,8 @@ class FontSet:
         self.two_lines = 2 * small.height + 1 <= BAR_H                             # weather's two small lines
         self.l1 = (BAR_H - 2 * small.height) // 2 + small.baseline
         self.l2 = self.l1 + small.height + 1
-        # the degree sign is drawn, not taken from a font (many have none, or a blank one): its top three rows above
-        # top of the digits
+        # the degree sign is drawn, not taken from a font (many have none, or a blank one): its top level with the top
+        # of the digits
         probe = Canvas(16, 40)
         graphics.DrawText(probe, main, 0, 30, graphics.Color(255, 255, 255), "8")
         rows = probe.buf.any(axis=(1, 2)).nonzero()[0]

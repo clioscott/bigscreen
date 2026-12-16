@@ -262,6 +262,7 @@ class Screen:
         from common import status_bar as sb
         look = sb.style(cfg.modules.get("status_bar"))
         self.strip_nudge = {k: look[k] for k in ("clock_x", "clock_y", "kanji_x", "kanji_y", "date_x", "date_y")}
+        self._strip = Canvas(self.w, 16)          # the clock, kanji and date are drawn here, so a nudge can't spill
 
         self.loader = loader
         self.maps = maps
@@ -558,8 +559,7 @@ class Screen:
             c.FillRect(0, 0, self.w, self.top_h, BLACK)
             self.finance.render(c, 0, 0, self.w, self.top_h)
 
-        # bottom strip: clock | weekday kanji | status | date
-        c.FillRect(0, self.h - 16, self.w, 16, BLACK)
+        # bottom strip: clock | weekday kanji | status | date, in the 16 rows under the line
         now_str = datetime.now().strftime("%H:%M:%S" if self.show_seconds else "%H:%M")
         clock_text_w = sum(self.clock.font.CharacterWidth(ord(ch)) for ch in now_str) if self.clock.font else 60
         kanji_w = self.date.get_weekday_kanji_width()
@@ -567,12 +567,16 @@ class Screen:
         status_x = clock_x + clock_text_w + 3 + kanji_w + 7
         date_w = self.date.get_zone_width()
         n = self.strip_nudge
-        # the clock and date digits are centred in the 16 rows under the line, and the bar's 14 rows with them
-        self.clock.render(c, clock_x + n["clock_x"], self.h - 14, status_x - clock_x - n["clock_x"], 14,
+        # the clock and date digits are centred in the strip, and the bar's 14 rows with them. The clock, kanji and
+        # date go on their own strip (nudged ones are cut off at its edges), then the bar over it
+        s = self._strip
+        s.buf[:] = 0
+        self.clock.render(s, clock_x + n["clock_x"], 2, status_x - clock_x - n["clock_x"], 14,
                           baseline_offset_y=n["clock_y"])
-        self.date.render_weekday_beside_clock(c, clock_x + clock_text_w + 3 + n["kanji_x"], self.h - 3 + n["kanji_y"])
+        self.date.render_weekday_beside_clock(s, clock_x + clock_text_w + 3 + n["kanji_x"], 13 + n["kanji_y"])
+        self.date.render(s, self.w - date_w, 2, date_w, 14, n["date_x"], n["date_y"])
+        c.Blit(s.buf, 0, self.h - 16)
         self.status.render(c, status_x, self.h - 15, self.w - status_x - date_w, 14)
-        self.date.render(c, self.w - date_w, self.h - 14, date_w, 14, n["date_x"], n["date_y"])
         graphics.DrawLine(c, 0, self.status_top, self.w, self.status_top, self.border)
 
     def headlines_jump(self, index=None, delta=0, hold_sec=None):
