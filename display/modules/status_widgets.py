@@ -964,6 +964,16 @@ ROOM_ICON_LAYERS = {n: _room_layers(n) for n in rooms_mod.ICON_NAMES}
 FLAME_MASK = _art(".#.", ".##", "###", "###", ".#.")
 STALE_INDOOR_SEC = 30 * 60
 ROOM_GAP = 4                                                  # between rooms shown side by side
+GRID_GAUGE = 3                     # the grid's 1-px heat gauge and 2 px after it (1 px reads as the digit "1")
+GRID_COL_GAP = 3
+GAUGE_TRACK = (40, 40, 40)
+
+
+def heat_level(pct):
+    """A heater's output (0-100 %) as a gauge of 1-5 while it's heating; no figure: full."""
+    if not isinstance(pct, (int, float)) or isinstance(pct, bool):
+        return 5
+    return max(1, min(5, -(-int(round(pct)) // 20)))
 
 
 class RoomsWidget:
@@ -976,7 +986,8 @@ class RoomsWidget:
         self.bar = bar
         self.fs = bar.fontset(spec)
         self.col = bar.colours(spec)
-        self.cycle = spec.get("show", "cycle") != "all"
+        self.grid = spec.get("show") == "grid"
+        self.cycle = spec.get("show", "cycle") not in ("all", "grid")
         self.slot_turn = None              # in the bar's shared slot: which turn there (one room per turn)
         self.decimals = spec.get("decimals", "one") != "none"
         self.flame = spec.get("heating", "flame") != "off"
@@ -987,6 +998,7 @@ class RoomsWidget:
         self._raw = None
         self._at = -100.0
         self.rooms = []                    # [{"icon": mask | None, "label", "full", "short", "heating", "w": [full, compact]}]
+        self.cells = []                    # grid: the first four rooms in place (None: not reported now)
         self.is_animating = False
 
     def _room(self, data, spec):
@@ -997,7 +1009,8 @@ class RoomsWidget:
         heats = data.get("heating")
         r = {"icon": ROOM_ICON_LAYERS.get(icon), "label": label.upper()[:rooms_mod.LABEL_MAX],
              "full": f"{t:.1f}" if self.decimals else f"{round(t)}", "short": f"{round(t)}",
-             "heating": bool(heats), "flame": self.flame and heats is not None}
+             "heating": bool(heats), "flame": self.flame and heats is not None,
+             "level": heat_level(data.get("heat_pct")) if heats else 0}
         main, small = self.fs.main, self.fs.small
         icon_w = r["icon"][0][0].shape[1] + 2 if r["icon"] is not None else 0
         label_w = text_w(small, r["label"]) + 2 if r["label"] else 0
@@ -1011,7 +1024,7 @@ class RoomsWidget:
         raw = self.bar.loader.get_data("indoor") if self.bar.loader else None
         if raw is self._raw and 0 <= now - self._at < 30:
             return self.rooms
-        self._raw, self._at, self.rooms = raw, now, []
+        self._raw, self._at, self.rooms, self.cells = raw, now, [], []
         if not isinstance(raw, dict) or not 0 <= now - float(raw.get("_fetched_utc") or 0) <= STALE_INDOOR_SEC:
             return self.rooms
         have = {r["id"]: r for r in raw.get("rooms") or []
@@ -1019,13 +1032,53 @@ class RoomsWidget:
         picks = [(have[s["id"]], s) for s in self.chosen if s["id"] in have] if self.chosen is not None else \
             [(r, {}) for r in have.values()]
         self.rooms = [self._room(d, s) for d, s in picks]
+        if self.grid:                       # the first four in the list keep their places, gaps for unreported ones
+            order = self.chosen if self.chosen is not None else [{"id": r["id"]} for r in raw.get("rooms") or []
+                                                                 if isinstance(r, dict) and r.get("id") in have]
+            self.cells = [self._room(have[s["id"]], s) if s["id"] in have else None for s in order[:4]]
+            if not any(self.cells):
+                self.rooms = []
         return self.rooms
+
+    # -- the grid: the townhouse, then four rooms two up and two down, a heat gauge before each heating one --------
+    def _grid_cols(self, form):
+        """[(column x after the icon, column width)] for the two columns, and the whole width."""
+        small = self.fs.small
+        gauge = GRID_GAUGE if self.flame else 0
+        out, x = [], ROOM_ICON_LAYERS["townhouse"][0][0].shape[1] + 2
+        for col in (0, 1):
+            texts = [c["full"] if form == 0 else c["short"] for c in self.cells[col::2] if c]
+            w = gauge + max((text_w(small, t) for t in texts), default=0)
+            out.append((x, w))
+            x += w + GRID_COL_GAP
+        return out, x - GRID_COL_GAP
+
+    def _draw_grid(self, canvas, x, y, form):
+        fs = self.fs
+        for m, colour in ROOM_ICON_LAYERS["townhouse"]:
+            canvas.BlitMask(m, x, y + (BAR_H - m.shape[0]) // 2, colour or self.col["icon"])
+        cols, _ = self._grid_cols(form)
+        dh = min(5, fs.small.baseline)                         # the digits' height (tom-thumb: 5)
+        for i, c in enumerate(self.cells):
+            if c is None:
+                continue
+            cx, _w = cols[i % 2]
+            base = y + (fs.l1 if i < 2 else fs.l2)
+            if self.flame:
+                if c["level"]:
+                    canvas.FillRect(x + cx, base - dh, 1, dh, GAUGE_TRACK)
+                    n = max(1, round(c["level"] * dh / 5))
+                    canvas.FillRect(x + cx, base - n, 1, n, self.col["heating"])
+                cx += GRID_GAUGE
+            graphics.DrawText(canvas, fs.small, x + cx, base, self.bar.c(fs.ink), c["full"] if form == 0 else c["short"])
 
     def forms(self, ctx):
         rooms = self._refresh(ctx.now)
         self.is_animating = False
         if not rooms:
             return []
+        if self.grid:
+            return [self._grid_cols(0)[1], self._grid_cols(1)[1]]
         if self.cycle:
             if len(rooms) > 1:
                 dwell, slide = self.bar.dwell, self.bar.slide
@@ -1052,6 +1105,9 @@ class RoomsWidget:
     def draw(self, canvas, x, y, w, h, ctx, form):
         rooms = self.rooms
         if not rooms:
+            return
+        if self.grid:
+            self._draw_grid(canvas, x, y, form)
             return
         if not self.cycle:
             cx = x
