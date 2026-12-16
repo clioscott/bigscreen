@@ -565,9 +565,16 @@ def test_garbage_shows_tomorrow_from_the_evening_before(make):
 def test_garbage_bin_icons(make):
     r = make({"widgets": [{"type": "pickup", "style": "icons"}]}, [], now=WED)
     w = r.widgets[0][1]
-    assert w.forms(ctx(WED)) == [3 * 7 + 2 * 2]
+    assert w.forms(ctx(WED)) == [9 + 11 + 9 + 2 * 2]       # garbage cart, Blue Box, Green Cart
     strip = draw(r)
-    assert not has(strip, GARBAGE_BROWN) and has(strip, (170, 110, 60))
+    assert not has(strip, GARBAGE_BROWN)
+    for rgb in ((0x9a, 0x9e, 0xa3), (0x28, 0x78, 0xf0), (0x28, 0xb4, 0x50)):
+        assert has(strip, rgb)
+    r = make({"widgets": [{"type": "pickup", "style": "icons", "colors": {"recycle_icon": "#ff0000"}}]}, [], now=WED)
+    assert has(draw(r), (255, 0, 0))                          # the colour setting still recolours a bin
+    r = make({"widgets": [{"type": "pickup", "style": "icons"}],
+              "pickup_schedule": {"2026-12-16": ["GARBAGE", "BULKY"]}}, [], now=WED)
+    assert r.widgets[0][1].forms(ctx(WED)) == [9]           # a bin with no art takes no room
 
 
 class FakeScreen:

@@ -273,21 +273,68 @@ class NextMeetingWidget:
             graphics.DrawText(canvas, f, x + w - tl - 4, y + self.fs.base, bar.c(self.col["alert_time"] if on else tuple(int(v * 0.8) for v in border)), at)
 
 
-BIN_ART = (".#####.",
-           "#######",
-           ".......",
-           ".#####.",
-           ".#.#.#.",
-           ".#.#.#.",
-           ".#.#.#.",
-           ".#.#.#.",
-           ".#####.")
-BIN_COLORS = {"GARBAGE": (170, 110, 60), "RECYCLE": (50, 120, 230), "GREEN": (40, 180, 80)}
+# Richmond's bins, 11 px tall, drawn in the icon colour (B) with its shades: L lid, H highlight, D shadow. Fixed
+# colours: W wheels, g a glass bottle and c a can in the Blue Box.
+BIN_ART = {
+    # 240 L garbage cart: lid with its lip, ribbed front, wheels at the foot
+    "GARBAGE": (".HHHHHHH.",
+                "LLLLLLLLL",
+                ".BBBBBBB.",
+                ".BDBDBDB.",
+                ".BDBDBDB.",
+                ".BDBDBDB.",
+                ".BDBDBDB.",
+                ".BBBBBBB.",
+                ".BBBBBBB.",
+                "WWDDDDDWW",
+                "WW.....WW"),
+    # Blue Box: an open crate with a bottle and a can standing in it, the hand slot in its front
+    "RECYCLE": ("....g......",
+                "....g......",
+                "...ggg.....",
+                "...ggg.cc..",
+                "LLLgggLccLL",
+                "HHHHHHHHHHH",
+                "BBBBBBBBBBB",
+                "BBBBDDDBBBB",
+                "BBBBBBBBBBB",
+                ".BBBBBBBBB.",
+                ".BBBBBBBBB."),
+    # Green Cart: the same cart with a leaf on its front
+    "GREEN": (".HHHHHHH.",
+              "LLLLLLLLL",
+              ".BBBBBBB.",
+              ".BBBHHHB.",
+              ".BBHHHHB.",
+              ".BBHHHBB.",
+              ".BHBBBBB.",
+              ".BBBBBBB.",
+              ".BBBBBBB.",
+              "WWDDDDDWW",
+              "WW.....WW"),
+}
+BIN_FIXED = {"W": (70, 70, 70), "g": (170, 215, 190), "c": (200, 200, 205)}
+
+
+def bin_icon(name, rgb):
+    """(rgb array, mask) for a bin drawn in ``rgb``."""
+    art = BIN_ART[name]
+    r, g, b = rgb
+    pal = dict(BIN_FIXED, B=(r, g, b), L=tuple(int(v * 0.72) for v in rgb), D=tuple(int(v * 0.42) for v in rgb),
+               H=tuple(min(255, int(v + (255 - v) * 0.35)) for v in rgb))
+    arr = np.zeros((len(art), len(art[0]), 3), np.uint8)
+    mask = np.zeros(arr.shape[:2], bool)
+    for y, row in enumerate(art):
+        for x, ch in enumerate(row):
+            if ch in pal:
+                arr[y, x], mask[y, x] = pal[ch], True
+    return arr, mask
 
 
 class PickupWidget:
     """GARBAGE / RECYCLE / GREEN labels on pickup days, and from 17:00 the evening before with TMRW in front.
-    Compact: the same labels in the tiny font. ``style: icons``: coloured bins instead of labels."""
+    Compact: the same labels in the tiny font. ``style: icons``: Richmond's bins instead of labels (garbage cart,
+    Blue Box, Green Cart)."""
 
     EVE_HOUR = 17
 
@@ -297,6 +344,8 @@ class PickupWidget:
         self.col = bar.colours(spec)
         self.schedule = schedule
         self.icons = spec.get("style") == "icons"
+        self._art = {b: bin_icon(b, self.col.get(b.lower() + "_icon", (150, 150, 150))) for b in BIN_ART} \
+            if self.icons else {}
         self.eve = spec.get("evening", "on") == "on"
         self._key = None
         self._bins, self._tmrw = (), False
@@ -312,6 +361,8 @@ class PickupWidget:
                 if t.hour >= self.EVE_HOUR:
                     nxt = (datetime.date.fromisoformat(ctx.today) + datetime.timedelta(days=1)).isoformat()
                     bins, tmrw = tuple(self.schedule.get(nxt, ())), True
+            if self.icons:
+                bins = tuple(b for b in bins if b in self._art)      # a bin with no art takes no room
             self._bins, self._tmrw = bins, tmrw
         return self._bins, self._tmrw
 
@@ -326,7 +377,7 @@ class PickupWidget:
         if not bins:
             return []
         if self.icons:
-            return [self._lead() + len(bins) * len(BIN_ART[0]) + 2 * (len(bins) - 1)]
+            return [self._lead() + sum(self._art[b][1].shape[1] for b in bins) + 2 * (len(bins) - 1)]
         return [self._lead() + self._labels_w(self.fs.main, 4), self._lead() + self._labels_w(self.fs.small, 4)]
 
     def draw(self, canvas, x, y, w, h, ctx, form):
@@ -337,8 +388,9 @@ class PickupWidget:
             cursor += self._lead()
         if self.icons:
             for b in bins:
-                canvas.BlitMask(BIN_MASK, cursor, y + 3, self.col.get(b.lower() + "_icon", (150, 150, 150)))
-                cursor += BIN_MASK.shape[1] + 2
+                arr, mask = self._art[b]
+                canvas.Blit(arr, cursor, y + 2, mask)
+                cursor += arr.shape[1] + 2
             return
         big = form == 0
         font = self.fs.main if big else self.fs.small
@@ -745,8 +797,6 @@ def _hm(delta):
 def _art(*rows):
     return np.array([[ch == "#" for ch in r] for r in rows], bool)
 
-
-BIN_MASK = _art(*BIN_ART)
 
 # 9 x 9 icons for the alert screens, each with its own colour
 ALERT_ICONS = (
