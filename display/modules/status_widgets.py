@@ -223,9 +223,14 @@ class NextMeetingWidget:
         if mode == "now":
             return [v[3] + self.sp["label_gap"] + text_w(f, "NOW") for v in vs]
         day, at = self._when(start, ctx.now)
-        tail = (self.sp["label_gap"] + (max(0, text_w(tt, day + " ") + self.sp["day_time_extra"]) if day else 0)
-                + text_w(f, at))
+        tail = self.sp["label_gap"] + (self._day_w(day) if day else 0) + text_w(tt, at)
         return [v[3] + tail for v in vs]
+
+    DAY_TIME_GAP = 2                        # px between the weekday and the time (both in the small font)
+
+    def _day_w(self, day):
+        """Width of the weekday and the gap after it."""
+        return max(0, text_w(self.fs.small, day) + self.DAY_TIME_GAP + self.sp["day_time_extra"])
 
     def fill(self, ctx):
         st = self._pick(ctx.now)
@@ -270,10 +275,10 @@ class NextMeetingWidget:
             graphics.DrawText(canvas, f, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.col["now"]), "NOW")
             return
         day, at = self._when(start, ctx.now)
-        if day:
-            cx += max(0, graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["day_y"], bar.c(self.fs.dim), day + " ")
-                      + self.sp["day_time_extra"])
-        graphics.DrawText(canvas, f, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.fs.ink), at)
+        if day:                             # weekday and time in the same font, on one baseline
+            graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["day_y"], bar.c(self.fs.dim), day)
+            cx += self._day_w(day)
+        graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.fs.ink), at)
 
     def _draw_alert(self, canvas, x, y, w, h, ctx, start, var):
         bar, f, tt = self.bar, self.fs.main, self.fs.small

@@ -1240,7 +1240,7 @@ def test_text_chips_and_small_text_share_the_clocks_centre(make):
     assert rows_of(s, EXPORT_BLUE) == (1, 12)                 # the chip, 3 rows clear of the text each side
     assert rows_of(s, (120, 120, 120)) == (5, 9)              # TUE, on the time's baseline
     t = s[:, lit(s)[1] - 20:]
-    assert rows_of(t, (235, 235, 235)) == (4, 9)              # 14:00
+    assert rows_of(t, (235, 235, 235)) == (5, 9)              # 14:00, in TUE's font
     s = draw(make({"widgets": [{"type": "pickup", "style": "labels"}]}, now=WED))
     assert rows_of(s, GARBAGE_BROWN) == (1, 12) and rows_of(s, (235, 235, 235)) == (4, 9)
 
