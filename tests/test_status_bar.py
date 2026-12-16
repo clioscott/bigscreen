@@ -917,6 +917,54 @@ def test_gap_changes_the_spacing(make):
     assert a.layout(ctx(TUE), W)[3] == b.layout(ctx(TUE), W)[3] - 4
 
 
+def _laid_out(make, ws, style=None):
+    r = make({"widgets": ws, **({"style": style} if style else {})}, [EXPORT])
+    r.feed.refresh(TUE.timestamp())
+    return r, r.layout(ctx(TUE), W)[3]
+
+
+def test_gap_after_one_widget(make):
+    base = [{"type": "next_meeting"}, {"type": "clock"}, {"type": "sun"}]
+    _, used = _laid_out(make, base)
+    _, wider = _laid_out(make, [{"type": "next_meeting", "gap_after": 6}, *base[1:]])
+    _, none = _laid_out(make, [{"type": "next_meeting", "gap_after": 0}, *base[1:]])
+    assert wider == used + 2 * (6 - 3) and none == used - 2 * 3     # only that one boundary changes
+
+
+def test_line_after_one_widget(make):
+    ws = [{"type": "next_meeting"}, {"type": "clock"}]
+    s = draw(make({"widgets": [{**ws[0], "line_after": False}, ws[1]]}, [EXPORT]))
+    assert not has(s, (45, 45, 45))                                      # this widget's line off
+    s = draw(make({"widgets": [{**ws[0], "line_after": True}, ws[1]], "style": {"separators": False}}, [EXPORT]))
+    assert has(s, (45, 45, 45))                                          # on, with the bar's lines off
+
+
+def test_line_sits_in_the_widgets_own_gap(make):
+    ws = [{"type": "next_meeting", "gap_after": 5}, {"type": "clock"}]
+    r = make({"widgets": ws}, [EXPORT])
+    s = draw(r)
+    nm_w = r.layout(ctx(TUE), W)[0][0]["forms"][0]
+    assert cols(s, (45, 45, 45)) == [nm_w + 5]
+
+
+def test_tray_spacing_uses_the_left_widget(make):
+    ws = [{"type": "next_meeting", "place": "tray", "gap_after": 6}, {"type": "clock", "place": "tray"}]
+    r = make({"widgets": ws}, [EXPORT])
+    s = draw(r)
+    items = r.layout(ctx(TUE), W)[0]
+    clock = next(it for it in items if it["w"].__class__.__name__ == "ClockWidget")
+    assert cols(s, (45, 45, 45)) == [W - clock["forms"][clock["form"]] - 6 - 1]
+
+
+@pytest.mark.parametrize("w, msg", [
+    ({"type": "sun", "gap_after": 9}, "space after"), ({"type": "sun", "gap_after": True}, "space after"),
+    ({"type": "sun", "line_after": "yes"}, "line after"),
+])
+def test_after_problems(w, msg):
+    assert any(msg in p for p in sb.problems({"widgets": [w]}))
+    assert not sb.problems({"widgets": [{"type": "sun", "gap_after": 0, "line_after": False}]})
+
+
 def test_a_missing_font_falls_back(make):
     r = make({"widgets": [{"type": "next_meeting", "font": "nope/none.bdf"}], "style": {"small_font": "x.bdf"}}, [EXPORT])
     assert r.widgets[0][1].fs.main is r.font and r.tiny is not None

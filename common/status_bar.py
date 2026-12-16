@@ -16,7 +16,8 @@ at all shows, the ``idle`` look does: a message, stars and a pixel cat, or nothi
 
 A widget can also have ``font`` / ``small_font`` (instead of the bar's) and ``colors`` ({key: "#rrggbb"}, the keys
 in its type's ``colors``). Fonts are paths under assets/fonts; the control panel offers approved Latin fonts that
-fit the 14-px strip. Rooms has its room list in ``rooms`` (common/rooms.py has the shape).
+fit the 14-px strip. ``gap_after`` (0-8 px each side) and ``line_after`` (true/false) set the space and the line
+between a widget and its right-hand neighbour; unset, the bar's ``gap`` and ``separators`` apply. Rooms has its room list in ``rooms`` (common/rooms.py has the shape).
 
 Everything is optional: a missing key takes the default here (the old section, ``default_message`` only, keeps its
 message as the idle text).
@@ -241,6 +242,18 @@ def settings(section: dict | None) -> dict:
     return out
 
 
+GAP_AFTER = (0, 8)
+
+
+def after(spec: dict, look: dict) -> tuple[int, bool]:
+    """(space each side, line?) between a widget and its right-hand neighbour: the widget's ``gap_after`` /
+    ``line_after``, or the bar's ``gap`` / ``separators`` when they're unset (None or missing)."""
+    g = spec.get("gap_after") if isinstance(spec, dict) else None
+    line = spec.get("line_after") if isinstance(spec, dict) else None
+    gap = g if isinstance(g, int) and not isinstance(g, bool) and GAP_AFTER[0] <= g <= GAP_AFTER[1] else look["gap"]
+    return gap, (line if isinstance(line, bool) else bool(look["separators"]))
+
+
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -277,6 +290,11 @@ def problems(section) -> list[str]:
                 for k in ("font", "small_font"):
                     if k in w and not font_ok(w[k]):
                         out.append(f"status bar {name}: {k.replace('_', ' ')} must be a .bdf path under assets/fonts")
+                g = w.get("gap_after")
+                if g is not None and (isinstance(g, bool) or not isinstance(g, int) or not GAP_AFTER[0] <= g <= GAP_AFTER[1]):
+                    out.append(f"status bar {name}: space after must be a whole number from {GAP_AFTER[0]} to {GAP_AFTER[1]}, or empty")
+                if w.get("line_after") is not None and not isinstance(w["line_after"], bool):
+                    out.append(f"status bar {name}: line after must be true, false or empty")
                 cols = w.get("colors")
                 if cols is not None:
                     if not isinstance(cols, dict):

@@ -69,9 +69,10 @@ class StatusBarRenderer(ModuleRenderer):
         look = self.look = st["style"]
         self.bg = sb.hex_rgb(look["background"])
         self.ink, self.dim = sb.hex_rgb(look["text"]), sb.hex_rgb(look["dim"])
-        self.sep_color = sb.hex_rgb(look["separator"]) if look["separators"] else None
+        self.line_color = sb.hex_rgb(look["separator"])        # a widget can ask for a line with the bar's off
         self.gap = look["gap"]
-        self.sep = 2 * self.gap + 1
+        self.sep = 2 * self.gap + 1                             # the bar's room between neighbours
+        self.slot_after = (self.gap, bool(look["separators"]))       # the shared slot keeps the bar's spacing
         self.dwell, self.slide = look["dwell_s"], min(look["slide_s"], look["dwell_s"] / 2)
         self.font = self._font(look["font"]) or self._font_cfg()
         self.tiny = self._font(look["small_font"]) or self._font(sb.STYLE_DEFAULTS["small_font"]) or self.font
@@ -101,6 +102,7 @@ class StatusBarRenderer(ModuleRenderer):
                 w = self.TYPES[t](self, spec)
             else:
                 continue
+            w.after = sb.after(spec, look)     # (space each side, line?) before its right-hand neighbour
             self.widgets.append((spec.get("place", "taskbar"), w))
         self._scratch = None
         self._animating = False
@@ -177,11 +179,10 @@ class StatusBarRenderer(ModuleRenderer):
         slot = []
 
         def need():
-            shown = [it for it in items if it not in slot]
-            n = len(shown) + (1 if slot else 0)
-            total = sum(it["forms"][it["form"]] for it in shown) + self.sep * max(0, n - 1)
-            if slot:
-                total += max(it["forms"][it["form"]] for it in slot)
+            order = self._order(items, slot)
+            total = sum(self._sep(b) for b in order[:-1])
+            for b in order:
+                total += max(it["forms"][it["form"]] for it in slot) if b == "slot" else b["forms"][b["form"]]
             return total
 
         # 1. compact forms, lowest priority first
@@ -214,6 +215,20 @@ class StatusBarRenderer(ModuleRenderer):
         if filler is not None and filler not in items:
             filler = None
         return items, slot, filler, need()
+
+    @staticmethod
+    def _order(items, slot):
+        """The boxes left to right: taskbar widgets, the shared slot ("slot"), tray widgets."""
+        shown = [it for it in items if it not in slot]
+        return ([it for it in shown if it["place"] != "tray"] + (["slot"] if slot else [])
+                + [it for it in shown if it["place"] == "tray"])
+
+    def _after(self, box):
+        return self.slot_after if box == "slot" else getattr(box["w"], "after", self.slot_after)
+
+    def _sep(self, box):
+        """The room between a box and its right-hand neighbour: its space each side and a pixel for the line."""
+        return 2 * self._after(box)[0] + 1
 
     def _failed(self, w):
         """A widget that raised is left off the bar (logged once) rather than taking the frame down."""
@@ -254,25 +269,26 @@ class StatusBarRenderer(ModuleRenderer):
         if self.bg != (0, 0, 0):
             canvas.FillRect(x, y, width, height, self.bg)
         extra = max(0, width - used)
-        shown = [it for it in items if it not in slot]
-        left = [it for it in shown if it["place"] != "tray"]
-        right = [it for it in shown if it["place"] == "tray"]
+        order = self._order(items, slot)
+        n_right = sum(1 for b in order if b != "slot" and b["place"] == "tray")
+        left, right = order[:len(order) - n_right], order[len(order) - n_right:]
+
+        def box_w(b):
+            if b == "slot":
+                return max(it["forms"][it["form"]] for it in slot)
+            return b["forms"][b["form"]] + (extra if b is filler else 0)
+
         boxes = []                                              # (item or "slot", box x, box w)
         cx = x
-        for it in left:
-            w = it["forms"][it["form"]] + (extra if it is filler else 0)
-            boxes.append((it, cx, w))
-            cx += w + self.sep
-        if slot:
-            w = max(it["forms"][it["form"]] for it in slot)
-            boxes.append(("slot", cx, w))
-            cx += w + self.sep
+        for b in left:
+            boxes.append((b, cx, box_w(b)))
+            cx += box_w(b) + self._sep(b)
         rx = x + width
-        for it in reversed(right):
-            w = it["forms"][it["form"]] + (extra if it is filler else 0)
-            rx -= w
-            boxes.append((it, rx, w))
-            rx -= self.sep
+        for j in range(len(right) - 1, -1, -1):
+            rx -= box_w(right[j])
+            boxes.append((right[j], rx, box_w(right[j])))
+            if j:
+                rx -= self._sep(right[j - 1])
         boxes.sort(key=lambda b: b[1])
 
         for i, (it, bx, bw) in enumerate(boxes):
@@ -280,8 +296,9 @@ class StatusBarRenderer(ModuleRenderer):
                 self._draw_slot(canvas, slot, bx, y, bw, height, ctx, x)
             else:
                 self._draw_clipped(canvas, [(it, bx)], bx, y, bw, height, ctx, x)
-            if self.sep_color and i + 1 < len(boxes) and boxes[i + 1][1] - (bx + bw) == self.sep:   # neighbours
-                canvas.FillRect(bx + bw + self.gap, y + 2, 1, height - 4, self.sep_color)
+            gap, line = self._after(it)
+            if line and i + 1 < len(boxes) and boxes[i + 1][1] - (bx + bw) == self._sep(it):   # neighbours
+                canvas.FillRect(bx + bw + gap, y + 2, 1, height - 4, self.line_color)
 
     def _draw_clipped(self, canvas, draws, bx, y, bw, h, ctx, x0):
         """Draw widgets (item, at x) into the box (bx, bw) only."""
