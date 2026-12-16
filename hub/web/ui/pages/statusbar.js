@@ -427,7 +427,10 @@ const LookEditor = {
     <div class="fields">
       <Field label="Lines between widgets"><ToggleRow label="Show them" v-model="st.separators"/></Field>
       <Field v-if="st.separators" label="Line colour"><ColorPick v-model="st.separator"/></Field>
-      <Field label="Space each side" hint="Between neighbours"><Stepper v-model="st.gap" :min="1" :max="8" unit="px"/></Field>
+      <Field label="Space each side" hint="Between neighbours"><Stepper v-model="st.gap" :min="0" :max="8" unit="px"/></Field>
+      <Field label="Line inset" hint="Rows left clear above and below each line"><Stepper v-model="st.line_inset" :min="0" :max="6" unit="px"/></Field>
+      <Field label="Left margin" hint="Before the first taskbar widget"><Stepper v-model="st.edge_left" :min="0" :max="40" unit="px"/></Field>
+      <Field label="Right margin" hint="After the last tray widget"><Stepper v-model="st.edge_right" :min="0" :max="40" unit="px"/></Field>
       <Field label="Shared slot: each widget" hint="When the bar is full"><Stepper v-model="st.dwell_s" :min="2" :max="60" unit="s"/></Field>
       <Field label="Slide to the next"><Stepper v-model="st.slide_s" :min="0" :max="2" :step="0.25" unit="s"/></Field>
     </div>
@@ -460,7 +463,20 @@ const WidgetLook = {
     const ownGap = computed({
       get: () => Number.isInteger(props.w.gap_after),
       set: (v) => { if (v) props.w.gap_after = 3; else delete props.w.gap_after; } });
-    return { defs, get, set, own, clear, setFont, texty, lineAfter, ownGap };
+    // padding, nudges and the gaps inside the widget: unset keys take the standard value (0 / the type's default)
+    const box = computed(() => props.meta.box || {});
+    const gaps = computed(() => (props.meta.spacing || {})[props.w.type] || {});
+    const boxGet = (k) => (Number.isInteger(props.w[k]) ? props.w[k] : 0);
+    const boxSet = (k, v) => { if (v === 0) delete props.w[k]; else props.w[k] = v; };
+    const gapGet = (k) => (props.w.spacing && Number.isInteger(props.w.spacing[k]) ? props.w.spacing[k] : gaps.value[k][0]);
+    const gapSet = (k, v) => {
+      if (v === gaps.value[k][0]) { if (props.w.spacing) { delete props.w.spacing[k]; if (!Object.keys(props.w.spacing).length) delete props.w.spacing; } return; }
+      if (!props.w.spacing) props.w.spacing = {};
+      props.w.spacing[k] = v;
+    };
+    const spacingChanged = computed(() => Object.keys(box.value).some((k) => props.w[k] !== undefined) || !!props.w.spacing);
+    const resetSpacing = () => { for (const k of Object.keys(box.value)) delete props.w[k]; delete props.w.spacing; };
+    return { defs, get, set, own, clear, setFont, texty, lineAfter, ownGap, box, gaps, boxGet, boxSet, gapGet, gapSet, spacingChanged, resetSpacing };
   },
   template: `<div class="stack" style="gap:10px">
     <div class="section-title">Look</div>
@@ -475,6 +491,16 @@ const WidgetLook = {
       <Field label="Space after" hint="Each side of the line, before the next widget">
         <div class="row nowrap" style="gap:8px"><Seg v-model="ownGap" :options="[{value:false, label:'Bar\\'s'}, {value:true, label:'Own'}]"/>
           <Stepper v-if="ownGap" v-model="w.gap_after" :min="0" :max="8" unit="px"/></div></Field>
+    </div>
+    <div class="row"><div class="section-title">Position and spacing</div><span class="spacer"></span>
+      <button class="btn sm ghost" :disabled="!spacingChanged" @click="resetSpacing"><Icon name="RotateCcw" :size="13"/>Standard spacing</button></div>
+    <div class="fields">
+      <Field v-for="(b, k) in box" :key="k" :label="b[2]" :hint="k.startsWith('nudge') ? 'Moves what it draws, kept inside its box' : 'Extra room inside its box'">
+        <Stepper :modelValue="boxGet(k)" @update:modelValue="v => boxSet(k, v)" :min="b[0]" :max="b[1]" unit="px"/></Field>
+    </div>
+    <div v-if="Object.keys(gaps).length" class="fields">
+      <Field v-for="(g, k) in gaps" :key="k" :label="g[3]">
+        <Stepper :modelValue="gapGet(k)" @update:modelValue="v => gapSet(k, v)" :min="g[1]" :max="g[2]" unit="px"/></Field>
     </div></div>`,
 };
 

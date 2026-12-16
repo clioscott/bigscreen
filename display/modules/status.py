@@ -16,6 +16,8 @@ import time
 import traceback
 from datetime import date
 
+import numpy as np
+
 from common import status_bar as sb
 from display.gfx import Canvas, graphics, resolve_asset
 from display.modules import status_widgets as sw
@@ -70,6 +72,8 @@ class StatusBarRenderer(ModuleRenderer):
         self.bg = sb.hex_rgb(look["background"])
         self.ink, self.dim = sb.hex_rgb(look["text"]), sb.hex_rgb(look["dim"])
         self.line_color = sb.hex_rgb(look["separator"])        # a widget can ask for a line with the bar's off
+        self.edges = (look["edge_left"], look["edge_right"])
+        self.line_inset = look["line_inset"]
         self.gap = look["gap"]
         self.sep = 2 * self.gap + 1                             # the bar's room between neighbours
         self.slot_after = (self.gap, bool(look["separators"]))       # the shared slot keeps the bar's spacing
@@ -103,6 +107,7 @@ class StatusBarRenderer(ModuleRenderer):
             else:
                 continue
             w.after = sb.after(spec, look)     # (space each side, line?) before its right-hand neighbour
+            w.box = sb.box(spec)               # its padding and nudges
             self.widgets.append((spec.get("place", "taskbar"), w))
         self._scratch = None
         self._animating = False
@@ -163,7 +168,9 @@ class StatusBarRenderer(ModuleRenderer):
         items = []
         for place, w in self.widgets:
             try:
-                forms = [int(f) for f in w.forms(ctx) if f > 0]
+                bx = getattr(w, "box", None) or {}
+                pad = bx.get("pad_left", 0) + bx.get("pad_right", 0)
+                forms = [int(f) + pad for f in w.forms(ctx) if f > 0]
                 fill = bool(forms and getattr(w, "fill", None) and w.fill(ctx))
             except Exception:
                 self._failed(w)
@@ -243,7 +250,12 @@ class StatusBarRenderer(ModuleRenderer):
         ctx.now = time.time() if now is None else now
         ctx.today = date.today().isoformat() if now is None else date.fromtimestamp(now).isoformat()
         self.feed.refresh(ctx.now)
+        x0, full_w = x, width
+        el, er = self.edges
+        el = min(el, width)
+        x, width = x + el, max(0, width - el - er)               # the bar's margins
         items, slot, filler, used = self.layout(ctx, width)
+        width, x = full_w, x0
         if self._scratch is None or self._scratch.width != width or self._scratch.height != height:
             self._scratch = Canvas(width, height)
         self._animating = any(getattr(it["w"], "is_animating", False) for it in items) or len(slot) > 1
@@ -263,12 +275,12 @@ class StatusBarRenderer(ModuleRenderer):
             if self.message:
                 f = self.font                    # a row above the widgets' baseline, kept inside the strip
                 baseline = y + max(f.baseline, min(self.fs.base - 1, height - (f.height - f.baseline)))
-                graphics.DrawText(canvas, self.font, x + 2, baseline, self.color, self.message)
+                graphics.DrawText(canvas, self.font, x + 2 + el, baseline, self.color, self.message)
             return
 
         if self.bg != (0, 0, 0):
             canvas.FillRect(x, y, width, height, self.bg)
-        extra = max(0, width - used)
+        extra = max(0, width - el - er - used)
         order = self._order(items, slot)
         n_right = sum(1 for b in order if b != "slot" and b["place"] == "tray")
         left, right = order[:len(order) - n_right], order[len(order) - n_right:]
@@ -279,11 +291,11 @@ class StatusBarRenderer(ModuleRenderer):
             return b["forms"][b["form"]] + (extra if b is filler else 0)
 
         boxes = []                                              # (item or "slot", box x, box w)
-        cx = x
+        cx = x + el
         for b in left:
             boxes.append((b, cx, box_w(b)))
             cx += box_w(b) + self._sep(b)
-        rx = x + width
+        rx = x + width - er
         for j in range(len(right) - 1, -1, -1):
             rx -= box_w(right[j])
             boxes.append((right[j], rx, box_w(right[j])))
@@ -298,18 +310,41 @@ class StatusBarRenderer(ModuleRenderer):
                 self._draw_clipped(canvas, [(it, bx)], bx, y, bw, height, ctx, x)
             gap, line = self._after(it)
             if line and i + 1 < len(boxes) and boxes[i + 1][1] - (bx + bw) == self._sep(it):   # neighbours
-                canvas.FillRect(bx + bw + gap, y + 2, 1, height - 4, self.line_color)
+                li = min(self.line_inset, (height - 1) // 2)
+                canvas.FillRect(bx + bw + gap, y + li, 1, height - 2 * li, self.line_color)
 
     def _draw_clipped(self, canvas, draws, bx, y, bw, h, ctx, x0):
         """Draw widgets (item, at x) into the box (bx, bw) only."""
         s = self._scratch
         sx = bx - x0
         s.buf[:, max(0, sx):sx + bw] = self.bg
+        lo, hi = max(0, sx), min(s.width, sx + bw)
         for it, at in draws:
+            w = it["w"]
+            bxs = getattr(w, "box", None) or {}
+            pl, pr = bxs.get("pad_left", 0), bxs.get("pad_right", 0)
+            dx, dy = bxs.get("nudge_x", 0), bxs.get("nudge_y", 0)
+            before = s.buf[:, lo:hi].copy()
             try:
-                it["w"].draw(s, at - x0, 0, bw, h, ctx, it["form"])
+                w.draw(s, at - x0 + pl + dx, 0, max(0, bw - pl - pr), h, ctx, it["form"])
             except Exception:
-                self._failed(it["w"])
+                self._failed(w)
+            # keep only what it drew inside its own area (its box less the padding; during a slot slide, its half),
+            # so padding stays clear and a slide never spills into the other widget
+            a, b = max(lo, at - x0 + pl), min(hi, at - x0 + bw - pr)
+            keep = s.buf[:, a:b].copy() if b > a else None
+            s.buf[:, lo:hi] = before
+            if keep is None:
+                continue
+            if dy:                               # move what it drew up or down
+                moved = np.empty_like(keep)
+                moved[:] = self.bg
+                if dy > 0:
+                    moved[dy:h] = keep[:h - dy]
+                else:
+                    moved[:h + dy] = keep[-dy:]
+                keep = moved
+            s.buf[:, a:b] = keep
         canvas.Blit(s.buf[:, max(0, sx):sx + bw], bx, y)
 
     def _draw_slot(self, canvas, slot, bx, y, bw, h, ctx, x0):

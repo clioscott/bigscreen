@@ -993,7 +993,7 @@ def test_fonts_of_every_shape_draw(make, rel, h):
 
 @pytest.mark.parametrize("section, msg", [
     ({"style": {"text": "red"}}, "colour like"),
-    ({"style": {"gap": 30}}, "gap must be from 1 to 8"),
+    ({"style": {"gap": 30}}, "gap must be from 0 to 8"),
     ({"style": {"font": "../secret.bdf"}}, "bdf path"),
     ({"style": {"wobble": 1}}, "unknown setting"),
     ({"widgets": [{"type": "sun", "colors": {"sunset": "#12"}}]}, "colour sunset"),
@@ -1142,3 +1142,84 @@ def test_kinds_preview_bad_input(hub):
         app.status_bar_kinds_preview({"widget": {}, "scale": "big"})
     assert e.value.status_code == 400
     assert app.status_bar_kinds_preview({"widget": {"on": False}, "scale": 1}).status_code == 200
+
+
+# -- margins, padding, nudges and the gaps inside widgets -----------------------------------------------------------
+def test_bar_margins_move_both_ends(make):
+    ws = [{"type": "next_meeting"}, {"type": "pickup", "place": "tray"}]
+    plain = lit(draw(make({"widgets": [ws[0]]}, [EXPORT])))
+    edged = lit(draw(make({"widgets": [ws[0]], "style": {"edge_left": 5}}, [EXPORT])))
+    assert edged[0] == plain[0] + 5
+    r = make({"widgets": [{"type": "clock", "place": "tray"}], "style": {"edge_right": 7}})
+    assert lit(draw(r))[1] <= W - 1 - 7
+
+
+def test_line_inset(make):
+    ws = [{"type": "next_meeting"}, {"type": "clock"}]
+    s = draw(make({"widgets": ws, "style": {"line_inset": 0}}, [EXPORT]))
+    x = cols(s, (45, 45, 45))[0]
+    assert (s[:, x] == 45).all(axis=1).sum() == H
+    s = draw(make({"widgets": ws}, [EXPORT]))
+    assert (s[:, cols(s, (45, 45, 45))[0]] == 45).all(axis=1).sum() == H - 4
+
+
+def test_padding_widens_a_widget_and_moves_its_drawing(make):
+    base = [{"type": "next_meeting"}, {"type": "clock"}]
+    _, used = _laid_out(make, base)
+    _, padded = _laid_out(make, [{"type": "next_meeting", "pad_left": 4, "pad_right": 2}, base[1]])
+    assert padded == used + 6
+    a = lit(draw(make({"widgets": [base[0]]}, [EXPORT])))
+    b = lit(draw(make({"widgets": [{"type": "next_meeting", "pad_left": 4}]}, [EXPORT])))
+    assert b[0] == a[0] + 4
+
+
+def test_nudges_move_what_a_widget_draws(make):
+    a = draw(make({"widgets": [{"type": "next_meeting"}]}, [EXPORT]))
+    r = draw(make({"widgets": [{"type": "next_meeting", "nudge_x": 2, "pad_left": 2}]}, [EXPORT]))
+    d = draw(make({"widgets": [{"type": "next_meeting", "nudge_y": 1}]}, [EXPORT]))
+    assert lit(r)[0] == lit(a)[0] + 4
+    rows = lambda s: np.flatnonzero(s.any(axis=(1, 2)))
+    assert rows(d)[0] == rows(a)[0] + 1 and rows(d)[-1] == min(H - 1, rows(a)[-1] + 1)
+
+
+def test_inner_gaps_change_the_widths(make):
+    _, used = _laid_out(make, [{"type": "next_meeting"}])
+    _, wider = _laid_out(make, [{"type": "next_meeting", "spacing": {"label_gap": 7}}])
+    assert wider == used + 4
+    _, tight = _laid_out(make, [{"type": "next_meeting", "spacing": {"day_time_extra": -2}}])
+    assert tight == used - 2
+
+
+def test_defaults_draw_the_bar_as_before(make):
+    ws = [{"type": "next_meeting"}, {"type": "clock"}, {"type": "sun"}, {"type": "pickup", "place": "tray"}]
+    spelled = {k: d for k, (d, *_r) in sb.SPACING["next_meeting"].items()}
+    a = draw(make({"widgets": ws}, [EXPORT]))
+    b = draw(make({"widgets": [{**ws[0], "spacing": spelled, "pad_left": 0, "nudge_y": 0}, *ws[1:]],
+                   "style": {"edge_left": 0, "line_inset": 2}}, [EXPORT]))
+    assert (a == b).all()
+
+
+@pytest.mark.parametrize("w, msg", [
+    ({"type": "sun", "pad_left": 30}, "padding left"), ({"type": "sun", "nudge_y": 1.5}, "nudge down"),
+    ({"type": "sun", "spacing": {"icon_gap": 40}}, "Icon → RISE/SET"), ({"type": "sun", "spacing": {"wat": 1}}, "unknown spacing"),
+    ({"type": "sun", "spacing": 3}, "spacing must be"),
+])
+def test_spacing_problems(w, msg):
+    assert any(msg in p for p in sb.problems({"widgets": [w]})), sb.problems({"widgets": [w]})
+
+
+def test_padding_stays_clear_even_when_a_widget_is_nudged_into_it(make):
+    s = draw(make({"widgets": [{"type": "next_meeting", "pad_left": 4, "nudge_x": -4}]}, [EXPORT]))
+    assert not s[:, :4].any()                                   # what was nudged into the padding is cut off
+    plain = lit(draw(make({"widgets": [{"type": "next_meeting"}]}, [EXPORT])))
+    assert lit(s)[0] == plain[0] + 4
+
+
+def test_weather_degree_gap_adds_its_full_value():
+    from display.modules.status_widgets import WeatherWidget
+    class Bar:
+        def fontset(self, spec): return None
+        def colours(self, spec): return {}
+    w0 = WeatherWidget(Bar(), {"type": "weather"})
+    w2 = WeatherWidget(Bar(), {"type": "weather", "spacing": {"deg_gap": 2}})
+    assert w0.sp["deg_gap"] == 0 and w2.sp["deg_gap"] == 2
