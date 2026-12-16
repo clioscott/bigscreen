@@ -572,6 +572,9 @@ def test_garbage_bin_icons(make):
         assert has(strip, rgb)
     r = make({"widgets": [{"type": "pickup", "style": "icons", "colors": {"recycle_icon": "#ff0000"}}]}, [], now=WED)
     assert has(draw(r), (255, 0, 0))                          # the colour setting still recolours a bin
+    r = make({"widgets": [{"type": "pickup", "style": "icons"}],
+              "pickup_schedule": {"2026-12-16": ["GARBAGE", "BULKY"]}}, [], now=WED)
+    assert r.widgets[0][1].forms(ctx(WED)) == [9]           # a bin with no art takes no room
 
 
 class FakeScreen:

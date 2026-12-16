@@ -361,6 +361,8 @@ class PickupWidget:
                 if t.hour >= self.EVE_HOUR:
                     nxt = (datetime.date.fromisoformat(ctx.today) + datetime.timedelta(days=1)).isoformat()
                     bins, tmrw = tuple(self.schedule.get(nxt, ())), True
+            if self.icons:
+                bins = tuple(b for b in bins if b in self._art)      # a bin with no art takes no room
             self._bins, self._tmrw = bins, tmrw
         return self._bins, self._tmrw
 
@@ -375,8 +377,7 @@ class PickupWidget:
         if not bins:
             return []
         if self.icons:
-            return [self._lead() + sum(self._art[b][1].shape[1] for b in bins if b in self._art)
-                    + 2 * (len(bins) - 1)]
+            return [self._lead() + sum(self._art[b][1].shape[1] for b in bins) + 2 * (len(bins) - 1)]
         return [self._lead() + self._labels_w(self.fs.main, 4), self._lead() + self._labels_w(self.fs.small, 4)]
 
     def draw(self, canvas, x, y, w, h, ctx, form):
@@ -387,10 +388,9 @@ class PickupWidget:
             cursor += self._lead()
         if self.icons:
             for b in bins:
-                if b in self._art:
-                    arr, mask = self._art[b]
-                    canvas.Blit(arr, cursor, y + 2, mask)
-                    cursor += arr.shape[1] + 2
+                arr, mask = self._art[b]
+                canvas.Blit(arr, cursor, y + 2, mask)
+                cursor += arr.shape[1] + 2
             return
         big = form == 0
         font = self.fs.main if big else self.fs.small
