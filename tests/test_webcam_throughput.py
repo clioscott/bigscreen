@@ -88,6 +88,11 @@ def test_a_run_started_for_more_detail_carries_on_from_the_segment_in_flight():
     assert f._resume_point(None) is None and f._resume_point({"base": 0, "fps": 30, "fed": []}) is None
     f.dseq = 1000 + 40 * 30                                    # far past what was fed: start as usual
     assert f._resume_point(prev) is None
+    # a run that was itself resumed (dropped 1 s of segment 101 first), then kicked again after 4 s shown: it is
+    # 5 s into its timeline, the start of 102, not 4 s (which would replay the second it dropped)
+    resumed = {"base": 2000, "fps": 30, "skip": 30, "fed": [(101, 0.0, 5.0), (102, 5.0, 5.0)]}
+    f.dseq = 2000 + 4 * 30
+    assert f._resume_point(resumed) == (102, 0)
 
 
 def test_the_shared_config_is_parsed_once_per_change(tmp_path, monkeypatch):

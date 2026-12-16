@@ -911,6 +911,7 @@ class Feed:
         self.source = None               # what's being decoded now: {"w", "h", "fps", "vcodec"}
         self.hi = None                   # the hi picture now (plan()), or None: the lo one is enough
         self.extra = []                  # more exact hi pictures (plans()): one per other zone, each on its own pipe
+        self._multi_broken = False       # a run with a picture per zone wouldn't open: one shared region (plan())
         self._resume = False             # the next run carries on where this one stopped (_kick: more detail, a
         self._last_run = None            # higher rate): the last run's notes (_decode, _feed_segments)
         self.hw = False                 # decoding on the video engine
@@ -986,7 +987,7 @@ class Feed:
         done = self.dseq - (prev or {}).get("base", self.dseq)
         if not fed or fps <= 0 or done <= 0:
             return None
-        t = done / fps
+        t = (done + prev.get("skip", 0)) / fps          # (a run that was itself resumed dropped its first frames)
         for seq, start, dur in reversed(fed):
             if start <= t + 1e-6:
                 if t > start + dur + 1.0:                 # past the last segment fed (not expected): start as usual
@@ -1202,7 +1203,10 @@ class Feed:
         src = self.source or {}
         live = self.live_wants()
         force = True                                         # the wall is always cut from the stream's own pixels
-        ps = plans(src.get("w", 0), src.get("h", 0), live, force) if src and live and not self._hi_broken else []
+        many = not getattr(self, "_multi_broken", False)
+        ps = (plans(src.get("w", 0), src.get("h", 0), live, force) if many else
+              [p for p in [plan(src.get("w", 0), src.get("h", 0), live, force)] if p is not None]) \
+            if src and live and not self._hi_broken else []
         self.hi, self.extra = (ps[0] if ps else None), ps[1:]
         return media, title
 
@@ -1487,6 +1491,8 @@ class Feed:
                     if e.code == 404:                             # gone (or never made): on to the next; ffmpeg's
                         self._next_seq, prev = n + 1, s           # fps filter holds the picture over the gap
                         t += s.dur
+                        if not fed:                               # the segment a resumed run meant to carry on in
+                            run["skip"] = 0
                         continue
                     if e.code == 403:                             # the URL expired: look the stream up again
                         self._expired = self._restart = True
@@ -1523,8 +1529,8 @@ class Feed:
         outs = [p for p in [self.hi, *getattr(self, "extra", [])] if p is not None] if self.hi is not None else []
         pipes = [os.pipe() for _ in outs]                # one per hi picture: (read end here, write end for ffmpeg)
         hi_rs, hi_ws = [r for r, _ in pipes], [w for _, w in pipes]
-        args = self._args(media, hi_ws or None, hw, piped, gpu)
         try:
+            args = self._args(media, hi_ws or None, hw, piped, gpu)
             proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
                                     stdin=subprocess.PIPE if piped else None, pass_fds=tuple(hi_ws))
         except BaseException as e:
@@ -1594,6 +1600,9 @@ class Feed:
                     elif hw and any(s in " ".join(tail).lower() for s in ("vaapi", "hwaccel", "hardware device")):
                         _hw["failed"] = True               # the video engine won't open: decode in software
                         print(f"[webcams] no hardware decoding ({msg[:120]}); software from now on", flush=True)
+                        self._restart = True
+                    elif len(hi_rs) > 1 and not self._multi_broken:   # a picture per zone didn't open: one
+                        self._multi_broken = True                     # shared region next time (as before)
                         self._restart = True
                     elif hi_rs or self._run_hi:            # the two-picture run didn't open: lo only next time
                         self._hi_broken = True
