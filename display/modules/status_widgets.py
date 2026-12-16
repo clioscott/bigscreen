@@ -274,7 +274,7 @@ class NextMeetingWidget:
 
 
 # Richmond's bins, 11 px tall, drawn in the icon colour (B) with its shades: L lid, H highlight, D shadow. Fixed
-# colours: W wheels, g a glass bottle and c a can in the Blue Box.
+# colours: W wheels, w the Blue Box's white recycling sign.
 BIN_ART = {
     # 240 L garbage cart: lid with its lip, ribbed front, wheels at the foot
     "GARBAGE": (".HHHHHHH.",
@@ -288,32 +288,32 @@ BIN_ART = {
                 ".BBBBBBB.",
                 "WWDDDDDWW",
                 "WW.....WW"),
-    # Blue Box: an open crate with a bottle and a can standing in it, the hand slot in its front
-    "RECYCLE": ("....g......",
-                "....g......",
-                "...ggg.....",
-                "...ggg.cc..",
-                "LLLgggLccLL",
-                "HHHHHHHHHHH",
+    # Blue Box: the box seen straight on, its rim on top and a white recycling triangle on the front
+    "RECYCLE": ("HHHHHHHHHHH",
+                "LLLLLLLLLLL",
                 "BBBBBBBBBBB",
-                "BBBBDDDBBBB",
+                "BBBBBwBBBBB",
+                "BBBBwBwBBBB",
+                "BBBwBBBwBBB",
+                "BBwwwwwwwBB",
                 "BBBBBBBBBBB",
                 ".BBBBBBBBB.",
+                ".BBBBBBBBB.",
                 ".BBBBBBBBB."),
-    # Green Cart: the same cart with a leaf on its front
+    # Green Cart: a cart with a plain panel on its front, narrowing to the wheels
     "GREEN": (".HHHHHHH.",
               "LLLLLLLLL",
               ".BBBBBBB.",
-              ".BBBHHHB.",
-              ".BBHHHHB.",
-              ".BBHHHBB.",
-              ".BHBBBBB.",
+              ".BDDDDDB.",
+              ".BDBBBDB.",
+              ".BDBBBDB.",
+              ".BDDDDDB.",
               ".BBBBBBB.",
-              ".BBBBBBB.",
-              "WWDDDDDWW",
-              "WW.....WW"),
+              "..BBBBB..",
+              ".WBBBBBW.",
+              ".W.....W."),
 }
-BIN_FIXED = {"W": (70, 70, 70), "g": (170, 215, 190), "c": (200, 200, 205)}
+BIN_FIXED = {"W": (70, 70, 70), "w": (235, 235, 235)}
 
 
 def bin_icon(name, rgb):
