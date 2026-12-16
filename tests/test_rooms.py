@@ -75,6 +75,22 @@ def test_automatic_labels_and_icons(name, entity, label, icon):
     assert rooms.auto_icon(name, entity) == icon
 
 
+def test_colour_icons_fit_the_bar_and_their_palette():
+    for name, ic in rooms.COLOUR_ICONS.items():
+        rows = ic["rows"]
+        assert len(rows) <= 14 and len({len(r) for r in rows}) == 1 and len(rows[0]) <= 16, name
+        assert set("".join(rows)) <= {".", *ic["palette"]}, name
+        assert all(sb.hex_rgb(c) for c in ic["palette"].values()), name
+    ok = {"widgets": [{"type": "rooms", "rooms": [{"id": "climate.office_thermostat", "icon": "townhouse"}]}]}
+    assert sb.problems(ok) == []
+
+
+def test_a_colour_icon_draws_in_its_own_colours():
+    b = draw(bar({"show": "all", "rooms": [{"id": "climate.office_thermostat", "label": "", "icon": "townhouse"}]}))
+    pal = rooms.COLOUR_ICONS["townhouse"]["palette"]
+    assert has(b, sb.hex_rgb(pal["B"])) and has(b, sb.hex_rgb(pal["H"])) and has(b, sb.hex_rgb(pal["L"]))
+
+
 def test_icons_fit_the_bar():
     for name, art in rooms.ROOM_ICONS.items():
         assert len(art) <= 7 and len({len(r) for r in art}) == 1 and len(art[0]) <= 9, name

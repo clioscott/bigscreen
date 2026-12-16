@@ -2394,7 +2394,8 @@ def _rooms_meta():
     found = [{**r, "auto_label": rooms.auto_label(r.get("name") or "", r["id"]),
               "auto_icon": rooms.auto_icon(r.get("name") or "", r["id"])}
              for r in raw.get("rooms") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)]
-    return {"room_icons": rooms.ROOM_ICONS, "room_label_max": rooms.LABEL_MAX, "rooms": found,
+    # one-colour icons as their rows, colour ones as {"rows", "palette"}
+    return {"room_icons": {**rooms.ROOM_ICONS, **rooms.COLOUR_ICONS}, "room_label_max": rooms.LABEL_MAX, "rooms": found,
             "rooms_fetched": raw.get("_fetched_utc"), "ha_token": bool(indoor.token())}
 
 

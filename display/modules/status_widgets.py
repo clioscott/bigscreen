@@ -948,7 +948,19 @@ class HealthWidget:
 
 
 # --- rooms: indoor temperatures from Home Assistant -----------------------------------------------------------------
-ROOM_ICON_MASKS = {n: _art(*rows) for n, rows in rooms_mod.ROOM_ICONS.items()}
+def _room_layers(name):
+    """A room icon as [(mask, colour)] drawn in turn; colour None: the widget's icon colour."""
+    if name in rooms_mod.ROOM_ICONS:
+        return [(_art(*rooms_mod.ROOM_ICONS[name]), None)]
+    if name in rooms_mod.COLOUR_ICONS:
+        ic = rooms_mod.COLOUR_ICONS[name]
+        rows = ic["rows"]
+        return [(np.array([[ch == key for ch in r] for r in rows], bool), sb.hex_rgb(hexc))
+                for key, hexc in ic["palette"].items() if any(key in r for r in rows)]
+    return None
+
+
+ROOM_ICON_LAYERS = {n: _room_layers(n) for n in rooms_mod.ICON_NAMES}
 FLAME_MASK = _art(".#.", ".##", "###", "###", ".#.")
 STALE_INDOOR_SEC = 30 * 60
 ROOM_GAP = 4                                                  # between rooms shown side by side
@@ -983,11 +995,11 @@ class RoomsWidget:
         icon = spec.get("icon") if isinstance(spec.get("icon"), str) else rooms_mod.auto_icon(name, eid)
         t = float(data["temp"])
         heats = data.get("heating")
-        r = {"icon": ROOM_ICON_MASKS.get(icon), "label": label.upper()[:rooms_mod.LABEL_MAX],
+        r = {"icon": ROOM_ICON_LAYERS.get(icon), "label": label.upper()[:rooms_mod.LABEL_MAX],
              "full": f"{t:.1f}" if self.decimals else f"{round(t)}", "short": f"{round(t)}",
              "heating": bool(heats), "flame": self.flame and heats is not None}
         main, small = self.fs.main, self.fs.small
-        icon_w = r["icon"].shape[1] + 2 if r["icon"] is not None else 0
+        icon_w = r["icon"][0][0].shape[1] + 2 if r["icon"] is not None else 0
         label_w = text_w(small, r["label"]) + 2 if r["label"] else 0
         tail = DEG_MASK.shape[1] + (2 + FLAME_MASK.shape[1] if r["flame"] else 0)
         full = icon_w + label_w + text_w(main, r["full"]) + 1 + tail
@@ -1026,9 +1038,9 @@ class RoomsWidget:
         bar, fs = self.bar, self.fs
         cx = x
         if r["icon"] is not None:
-            m = r["icon"]
-            canvas.BlitMask(m, cx, y + (BAR_H - m.shape[0]) // 2, self.col["icon"])
-            cx += m.shape[1] + 2
+            for m, colour in r["icon"]:
+                canvas.BlitMask(m, cx, y + (BAR_H - m.shape[0]) // 2, colour or self.col["icon"])
+            cx += r["icon"][0][0].shape[1] + 2
         if r["label"] and (form == 0 or r["icon"] is None):
             cx += graphics.DrawText(canvas, fs.small, cx, y + fs.tbase, bar.c(self.col["label"]), r["label"]) + 2
         cx += graphics.DrawText(canvas, fs.main, cx, y + fs.base, bar.c(fs.ink), r["full"] if form == 0 else r["short"]) + 1

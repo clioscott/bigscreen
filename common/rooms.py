@@ -2,7 +2,8 @@
 icon when none is set, and the check of its room list.
 
 Icons are 1-px art, at most 7 rows and 9 columns, drawn in the bar's dim colour before a room's temperature; ``#`` is
-lit. The control panel's icon picker draws them from these rows.
+lit. Colour icons (``COLOUR_ICONS``) are up to the bar's full height, in their own palette. The control panel's icon
+picker draws both from these rows.
 
 A widget's ``rooms``: ``[{"id": "climate.office_thermostat", "label": "OFFICE", "icon": "desk"}, ...]``, in the
 order they show. A missing label or icon is worked out from the room's name; an empty one means none. No list: every
@@ -75,6 +76,32 @@ ROOM_ICONS = {
                     ".###."),
 }
 
+# Colour icons: rows of palette letters ("." clear), at most 14 rows (the bar's height) and 16 columns, drawn in
+# their own colours rather than the widget's icon colour.
+COLOUR_ICONS = {
+    # the townhouse from photos of it: brown lap siding upstairs, the upper floor over a recessed porch with its
+    # light and white door, the next unit stepped back with a lower roof, white-framed windows, stone below, hedges
+    "townhouse": {
+        "rows": ("RRRRRRRRRRR.....",
+                 "BBBBBBBBBB......",
+                 "bbWWWWWbbbRRRRRR",
+                 "BBWGGGWBBBBBBBBB",
+                 "bbWWWWWbbbbWWWWb",
+                 "BBBBBBBBBBBWGGWB",
+                 "bbbbbbbbbbbWWWWb",
+                 "RRRRRRDDLDbbbbbb",
+                 "SsSSsSDWWDSsSSsS",
+                 "sSSsSSDWGDSWWWWS",
+                 "SSsSsSDWWDsWGGWs",
+                 "SsSSSsDWWDSWWWWS",
+                 "HHHHSsDWWDSsHHHH",
+                 "HHHHHHDDDDHHHHHH"),
+        "palette": {"R": "#463e3a", "B": "#967350", "b": "#694e34", "S": "#afa08c", "s": "#736458",
+                    "W": "#ebebeb", "G": "#465f78", "D": "#281e18", "L": "#ffd278", "H": "#3c7832"},
+    },
+}
+ICON_NAMES = (*ROOM_ICONS, *COLOUR_ICONS)
+
 # words in a room's name -> the icon it gets when none is picked
 ICON_WORDS = (
     (("bed", "bedroom", "nursery", "guest"), "bed"),
@@ -137,6 +164,6 @@ def problems(rooms) -> list[str]:
         seen.add(r["id"])
         if not isinstance(r.get("label", ""), str) or len(r.get("label", "")) > LABEL_MAX:
             out.append(f"status bar Rooms: {r['id']} label must be text, {LABEL_MAX} characters at most")
-        if r.get("icon", "") not in ("", *ROOM_ICONS):
+        if r.get("icon", "") not in ("", *ICON_NAMES):
             out.append(f"status bar Rooms: {r['id']} has an unknown icon {r.get('icon')!r}")
     return out

@@ -84,11 +84,17 @@ function fillKinds(w, defs) {
   }
 }
 
-// A pixel icon from its rows ("#" lit), as crisp squares.
+// A pixel icon from its rows ("#" lit), as crisp squares. ``rows`` can also be a colour icon, {rows, palette}:
+// letters drawn in the palette's colours ("." clear).
 const PixIcon = {
-  props: { rows: Array, color: { type: String, default: "#ebebeb" }, px: { type: Number, default: 3 } },
-  template: `<svg :width="rows[0].length * px" :height="rows.length * px" style="display:block; shape-rendering:crispEdges">
-    <template v-for="(r, y) in rows" :key="y"><rect v-for="(ch, x) in r" v-show="ch === '#'" :key="x" :x="x * px" :y="y * px" :width="px - 0.5" :height="px - 0.5" :fill="color"/></template></svg>`,
+  props: { rows: [Array, Object], color: { type: String, default: "#ebebeb" }, px: { type: Number, default: 3 } },
+  setup(props) {
+    const lines = computed(() => (Array.isArray(props.rows) ? props.rows : props.rows.rows));
+    const fill = (ch) => (Array.isArray(props.rows) ? (ch === "#" ? props.color : null) : props.rows.palette[ch] || null);
+    return { lines, fill };
+  },
+  template: `<svg :width="lines[0].length * px" :height="lines.length * px" style="display:block; shape-rendering:crispEdges">
+    <template v-for="(r, y) in lines" :key="y"><rect v-for="(ch, x) in r" v-show="fill(ch)" :key="x" :x="x * px" :y="y * px" :width="px - 0.5" :height="px - 0.5" :fill="fill(ch) || 'none'"/></template></svg>`,
 };
 
 // A chip as the bar draws it, roughly (the exact one is the picture above the list).
