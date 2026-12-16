@@ -131,7 +131,7 @@ const KindsEditor = {
     const draw = async () => {
       try {
         const r = await fetch("/api/status_bar/kinds.png", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ widget: { kinds: props.w.kinds, font: props.w.font, small_font: props.w.small_font }, style: props.look, scale: 3 }) });
+          body: JSON.stringify({ widget: { kinds: props.w.kinds, font: props.w.font, small_font: props.w.small_font, rules: props.w.rules }, style: props.look, scale: 3 }) });
         if (!r.ok) { const d = await r.json().catch(() => ({})); err.value = d.detail || "Preview failed."; return; }
         const url = URL.createObjectURL(await r.blob());
         src.value = url; err.value = "";
@@ -139,7 +139,7 @@ const KindsEditor = {
         last = url;
       } catch { err.value = "Hub unreachable."; }
     };
-    watch(() => JSON.stringify([props.w.kinds, props.w.font, props.w.small_font, props.look]), () => { clearTimeout(timer); timer = setTimeout(draw, 200); }, { immediate: true });
+    watch(() => JSON.stringify([props.w.kinds, props.w.font, props.w.small_font, props.w.rules?.label, props.look]), () => { clearTimeout(timer); timer = setTimeout(draw, 200); }, { immediate: true });
     onBeforeUnmount(() => { clearTimeout(timer); if (last) URL.revokeObjectURL(last); });
     const own = computed(() => props.w.kinds.filter((k) => /^k\d{1,4}$/.test(k.id)));
     const builtIn = computed(() => props.w.kinds.filter((k) => !/^k\d{1,4}$/.test(k.id)));
@@ -308,7 +308,8 @@ const RulesEditor = {
     const switching = computed({ get: () => r.value.switch_after_min > 0, set: (v) => { r.value.switch_after_min = v ? 10 : 0; } });
     // each event's chip as the bar shows it under the Label setting (display/modules/status_widgets.py)
     const iconOnly = (k) => r.value.label === "icon" && k.icon;
-    const chipKind = (k) => (r.value.label === "full" || r.value.label === "short" ? { ...k, icon: "" } : k);
+    const textForm = (k) => (r.value.label === "full" || r.value.label === "short") && (k.label || k.short);
+    const chipKind = (k) => (textForm(k) ? { ...k, icon: "" } : k);
     const chipText = (k) => (iconOnly(k) ? "" : r.value.label === "full" ? k.label || k.short : k.short || k.label);
     return { r, has, flip, calOn, markerOn, markers, rows, picked, err, when, isPicked, switching, chipKind, chipText,
       jumpTo: (e) => emit("jump", e.start - 5) };
