@@ -41,7 +41,7 @@ def test_rooms_from_home_assistant_states():
                                       "sensor.garage_temperature"]
     kitchen, office, garage = got
     assert office == {"id": "climate.office_thermostat", "name": "Office thermostat", "temp": 21.5,
-                      "setpoint": 21.0, "heating": True, "humidity": None}       # neviweb130's heat level
+                      "setpoint": 21.0, "heating": True, "heat_pct": 40, "humidity": None}   # neviweb130's heat level
     assert kitchen["heating"] is False                                          # hvac_action wins
     assert garage["temp"] == 10.0 and garage["heating"] is None                 # °F sensor in °C
 
@@ -89,6 +89,66 @@ def test_a_colour_icon_draws_in_its_own_colours():
     b = draw(bar({"show": "all", "rooms": [{"id": "climate.office_thermostat", "label": "", "icon": "townhouse"}]}))
     pal = rooms.COLOUR_ICONS["townhouse"]["palette"]
     assert has(b, sb.hex_rgb(pal["B"])) and has(b, sb.hex_rgb(pal["H"])) and has(b, sb.hex_rgb(pal["L"]))
+
+
+def grid_data(**heat):
+    """Four rooms: (temp, heating, heat %) each."""
+    vals = {"climate.scotts_bedroom": (20.5, False, 0), "climate.office": (23.0, True, 40),
+            "climate.living_room": (20.0, False, 0), "climate.kitchen": (19.0, True, 100), **heat}
+    return {"_fetched_utc": NOW, "unit": "C",
+            "rooms": [{"id": k, "name": k, "temp": t, "setpoint": 20, "heating": h, "heat_pct": p}
+                      for k, (t, h, p) in vals.items()]}
+
+
+GRID = [{"id": i, "label": "", "icon": ""} for i in
+        ("climate.scotts_bedroom", "climate.office", "climate.living_room", "climate.kitchen")]
+
+
+def test_heat_level_from_the_heaters_output():
+    from display.modules.status_widgets import heat_level
+    assert [heat_level(p) for p in (1, 20, 21, 40, 60, 99, 100, 0)] == [1, 1, 2, 2, 3, 5, 5, 1]
+    assert heat_level(None) == 5                         # heating, no figure: full
+
+
+def test_grid_puts_four_rooms_two_up_two_down():
+    from display.modules.status_widgets import RoomsWidget
+    r = bar({"show": "grid", "rooms": GRID}, grid_data())
+    b = draw(r)
+    w = next(x for _, x in r.widgets if isinstance(x, RoomsWidget))
+    assert [c["full"] for c in w.cells] == ["20.5", "23.0", "20.0", "19.0"]
+    pal = rooms.COLOUR_ICONS["townhouse"]["palette"]
+    assert has(b, sb.hex_rgb(pal["B"]))                                   # the townhouse first
+    top, bottom = b[:7], b[7:]
+    assert (top != 0).any() and (bottom != 0).any()
+    # gauges: the office's (40 %: 2 px) upstairs right, the kitchen's (100 %: 5 px) downstairs right
+    flame_rows = lambda part: int((part == np.array(FLAME, np.uint8)).all(axis=2).sum())
+    assert flame_rows(top) == 2 and flame_rows(bottom) == 5
+
+
+def test_grid_keeps_places_for_a_room_not_reported():
+    from display.modules.status_widgets import RoomsWidget
+    d = grid_data()
+    d["rooms"] = [x for x in d["rooms"] if x["id"] != "climate.office"]
+    r = bar({"show": "grid", "rooms": GRID}, d)
+    draw(r)
+    w = next(x for _, x in r.widgets if isinstance(x, RoomsWidget))
+    assert w.cells[1] is None and w.cells[2]["full"] == "20.0"
+
+
+def test_grid_without_heating_shows_no_gauges_and_is_narrower():
+    on = bar({"show": "grid", "rooms": GRID}, grid_data())
+    off = bar({"show": "grid", "rooms": GRID, "heating": "off"}, grid_data())
+    assert not has(draw(off), FLAME)
+    assert width_of(draw(off)) == width_of(draw(on)) - 6                  # two gauge columns
+
+
+def test_grid_compact_form_is_whole_degrees():
+    from display.modules.status_widgets import RoomsWidget
+    r = bar({"show": "grid", "rooms": GRID}, grid_data())
+    draw(r)
+    w = next(x for _, x in r.widgets if isinstance(x, RoomsWidget))
+    full, compact = w.forms(type("C", (), {"now": NOW})())
+    assert compact < full and [c["short"] for c in w.cells] == ["20", "23", "20", "19"]
 
 
 def test_icons_fit_the_bar():

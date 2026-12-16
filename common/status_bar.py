@@ -78,14 +78,17 @@ WIDGET_TYPES = {
                                     "choices": [["problems", "Only when something's wrong"], ["always", "Always (OK when fine)"]]}}},
     "rooms": {"name": "Rooms",
               "about": "Indoor temperatures from Home Assistant's thermostats, each with a label and an icon, and a "
-                       "flame while a room is heating. One room at a time in turn, or all of them side by side.",
+                       "flame while a room is heating. One room at a time in turn, all of them side by side, or "
+                       "the first four in a grid by the townhouse (upstairs on top), each with a gauge of its "
+                       "heater's output while it's heating.",
               "rooms": True,
               "options": {"show": {"label": "Show", "default": "cycle",
-                                   "choices": [["cycle", "One room at a time"], ["all", "All side by side"]]},
+                                   "choices": [["cycle", "One room at a time"], ["all", "All side by side"],
+                                               ["grid", "Four in a grid"]]},
                           "decimals": {"label": "Temperature", "default": "one",
                                        "choices": [["one", "21.5°"], ["none", "22°"]]},
                           "heating": {"label": "Heating", "default": "flame",
-                                      "choices": [["flame", "A flame while heating"], ["off", "Not shown"]]}}},
+                                      "choices": [["flame", "A flame while heating (a gauge in the grid)"], ["off", "Not shown"]]}}},
     "calendar": {"name": "In progress", "fills": True,
                  "about": "What's on now, with its title: events (blue) and Focus Time (grey), taking turns every "
                           "15 s. Fills the room the other widgets leave.",

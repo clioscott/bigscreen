@@ -253,7 +253,8 @@ const RoomsEditor = {
       const t = props.meta.rooms_fetched;
       return t ? new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
     });
-    return { rows, picked, toggle, set, move, temp, fetched, reset: () => { delete props.w.rooms; } };
+    const SPOTS = ["Upstairs left", "Upstairs right", "Downstairs left", "Downstairs right"];
+    return { rows, picked, toggle, set, move, temp, fetched, SPOTS, reset: () => { delete props.w.rooms; } };
   },
   template: `<div class="stack" style="gap:12px">
     <div class="section-title">Rooms</div>
@@ -261,10 +262,12 @@ const RoomsEditor = {
       <span>The hub needs a Home Assistant token. In Home Assistant: your profile → Security → Long-lived access tokens → Create token, then save it on the server in <span class="mono">~/bigscreen-state/secrets/homeassistant.token</span>. Rooms show here within 2 minutes.</span></div>
     <div class="callout" v-else-if="!rows.length"><Icon name="Hourglass" :size="15"/>No rooms from Home Assistant yet: the Room temperatures job runs every 2 minutes (see Overview).</div>
     <div class="list" v-if="rows.length">
-      <div class="list-row" v-for="row in rows" :key="row.r.id" :style="row.on ? {} : {opacity: .55}" style="flex-wrap: wrap; gap:10px">
+      <div class="list-row" v-for="(row, i) in rows" :key="row.r.id" :style="row.on ? {} : {opacity: .55}" style="flex-wrap: wrap; gap:10px">
         <Toggle :modelValue="row.on" @update:modelValue="toggle(row)"/>
+        <span v-if="w.show === 'grid'" class="pill" :class="{accent: row.on && i < 4}" style="width: 92px; text-align:center"
+              title="Four in a grid: the first four rooms, in this order">{{ row.on && i < 4 ? SPOTS[i] : 'Not in grid' }}</span>
         <div style="width: 210px; min-width:0"><b class="ellipsis" style="display:block">{{ row.data ? row.data.name : row.r.id }}</b>
-          <span class="faint mono" style="font-size:12px">{{ row.data ? temp(row.data) : 'not reported now' }}<span v-if="row.data && row.data.heating" style="color:#ff7a1a"> · heating</span></span></div>
+          <span class="faint mono" style="font-size:12px">{{ row.data ? temp(row.data) : 'not reported now' }}<span v-if="row.data && row.data.heating" style="color:#ff7a1a"> · heating{{ row.data.heat_pct != null ? ' ' + row.data.heat_pct + '%' : '' }}</span></span></div>
         <template v-if="row.on">
           <Field label="Label" hint="Empty: icon only"><input class="input mono" style="width:100px" :value="row.r.label" :maxlength="meta.room_label_max" @input="set(row, 'label', $event.target.value)"></Field>
           <Field label="Icon"><IconPick :modelValue="row.r.icon" @update:modelValue="v => set(row, 'icon', v)" :icons="meta.room_icons"/></Field>

@@ -12,7 +12,10 @@ indoor.json::
 
     {"_fetched_utc": 1765900000.0, "unit": "C",
      "rooms": [{"id": "climate.office_thermostat", "name": "Office thermostat", "temp": 21.5, "setpoint": 21.0,
-                "heating": true, "humidity": 41}, ...]}
+                "heating": true, "heat_pct": 60, "humidity": 41}, ...]}
+
+``heat_pct``: the heater's output, 0-100 % (neviweb130's ``heat_level`` / ``pi_heating_demand``), or None when the
+thermostat doesn't say.
 
 Temperatures are always °C (a Fahrenheit HA is converted). Climate entities come first, then temperature sensors,
 each group in name order.
@@ -85,14 +88,16 @@ def rooms_of(states, fahrenheit=False) -> list:
             else:
                 heating = None
             hum = _num(a.get("current_humidity"))
+            pct = next((_num(a.get(k)) for k in ("heat_level", "pi_heating_demand") if _num(a.get(k)) is not None), None)
             climates.append({"id": eid, "name": name, "temp": temp, "setpoint": _c(a.get("temperature"), fahrenheit),
-                             "heating": heating, "humidity": None if hum is None else round(hum)})
+                             "heating": heating, "heat_pct": None if pct is None else max(0, min(100, round(pct))),
+                             "humidity": None if hum is None else round(hum)})
         elif eid.startswith("sensor.") and a.get("device_class") == "temperature":
             unit = str(a.get("unit_of_measurement") or "")
             temp = _c(s.get("state"), unit.endswith("F"))
             if temp is not None:
                 sensors.append({"id": eid, "name": name, "temp": temp, "setpoint": None, "heating": None,
-                                "humidity": None})
+                                "heat_pct": None, "humidity": None})
     key = lambda r: r["name"].lower()
     return sorted(climates, key=key) + sorted(sensors, key=key)
 
