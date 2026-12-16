@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from common import meeting_kinds, meetings
+from common import rooms as rooms_mod
 from common.meeting_icons import ICONS
 from common import status_bar as sb
 from display.gfx import graphics
@@ -931,6 +932,116 @@ class HealthWidget:
         cx = x + 4
         for text, colour in probs:
             cx += graphics.DrawText(canvas, tt, cx, y + self.fs.tbase, self.bar.c(colour), text) + 4
+
+
+# --- rooms: indoor temperatures from Home Assistant -----------------------------------------------------------------
+ROOM_ICON_MASKS = {n: _art(*rows) for n, rows in rooms_mod.ROOM_ICONS.items()}
+FLAME_MASK = _art(".#.", ".##", "###", "###", ".#.")
+STALE_INDOOR_SEC = 30 * 60
+ROOM_GAP = 4                                                  # between rooms shown side by side
+
+
+class RoomsWidget:
+    """Indoor temperatures (data/indoor.json, from Home Assistant): per room an icon, a label and the temperature
+    (``21.5°``), and a flame while it's heating. ``show: cycle``: one room at a time, sliding to the next every
+    ``dwell_s`` (the bar's shared-slot timing); ``all``: side by side. Compact: the icon (or the label when there's
+    no icon) and a whole-degree temperature. Rooms Home Assistant doesn't report right now are left out."""
+
+    def __init__(self, bar, spec):
+        self.bar = bar
+        self.fs = bar.fontset(spec)
+        self.col = bar.colours(spec)
+        self.cycle = spec.get("show", "cycle") != "all"
+        self.decimals = spec.get("decimals", "one") != "none"
+        self.flame = spec.get("heating", "flame") != "off"
+        chosen = spec.get("rooms")
+        self.chosen = [r for r in chosen if isinstance(r, dict) and isinstance(r.get("id"), str)] \
+            if isinstance(chosen, list) else []
+        self._raw = None
+        self._at = -100.0
+        self.rooms = []                    # [{"icon": mask | None, "label", "full", "short", "heating", "w": [full, compact]}]
+        self.is_animating = False
+
+    def _room(self, data, spec):
+        name, eid = data.get("name") or "", data["id"]
+        label = spec.get("label") if isinstance(spec.get("label"), str) else rooms_mod.auto_label(name, eid)
+        icon = spec.get("icon") if isinstance(spec.get("icon"), str) else rooms_mod.auto_icon(name, eid)
+        t = float(data["temp"])
+        heats = data.get("heating")
+        r = {"icon": ROOM_ICON_MASKS.get(icon), "label": label.upper()[:rooms_mod.LABEL_MAX],
+             "full": f"{t:.1f}" if self.decimals else f"{round(t)}", "short": f"{round(t)}",
+             "heating": bool(heats), "flame": self.flame and heats is not None}
+        main, small = self.fs.main, self.fs.small
+        icon_w = r["icon"].shape[1] + 2 if r["icon"] is not None else 0
+        label_w = text_w(small, r["label"]) + 2 if r["label"] else 0
+        tail = DEG_MASK.shape[1] + (2 + FLAME_MASK.shape[1] if r["flame"] else 0)
+        full = icon_w + label_w + text_w(main, r["full"]) + 1 + tail
+        compact = (icon_w or label_w) + text_w(main, r["short"]) + 1 + tail
+        r["w"] = [full, compact]
+        return r
+
+    def _refresh(self, now):
+        raw = self.bar.loader.get_data("indoor") if self.bar.loader else None
+        if raw is self._raw and 0 <= now - self._at < 30:
+            return self.rooms
+        self._raw, self._at, self.rooms = raw, now, []
+        if not isinstance(raw, dict) or not 0 <= now - float(raw.get("_fetched_utc") or 0) <= STALE_INDOOR_SEC:
+            return self.rooms
+        have = {r["id"]: r for r in raw.get("rooms") or []
+                if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("temp"), (int, float))}
+        picks = [(have[s["id"]], s) for s in self.chosen if s["id"] in have] if self.chosen else \
+            [(r, {}) for r in have.values()]
+        self.rooms = [self._room(d, s) for d, s in picks]
+        return self.rooms
+
+    def forms(self, ctx):
+        rooms = self._refresh(ctx.now)
+        self.is_animating = False
+        if not rooms:
+            return []
+        if self.cycle:
+            if len(rooms) > 1:
+                dwell, slide = self.bar.dwell, self.bar.slide
+                self.is_animating = slide > 0 and (ctx.now % dwell) > dwell - slide - 0.6
+            return [max(r["w"][0] for r in rooms), max(r["w"][1] for r in rooms)]
+        gaps = ROOM_GAP * (len(rooms) - 1)
+        return [sum(r["w"][0] for r in rooms) + gaps, sum(r["w"][1] for r in rooms) + gaps]
+
+    def _draw_room(self, canvas, x, y, r, form):
+        bar, fs = self.bar, self.fs
+        cx = x
+        if r["icon"] is not None:
+            m = r["icon"]
+            canvas.BlitMask(m, cx, y + (BAR_H - m.shape[0]) // 2, self.col["icon"])
+            cx += m.shape[1] + 2
+        if r["label"] and (form == 0 or r["icon"] is None):
+            cx += graphics.DrawText(canvas, fs.small, cx, y + fs.tbase, bar.c(self.col["label"]), r["label"]) + 2
+        cx += graphics.DrawText(canvas, fs.main, cx, y + fs.base, bar.c(fs.ink), r["full"] if form == 0 else r["short"]) + 1
+        canvas.BlitMask(DEG_MASK, cx, y + fs.deg_top, fs.ink)
+        cx += DEG_MASK.shape[1] + 2
+        if r["flame"] and r["heating"]:
+            canvas.BlitMask(FLAME_MASK, cx, y + (BAR_H - FLAME_MASK.shape[0]) // 2, self.col["heating"])
+
+    def draw(self, canvas, x, y, w, h, ctx, form):
+        rooms = self.rooms
+        if not rooms:
+            return
+        if not self.cycle:
+            cx = x
+            for r in rooms:
+                self._draw_room(canvas, cx, y, r, form)
+                cx += r["w"][form] + ROOM_GAP
+            return
+        n = len(rooms)
+        dwell, slide = self.bar.dwell, self.bar.slide
+        i = int(ctx.now // dwell) % n
+        phase = ctx.now % dwell
+        if n > 1 and slide > 0 and phase > dwell - slide:
+            off = round(w * (phase - (dwell - slide)) / slide)
+            self._draw_room(canvas, x - off, y, rooms[i], form)
+            self._draw_room(canvas, x + w - off, y, rooms[(i + 1) % n], form)
+        else:
+            self._draw_room(canvas, x, y, rooms[i], form)
 
 
 # --- idle: stars and a pixel cat ----------------------------------------------------------------------------------

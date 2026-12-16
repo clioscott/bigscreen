@@ -54,7 +54,7 @@ class FontSet:
 class StatusBarRenderer(ModuleRenderer):
     TYPES = {"calendar": sw.InProgressWidget, "weather": sw.WeatherWidget, "sun": sw.SunWidget,
              "clock": sw.ClockWidget, "market": sw.MarketWidget, "alert_icons": sw.AlertIconsWidget,
-             "health": sw.HealthWidget}
+             "health": sw.HealthWidget, "rooms": sw.RoomsWidget}
 
     def __init__(self, config, loader=None):
         super().__init__(config)
