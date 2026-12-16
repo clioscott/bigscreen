@@ -625,7 +625,7 @@ class WeatherWidget:
         return self.data
 
     def _temp_w(self, d):
-        return text_w(self.fs.main, d["temp"]) + max(0, self.sp["deg_gap"] - 1) + DEG_MASK.shape[1] + 1
+        return text_w(self.fs.main, d["temp"]) + self.sp["deg_gap"] + DEG_MASK.shape[1] + 1
 
     def forms(self, ctx):
         d = self._refresh(ctx.now)
@@ -649,7 +649,7 @@ class WeatherWidget:
         bar, f, tt = self.bar, self.fs.main, self.fs.small
         cx = x + ICON + self.sp["icon_gap"]
         cx += graphics.DrawText(canvas, f, cx, y + self.fs.base, bar.c(self.fs.ink), d["temp"])
-        cx += max(0, self.sp["deg_gap"] - 1)               # the font's own advance leaves 1 px
+        cx += self.sp["deg_gap"]                           # past the font's own advance
         canvas.BlitMask(DEG_MASK, cx, y + self.fs.deg_top, self.fs.ink)
         cx += DEG_MASK.shape[1] + 1
         if form == 0 and self.detail:

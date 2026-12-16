@@ -141,7 +141,7 @@ SPACING = {
     "pickup": {"lead": (3, 0, 12, "TMRW → bins"), "bin_gap": (2, 0, 12, "Bin → bin"),
                "chip_pad": (2, 0, 8, "Label padding"), "chip_gap": (2, 0, 12, "Label → label")},
     "calendar": {"chip_pad": (3, 0, 12, "Text padding")},
-    "weather": {"icon_gap": (3, 0, 12, "Icon → temperature"), "deg_gap": (1, 0, 8, "Digits → °"),
+    "weather": {"icon_gap": (3, 0, 12, "Icon → temperature"), "deg_gap": (0, 0, 8, "Digits → °"),
                 "detail_gap": (4, 0, 12, "Temperature → details")},
     "sun": {"icon_gap": (3, 0, 12, "Icon → RISE/SET"), "label_time_extra": (0, -4, 8, "RISE/SET → time (extra)")},
     "clock": {"label_time_extra": (0, -4, 8, "City → time (extra)")},

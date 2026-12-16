@@ -1206,3 +1206,20 @@ def test_defaults_draw_the_bar_as_before(make):
 ])
 def test_spacing_problems(w, msg):
     assert any(msg in p for p in sb.problems({"widgets": [w]})), sb.problems({"widgets": [w]})
+
+
+def test_padding_stays_clear_even_when_a_widget_is_nudged_into_it(make):
+    s = draw(make({"widgets": [{"type": "next_meeting", "pad_left": 4, "nudge_x": -4}]}, [EXPORT]))
+    assert not s[:, :4].any()                                   # what was nudged into the padding is cut off
+    plain = lit(draw(make({"widgets": [{"type": "next_meeting"}]}, [EXPORT])))
+    assert lit(s)[0] == plain[0] + 4
+
+
+def test_weather_degree_gap_adds_its_full_value():
+    from display.modules.status_widgets import WeatherWidget
+    class Bar:
+        def fontset(self, spec): return None
+        def colours(self, spec): return {}
+    w0 = WeatherWidget(Bar(), {"type": "weather"})
+    w2 = WeatherWidget(Bar(), {"type": "weather", "spacing": {"deg_gap": 2}})
+    assert w0.sp["deg_gap"] == 0 and w2.sp["deg_gap"] == 2

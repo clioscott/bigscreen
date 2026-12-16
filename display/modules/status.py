@@ -16,6 +16,8 @@ import time
 import traceback
 from datetime import date
 
+import numpy as np
+
 from common import status_bar as sb
 from display.gfx import Canvas, graphics, resolve_asset
 from display.modules import status_widgets as sw
@@ -316,24 +318,33 @@ class StatusBarRenderer(ModuleRenderer):
         s = self._scratch
         sx = bx - x0
         s.buf[:, max(0, sx):sx + bw] = self.bg
+        lo, hi = max(0, sx), min(s.width, sx + bw)
         for it, at in draws:
             w = it["w"]
             bxs = getattr(w, "box", None) or {}
             pl, pr = bxs.get("pad_left", 0), bxs.get("pad_right", 0)
             dx, dy = bxs.get("nudge_x", 0), bxs.get("nudge_y", 0)
+            before = s.buf[:, lo:hi].copy()
             try:
                 w.draw(s, at - x0 + pl + dx, 0, max(0, bw - pl - pr), h, ctx, it["form"])
             except Exception:
                 self._failed(w)
-            if dy:                               # move what it drew up or down, inside its own columns
-                a, b = max(0, sx, at - x0), min(s.width, sx + bw, at - x0 + bw)
-                if b > a:
-                    cols = s.buf[:h, a:b].copy()
-                    s.buf[:h, a:b] = self.bg
-                    if dy > 0:
-                        s.buf[dy:h, a:b] = cols[:h - dy]
-                    else:
-                        s.buf[:h + dy, a:b] = cols[-dy:]
+            # keep only what it drew inside its own area (its box less the padding; during a slot slide, its half),
+            # so padding stays clear and a slide never spills into the other widget
+            a, b = max(lo, at - x0 + pl), min(hi, at - x0 + bw - pr)
+            keep = s.buf[:, a:b].copy() if b > a else None
+            s.buf[:, lo:hi] = before
+            if keep is None:
+                continue
+            if dy:                               # move what it drew up or down
+                moved = np.empty_like(keep)
+                moved[:] = self.bg
+                if dy > 0:
+                    moved[dy:h] = keep[:h - dy]
+                else:
+                    moved[:h + dy] = keep[-dy:]
+                keep = moved
+            s.buf[:, a:b] = keep
         canvas.Blit(s.buf[:, max(0, sx):sx + bw], bx, y)
 
     def _draw_slot(self, canvas, slot, bx, y, bw, h, ctx, x0):
