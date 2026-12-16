@@ -131,7 +131,7 @@ const KindsEditor = {
     const draw = async () => {
       try {
         const r = await fetch("/api/status_bar/kinds.png", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ widget: { kinds: props.w.kinds, font: props.w.font, small_font: props.w.small_font }, style: props.look, scale: 3 }) });
+          body: JSON.stringify({ widget: { kinds: props.w.kinds, font: props.w.font, small_font: props.w.small_font, rules: props.w.rules }, style: props.look, scale: 3 }) });
         if (!r.ok) { const d = await r.json().catch(() => ({})); err.value = d.detail || "Preview failed."; return; }
         const url = URL.createObjectURL(await r.blob());
         src.value = url; err.value = "";
@@ -139,7 +139,7 @@ const KindsEditor = {
         last = url;
       } catch { err.value = "Hub unreachable."; }
     };
-    watch(() => JSON.stringify([props.w.kinds, props.w.font, props.w.small_font, props.look]), () => { clearTimeout(timer); timer = setTimeout(draw, 200); }, { immediate: true });
+    watch(() => JSON.stringify([props.w.kinds, props.w.font, props.w.small_font, props.w.rules?.label, props.look]), () => { clearTimeout(timer); timer = setTimeout(draw, 200); }, { immediate: true });
     onBeforeUnmount(() => { clearTimeout(timer); if (last) URL.revokeObjectURL(last); });
     const own = computed(() => props.w.kinds.filter((k) => /^k\d{1,4}$/.test(k.id)));
     const builtIn = computed(() => props.w.kinds.filter((k) => !/^k\d{1,4}$/.test(k.id)));
@@ -306,7 +306,12 @@ const RulesEditor = {
     // the client calls panel's markers, and any the rules name that it doesn't (so they can be switched off)
     const markers = computed(() => [...props.meta.markers, ...r.value.markers.filter((m) => !props.meta.markers.includes(m))]);
     const switching = computed({ get: () => r.value.switch_after_min > 0, set: (v) => { r.value.switch_after_min = v ? 10 : 0; } });
-    return { r, has, flip, calOn, markerOn, markers, rows, picked, err, when, isPicked, switching,
+    // each event's chip as the bar shows it under the Label setting (display/modules/status_widgets.py)
+    const iconOnly = (k) => r.value.label === "icon" && k.icon;
+    const textForm = (k) => (r.value.label === "full" || r.value.label === "short") && (k.label || k.short);
+    const chipKind = (k) => (textForm(k) ? { ...k, icon: "" } : k);
+    const chipText = (k) => (iconOnly(k) ? "" : r.value.label === "full" ? k.label || k.short : k.short || k.label);
+    return { r, has, flip, calOn, markerOn, markers, rows, picked, err, when, isPicked, switching, chipKind, chipText,
       jumpTo: (e) => emit("jump", e.start - 5) };
   },
   template: `<div class="two-col">
@@ -340,6 +345,8 @@ const RulesEditor = {
         <Field label="While it's on"><Seg v-model="switching" :options="[{value:false, label:'NOW until it ends'}, {value:true, label:'Next one after…'}]"/></Field>
         <Field v-if="switching" label="Minutes in"><Stepper v-model="r.switch_after_min" :min="1" :max="240" unit="min"/></Field>
         <Field label="Weekday"><Seg v-model="r.weekday" :options="[{value:'always', label:'TUE 14:00'}, {value:'not_today', label:'Not today'}, {value:'relative', label:'TODAY / TMRW'}]"/></Field>
+        <Field label="Label" hint="Auto: the widest that fits. Icon needs an icon on the kind (else the short text).">
+          <Seg v-model="r.label" :options="[{value:'auto', label:'Auto'}, {value:'full', label:'EXPORT'}, {value:'short', label:'EXP'}, {value:'icon', label:'Icon'}]"/></Field>
       </div>
       <div class="section-title">Start alert</div>
       <ToggleRow label="Flash and fill the free space when an event starts" v-model="r.alert.on"/>
@@ -357,7 +364,7 @@ const RulesEditor = {
         <div class="list-row" v-for="(e, i) in rows" :key="i + ':' + e.start + e.title" @click="jumpTo(e)" style="cursor:pointer"
              :style="isPicked(e, i) ? {background: 'var(--accent-soft)'} : (e.counts ? {} : {opacity: .5})">
           <span class="mono" style="width: 80px">{{ when(e.start) }}</span>
-          <KindChip :k="e.shows_as" :icons="meta.icons" :text="e.shows_as.short || e.shows_as.label"/>
+          <KindChip :k="chipKind(e.shows_as)" :icons="meta.icons" :text="chipText(e.shows_as)"/>
           <span class="ellipsis" style="flex:1; min-width:0">{{ e.title }}</span>
           <span v-if="isPicked(e, i)" class="pill accent">{{ picked.mode === 'next' ? 'Showing' : picked.mode === 'now' ? 'On now' : 'Alert' }}</span>
           <span v-else-if="e.counts" class="pill ok">Counts</span>
