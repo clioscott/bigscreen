@@ -80,15 +80,17 @@ def rooms_of(states, fahrenheit=False) -> list:
             temp = _c(a.get("current_temperature"), fahrenheit)
             if temp is None:
                 continue
+            # neviweb130's heater output (0-100 %) is the truth: its hvac_action stays "idle" while a baseboard runs at
+            # part output (heat_level 60, neviweb's own icon heat-3, hvac_action idle)
+            pct = next((_num(a.get(k)) for k in ("heat_level", "pi_heating_demand") if _num(a.get(k)) is not None), None)
             action = a.get("hvac_action")
-            if isinstance(action, str):
+            if pct is not None:
+                heating = pct > 0
+            elif isinstance(action, str):
                 heating = action == "heating"
-            elif _num(a.get("heat_level")) is not None:         # neviweb130: the heater's output, 0-100 %
-                heating = _num(a.get("heat_level")) > 0
             else:
                 heating = None
             hum = _num(a.get("current_humidity"))
-            pct = next((_num(a.get(k)) for k in ("heat_level", "pi_heating_demand") if _num(a.get(k)) is not None), None)
             climates.append({"id": eid, "name": name, "temp": temp, "setpoint": _c(a.get("temperature"), fahrenheit),
                              "heating": heating, "heat_pct": None if pct is None else max(0, min(100, round(pct))),
                              "humidity": None if hum is None else round(hum)})

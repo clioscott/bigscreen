@@ -969,6 +969,16 @@ GRID_COL_GAP = 3
 GAUGE_TRACK = (40, 40, 40)
 
 
+def outlined_text(canvas, font, x, base, colour, text, outline=None):
+    """Text with an optional 1-px outline (all eight neighbours) in ``outline``; returns the text's advance."""
+    if outline:
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                if dx or dy:
+                    graphics.DrawText(canvas, font, x + dx, base + dy, outline, text)
+    return graphics.DrawText(canvas, font, x, base, colour, text)
+
+
 def heat_level(pct):
     """A heater's output (0-100 %) as a gauge of 1-5 while it's heating; no figure: full."""
     if not isinstance(pct, (int, float)) or isinstance(pct, bool):
@@ -1010,7 +1020,8 @@ class RoomsWidget:
         r = {"icon": ROOM_ICON_LAYERS.get(icon), "label": label.upper()[:rooms_mod.LABEL_MAX],
              "full": f"{t:.1f}" if self.decimals else f"{round(t)}", "short": f"{round(t)}",
              "heating": bool(heats), "flame": self.flame and heats is not None,
-             "level": heat_level(data.get("heat_pct")) if heats else 0}
+             "level": heat_level(data.get("heat_pct")) if heats else 0,
+             "outline": sb.hex_rgb(spec.get("outline")) if spec.get("outline") else None}
         main, small = self.fs.main, self.fs.small
         icon_w = r["icon"][0][0].shape[1] + 2 if r["icon"] is not None else 0
         label_w = text_w(small, r["label"]) + 2 if r["label"] else 0
@@ -1070,7 +1081,8 @@ class RoomsWidget:
                     n = max(1, round(c["level"] * dh / 5))
                     canvas.FillRect(x + cx, base - n, 1, n, self.col["heating"])
                 cx += GRID_GAUGE
-            graphics.DrawText(canvas, fs.small, x + cx, base, self.bar.c(fs.ink), c["full"] if form == 0 else c["short"])
+            outlined_text(canvas, fs.small, x + cx, base, self.bar.c(fs.ink), c["full"] if form == 0 else c["short"],
+                          c["outline"] and self.bar.c(c["outline"]))
 
     def forms(self, ctx):
         rooms = self._refresh(ctx.now)
@@ -1096,7 +1108,8 @@ class RoomsWidget:
             cx += r["icon"][0][0].shape[1] + 2
         if r["label"] and (form == 0 or r["icon"] is None):
             cx += graphics.DrawText(canvas, fs.small, cx, y + fs.tbase, bar.c(self.col["label"]), r["label"]) + 2
-        cx += graphics.DrawText(canvas, fs.main, cx, y + fs.base, bar.c(fs.ink), r["full"] if form == 0 else r["short"]) + 1
+        cx += outlined_text(canvas, fs.main, cx, y + fs.base, bar.c(fs.ink), r["full"] if form == 0 else r["short"],
+                            r["outline"] and bar.c(r["outline"])) + 1
         canvas.BlitMask(DEG_MASK, cx, y + fs.deg_top, fs.ink)
         cx += DEG_MASK.shape[1] + 2
         if r["flame"] and r["heating"]:
