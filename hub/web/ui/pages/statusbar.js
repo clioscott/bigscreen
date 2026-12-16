@@ -137,7 +137,7 @@ const KindsEditor = {
     const draw = async () => {
       try {
         const r = await fetch("/api/status_bar/kinds.png", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ widget: { kinds: props.w.kinds, font: props.w.font, small_font: props.w.small_font, rules: props.w.rules }, style: props.look, scale: 3 }) });
+          body: JSON.stringify({ widget: { kinds: props.w.kinds, font: props.w.font, small_font: props.w.small_font, rules: props.w.rules, spacing: props.w.spacing }, style: props.look, scale: 3 }) });
         if (!r.ok) { const d = await r.json().catch(() => ({})); err.value = d.detail || "Preview failed."; return; }
         const url = URL.createObjectURL(await r.blob());
         src.value = url; err.value = "";
@@ -145,7 +145,7 @@ const KindsEditor = {
         last = url;
       } catch { err.value = "Hub unreachable."; }
     };
-    watch(() => JSON.stringify([props.w.kinds, props.w.font, props.w.small_font, props.w.rules?.label, props.look]), () => { clearTimeout(timer); timer = setTimeout(draw, 200); }, { immediate: true });
+    watch(() => JSON.stringify([props.w.kinds, props.w.font, props.w.small_font, props.w.rules?.label, props.w.spacing, props.look]), () => { clearTimeout(timer); timer = setTimeout(draw, 200); }, { immediate: true });
     onBeforeUnmount(() => { clearTimeout(timer); if (last) URL.revokeObjectURL(last); });
     const own = computed(() => props.w.kinds.filter((k) => /^k\d{1,4}$/.test(k.id)));
     const builtIn = computed(() => props.w.kinds.filter((k) => !/^k\d{1,4}$/.test(k.id)));
@@ -434,6 +434,16 @@ const LookEditor = {
       <Field label="Shared slot: each widget" hint="When the bar is full"><Stepper v-model="st.dwell_s" :min="2" :max="60" unit="s"/></Field>
       <Field label="Slide to the next"><Stepper v-model="st.slide_s" :min="0" :max="2" :step="0.25" unit="s"/></Field>
     </div>
+    <div class="faint" style="font-size:12.5px">Beside the bar: move the clock, the weekday and the date right / down (negative: left / up). Seen on the wall, not in the preview above.</div>
+    <div class="fields">
+      <Field label="Clock →"><Stepper v-model="st.clock_x" :min="-8" :max="8" unit="px"/></Field>
+      <Field label="Clock ↓"><Stepper v-model="st.clock_y" :min="-3" :max="3" unit="px"/></Field>
+      <Field label="Weekday →"><Stepper v-model="st.kanji_x" :min="-8" :max="8" unit="px"/></Field>
+      <Field label="Weekday ↓"><Stepper v-model="st.kanji_y" :min="-3" :max="3" unit="px"/></Field>
+      <Field label="Date →"><Stepper v-model="st.date_x" :min="-8" :max="8" unit="px"/></Field>
+      <Field label="Date ↓"><Stepper v-model="st.date_y" :min="-3" :max="3" unit="px"/></Field>
+      <Field label="Idle message ↓"><Stepper v-model="st.idle_y" :min="-4" :max="4" unit="px"/></Field>
+    </div>
     <div class="row"><span class="faint" style="font-size:12.5px">Fonts are approved Latin fonts no taller than the 14-px strip, drawn at their own size and centred in it. The preview above shows the result before you save.</span>
       <span class="spacer"></span><button class="btn sm" :disabled="!changed" @click="reset"><Icon name="RotateCcw" :size="14"/>Back to the standard look</button></div>
   </div>`,
@@ -466,6 +476,10 @@ const WidgetLook = {
     // padding, nudges and the gaps inside the widget: unset keys take the standard value (0 / the type's default)
     const box = computed(() => props.meta.box || {});
     const gaps = computed(() => (props.meta.spacing || {})[props.w.type] || {});
+    // keys ending "_y" move one part of the widget up or down; the rest are gaps
+    const pick = (nudge) => Object.fromEntries(Object.entries(gaps.value).filter(([k]) => k.endsWith("_y") === nudge));
+    const innerGaps = computed(() => pick(false));
+    const partNudges = computed(() => pick(true));
     const boxGet = (k) => (Number.isInteger(props.w[k]) ? props.w[k] : 0);
     const boxSet = (k, v) => { if (v === 0) delete props.w[k]; else props.w[k] = v; };
     const gapGet = (k) => (props.w.spacing && Number.isInteger(props.w.spacing[k]) ? props.w.spacing[k] : gaps.value[k][0]);
@@ -476,7 +490,7 @@ const WidgetLook = {
     };
     const spacingChanged = computed(() => Object.keys(box.value).some((k) => props.w[k] !== undefined) || !!props.w.spacing);
     const resetSpacing = () => { for (const k of Object.keys(box.value)) delete props.w[k]; delete props.w.spacing; };
-    return { defs, get, set, own, clear, setFont, texty, lineAfter, ownGap, box, gaps, boxGet, boxSet, gapGet, gapSet, spacingChanged, resetSpacing };
+    return { defs, get, set, own, clear, setFont, texty, lineAfter, ownGap, box, gaps, boxGet, boxSet, gapGet, gapSet, spacingChanged, resetSpacing, innerGaps, partNudges };
   },
   template: `<div class="stack" style="gap:10px">
     <div class="section-title">Look</div>
@@ -498,10 +512,17 @@ const WidgetLook = {
       <Field v-for="(b, k) in box" :key="k" :label="b[2]" :hint="k.startsWith('nudge') ? 'Moves what it draws, kept inside its box' : 'Extra room inside its box'">
         <Stepper :modelValue="boxGet(k)" @update:modelValue="v => boxSet(k, v)" :min="b[0]" :max="b[1]" unit="px"/></Field>
     </div>
-    <div v-if="Object.keys(gaps).length" class="fields">
-      <Field v-for="(g, k) in gaps" :key="k" :label="g[3]">
+    <div v-if="Object.keys(innerGaps).length" class="fields">
+      <Field v-for="(g, k) in innerGaps" :key="k" :label="g[3]">
         <Stepper :modelValue="gapGet(k)" @update:modelValue="v => gapSet(k, v)" :min="g[1]" :max="g[2]" unit="px"/></Field>
-    </div></div>`,
+    </div>
+    <template v-if="Object.keys(partNudges).length">
+      <div class="faint" style="font-size:12.5px">Move a part down (or up, below 0). 0 is centred on the clock's digits.</div>
+      <div class="fields">
+        <Field v-for="(g, k) in partNudges" :key="k" :label="g[3]">
+          <Stepper :modelValue="gapGet(k)" @update:modelValue="v => gapSet(k, v)" :min="g[1]" :max="g[2]" unit="px"/></Field>
+      </div>
+    </template></div>`,
 };
 
 // The bar with the page's unsaved settings, drawn on the hub by the display's own code, at a chosen moment.
