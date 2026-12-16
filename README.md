@@ -144,7 +144,7 @@ how far ahead, when to move on to the next one, the weekday label, which label i
 EXP, the icon, or icon + EXPORT) and the start alert's timing; beside them, the
 coming events with whether each counts and why not. The Look card sets the bar's font and small font (approved
 fonts that fit the 14-px strip, centred from their metrics), text, dim, background and separator colours, the space
-between widgets and the shared slot's timing; each widget can have its own fonts and colours. Next meeting's
+between widgets and the shared slot's timing; each widget can have its own fonts and colours, and its own space and line before the widget to its right. Next meeting's
 Labels set each kind's text, short text, pixel icon, chip or plain look and colours (Export, Consult, Review, other
 call types, meetings, and your own kinds matched by title words); when room is short the label drops to the icon
 and short text, then the icon alone.

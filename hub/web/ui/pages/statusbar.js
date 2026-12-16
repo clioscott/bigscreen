@@ -439,7 +439,14 @@ const WidgetLook = {
     // no font pickers for widgets that draw no text
     const texty = computed(() => props.w.type !== "alert_icons" && !(props.w.type === "pickup" && props.w.style === "icons"));
     const setFont = (k, v) => { if (v) props.w[k] = v; else delete props.w[k]; };
-    return { defs, get, set, own, clear, setFont, texty };
+    // the space and line between this widget and its right-hand neighbour (unset: the bar's Look)
+    const lineAfter = computed({
+      get: () => (props.w.line_after === true ? "on" : props.w.line_after === false ? "off" : "bar"),
+      set: (v) => { if (v === "bar") delete props.w.line_after; else props.w.line_after = v === "on"; } });
+    const ownGap = computed({
+      get: () => Number.isInteger(props.w.gap_after),
+      set: (v) => { if (v) props.w.gap_after = 3; else delete props.w.gap_after; } });
+    return { defs, get, set, own, clear, setFont, texty, lineAfter, ownGap };
   },
   template: `<div class="stack" style="gap:10px">
     <div class="section-title">Look</div>
@@ -449,6 +456,11 @@ const WidgetLook = {
       <Field v-for="(d, k) in defs" :key="k" :label="d[0]">
         <div class="row nowrap"><ColorPick :modelValue="get(k)" @update:modelValue="v => set(k, v)"/>
           <button v-if="own(k)" class="btn sm ghost icon-only" title="Back to the standard colour" @click="clear(k)"><Icon name="RotateCcw" :size="13"/></button></div></Field>
+      <Field label="Line after" hint="Between this widget and the one to its right">
+        <Seg v-model="lineAfter" :options="[{value:'bar', label:'Bar\\'s setting'}, {value:'on', label:'Line'}, {value:'off', label:'No line'}]"/></Field>
+      <Field label="Space after" hint="Each side of the line, before the next widget">
+        <div class="row nowrap" style="gap:8px"><Seg v-model="ownGap" :options="[{value:false, label:'Bar\\'s'}, {value:true, label:'Own'}]"/>
+          <Stepper v-if="ownGap" v-model="w.gap_after" :min="0" :max="8" unit="px"/></div></Field>
     </div></div>`,
 };
 
