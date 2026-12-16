@@ -16,6 +16,7 @@ optional and takes the default below::
      "lookahead_days": 7,
      "switch_after_min": 0,                   # 0: NOW until it ends; N: the next one once N minutes in
      "weekday": "always",                     # always | not_today (just the time today) | relative (TODAY, TMRW)
+     "day_place": "stacked",                  # stacked (the weekday over the time) | beside (TUE 14:00)
      "label": "auto",                         # auto (widest that fits) | full (EXPORT) | short (EXP) | icon | icon_full (icon + EXPORT)
      "alert": {"on": true, "before_s": 10, "after_s": 120, "burst_s": 30}}
 """
@@ -48,10 +49,12 @@ DEFAULT_RULES = {
     "lookahead_days": 7,
     "switch_after_min": 0,
     "weekday": "always",
+    "day_place": "stacked",
     "label": "auto",
     "alert": {"on": True, "before_s": 10, "after_s": 120, "burst_s": 30},
 }
 CHOICES = {"free": ("skip", "count"), "tentative": ("count", "skip"), "weekday": ("always", "not_today", "relative"),
+           "day_place": ("stacked", "beside"),
            "label": ("auto", "full", "short", "icon", "icon_full")}
 NUMBERS = {"min_minutes": (0, 600), "max_minutes": (0, 1440), "lookahead_days": (1, 31), "switch_after_min": (0, 240)}
 ALERT_NUMBERS = {"before_s": (0, 600), "after_s": (0, 1800), "burst_s": (0, 600)}

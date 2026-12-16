@@ -359,6 +359,7 @@ const RulesEditor = {
         <Field label="While it's on"><Seg v-model="switching" :options="[{value:false, label:'NOW until it ends'}, {value:true, label:'Next one after…'}]"/></Field>
         <Field v-if="switching" label="Minutes in"><Stepper v-model="r.switch_after_min" :min="1" :max="240" unit="min"/></Field>
         <Field label="Weekday"><Seg v-model="r.weekday" :options="[{value:'always', label:'TUE 14:00'}, {value:'not_today', label:'Not today'}, {value:'relative', label:'TODAY / TMRW'}]"/></Field>
+        <Field label="Weekday and time"><Seg v-model="r.day_place" :options="[{value:'stacked', label:'Stacked'}, {value:'beside', label:'Side by side'}]"/></Field>
         <Field label="Label" hint="Auto: the widest that fits. Icon needs an icon on the kind (else the short text).">
           <Seg v-model="r.label" :options="[{value:'auto', label:'Auto'}, {value:'full', label:'EXPORT'}, {value:'short', label:'EXP'}, {value:'icon', label:'Icon'}, {value:'icon_full', label:'Icon + EXPORT'}]"/></Field>
       </div>

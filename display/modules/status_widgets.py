@@ -223,8 +223,15 @@ class NextMeetingWidget:
         if mode == "now":
             return [v[3] + self.sp["label_gap"] + text_w(f, "NOW") for v in vs]
         day, at = self._when(start, ctx.now)
-        tail = self.sp["label_gap"] + (self._day_w(day) if day else 0) + text_w(tt, at)
+        if self._stacked(day):
+            tail = self.sp["label_gap"] + max(text_w(tt, day), text_w(tt, at))
+        else:
+            tail = self.sp["label_gap"] + (self._day_w(day) if day else 0) + text_w(tt, at)
         return [v[3] + tail for v in vs]
+
+    def _stacked(self, day):
+        """Weekday over the time (``day_place: stacked``), when there is a weekday and two lines fit in the bar."""
+        return bool(day) and self.rules["day_place"] == "stacked" and self.fs.two_lines
 
     DAY_TIME_GAP = 2                        # px between the weekday and the time (both in the small font)
 
@@ -275,6 +282,12 @@ class NextMeetingWidget:
             graphics.DrawText(canvas, f, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.col["now"]), "NOW")
             return
         day, at = self._when(start, ctx.now)
+        if self._stacked(day):              # the weekday over the time, the narrower one centred on the wider
+            dw, tw = text_w(tt, day), text_w(tt, at)
+            wide = max(dw, tw)
+            graphics.DrawText(canvas, tt, cx + (wide - dw) // 2, y + self.fs.l1 + self.sp["day_y"], bar.c(self.fs.dim), day)
+            graphics.DrawText(canvas, tt, cx + (wide - tw) // 2, y + self.fs.l2 + self.sp["time_y"], bar.c(self.fs.ink), at)
+            return
         if day:                             # weekday and time in the same font, on one baseline
             graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["day_y"], bar.c(self.fs.dim), day)
             cx += self._day_w(day)

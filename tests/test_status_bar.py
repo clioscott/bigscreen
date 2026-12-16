@@ -41,7 +41,8 @@ def at(h, m=0, s=0.0, day=TUE):
 
 
 EXPORT = ev("Acme Law - Export", at(14), 60)
-BASE = {"widgets": [{"type": "next_meeting"}, {"type": "pickup", "place": "tray"}]}     # the layout tests' bar
+BESIDE = {"type": "next_meeting", "rules": {"day_place": "beside"}}      # TUE 14:00 on one line
+BASE = {"widgets": [BESIDE, {"type": "pickup", "place": "tray"}]}     # the layout tests' bar
 WED_EXPORT = ev("Acme Law - Export", WED.replace(hour=14), 60)
 
 
@@ -1183,10 +1184,10 @@ def test_nudges_move_what_a_widget_draws(make):
 
 
 def test_inner_gaps_change_the_widths(make):
-    _, used = _laid_out(make, [{"type": "next_meeting"}])
-    _, wider = _laid_out(make, [{"type": "next_meeting", "spacing": {"label_gap": 7}}])
+    _, used = _laid_out(make, [BESIDE])
+    _, wider = _laid_out(make, [{**BESIDE, "spacing": {"label_gap": 7}}])
     assert wider == used + 4
-    _, tight = _laid_out(make, [{"type": "next_meeting", "spacing": {"day_time_extra": -2}}])
+    _, tight = _laid_out(make, [{**BESIDE, "spacing": {"day_time_extra": -2}}])
     assert tight == used - 2
 
 
@@ -1231,7 +1232,7 @@ def rows_of(strip, rgb):
     return (int(r[0]), int(r[-1])) if len(r) else None
 
 
-AUTO = {"type": "next_meeting", "rules": {"label": "auto"}, "kinds": [{"id": "Export", "icon": "export"}]}
+AUTO = {"type": "next_meeting", "rules": {"label": "auto", "day_place": "beside"}, "kinds": [{"id": "Export", "icon": "export"}]}
 
 
 def test_text_chips_and_small_text_share_the_clocks_centre(make):
@@ -1304,3 +1305,19 @@ def test_idle_message_nudge_stays_inside_the_bar(make):
     c = Canvas(448, 192)
     make({"widgets": [], "style": {"idle_y": -4}}).render(c, X, Y, W, H)
     assert not c.buf[:Y].any()                                # nothing above the bar
+
+
+def test_weekday_stacked_over_the_time_by_default(make):
+    stacked = {**AUTO, "rules": {"label": "auto"}}
+    s = draw(make({"widgets": [stacked]}, [EXPORT]))
+    s = s[:, cols(s, EXPORT_BLUE)[-1] + 1:]                   # right of the chip
+    day, at = rows_of(s, (120, 120, 120)), rows_of(s, (235, 235, 235))
+    assert day[1] < at[0]                                      # TUE above 14:00
+    day_cols, at_cols = cols(s, (120, 120, 120)), cols(s, (235, 235, 235))
+    assert at_cols[0] <= day_cols[0] and day_cols[-1] <= at_cols[-1]      # TUE centred over the wider time
+    _, beside = _laid_out(make, [AUTO])
+    _, used = _laid_out(make, [stacked])
+    assert used < beside
+    today = {**stacked, "rules": {"label": "auto", "weekday": "not_today"}}    # no weekday: the time on the one line
+    t = draw(make({"widgets": [today]}, [EXPORT]))
+    assert rows_of(t[:, cols(t, EXPORT_BLUE)[-1] + 1:], (235, 235, 235)) == (5, 9)
