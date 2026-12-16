@@ -310,7 +310,7 @@ const RulesEditor = {
     const iconOnly = (k) => r.value.label === "icon" && k.icon;
     const textForm = (k) => (r.value.label === "full" || r.value.label === "short") && (k.label || k.short);
     const chipKind = (k) => (textForm(k) ? { ...k, icon: "" } : k);
-    const chipText = (k) => (iconOnly(k) ? "" : r.value.label === "full" ? k.label || k.short : k.short || k.label);
+    const chipText = (k) => (iconOnly(k) ? "" : ["full", "icon_full"].includes(r.value.label) ? k.label || k.short : k.short || k.label);
     return { r, has, flip, calOn, markerOn, markers, rows, picked, err, when, isPicked, switching, chipKind, chipText,
       jumpTo: (e) => emit("jump", e.start - 5) };
   },
@@ -346,7 +346,7 @@ const RulesEditor = {
         <Field v-if="switching" label="Minutes in"><Stepper v-model="r.switch_after_min" :min="1" :max="240" unit="min"/></Field>
         <Field label="Weekday"><Seg v-model="r.weekday" :options="[{value:'always', label:'TUE 14:00'}, {value:'not_today', label:'Not today'}, {value:'relative', label:'TODAY / TMRW'}]"/></Field>
         <Field label="Label" hint="Auto: the widest that fits. Icon needs an icon on the kind (else the short text).">
-          <Seg v-model="r.label" :options="[{value:'auto', label:'Auto'}, {value:'full', label:'EXPORT'}, {value:'short', label:'EXP'}, {value:'icon', label:'Icon'}]"/></Field>
+          <Seg v-model="r.label" :options="[{value:'auto', label:'Auto'}, {value:'full', label:'EXPORT'}, {value:'short', label:'EXP'}, {value:'icon', label:'Icon'}, {value:'icon_full', label:'Icon + EXPORT'}]"/></Field>
       </div>
       <div class="section-title">Start alert</div>
       <ToggleRow label="Flash and fill the free space when an event starts" v-model="r.alert.on"/>

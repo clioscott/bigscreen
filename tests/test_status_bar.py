@@ -1016,6 +1016,8 @@ def test_labels_drop_to_icon_then_short(make):
     ("icon", "export", [("export", "")]),
     ("icon", "", [("", "EXP")]),                         # no icon on the kind: the short text
     ("full", "", [("", "EXPORT"), ("", "EXP")]),
+    ("icon_full", "export", [("export", "EXPORT"), ("export", "EXP"), ("export", "")]),
+    ("icon_full", "", [("", "EXPORT"), ("", "EXP")]),     # no icon on the kind: just the label
 ])
 def test_label_setting_picks_the_form(make, form, icon, want):
     from display.modules.status_widgets import NextMeetingWidget

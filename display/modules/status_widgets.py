@@ -150,8 +150,8 @@ class NextMeetingWidget:
     def _variants(self, kind):
         """The kind's label from widest to narrowest: [(k, icon name, text, width)]. ``kind``: (kind id, call
         type) from ``counted``. ``label: auto``: text and icon, then the icon and the short text, then the icon (or
-        short text) alone. ``full`` / ``short`` / ``icon``: just that (the short text for a kind with no icon), then
-        narrower forms only when there isn't room. With nothing at all, a small swatch of the kind's colour."""
+        short text) alone. ``full`` / ``short`` / ``icon`` / ``icon_full`` (icon and label): just that (the
+        text alone for a kind with no icon), then narrower forms only when there isn't room. With nothing at all, a small swatch of the kind's colour."""
         v = self._labels.get(kind)
         if v is None:
             kid, ctype = kind if isinstance(kind, tuple) else (None, kind)
@@ -163,6 +163,8 @@ class NextMeetingWidget:
                 cands = [("", label or short), ("", short), (icon, "")]
             elif form == "short":
                 cands = [("", short or label), (icon, "")]
+            elif form == "icon_full":
+                cands = [(icon, label or short), (icon, short), (icon, "")]
             elif form == "icon":
                 cands = [(icon, "")] if icon else [("", short or label)]
             else:
