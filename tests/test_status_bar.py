@@ -262,6 +262,33 @@ def test_start_alert_grows_out_of_the_widget_and_shrinks_back(make):
     assert not has(strip, BORDER_RED) and has(strip, GARBAGE_BROWN)
 
 
+def _span_at(make, r, t):
+    make.set_now(t)
+    red = cols(draw(r), BORDER_RED)
+    return (int(red[0]), int(red[-1])) if len(red) else None
+
+
+def test_takeover_starts_and_ends_on_the_frame(make):
+    """One renderer drawn frame after frame: the state cache never delays the alert's start or keeps it after."""
+    open_ = WED.replace(hour=13, minute=59, second=50)
+    end = WED.replace(hour=14, minute=2)
+    r = make(BASE, [WED_EXPORT], now=open_ - datetime.timedelta(seconds=0.05))
+    assert _span_at(make, r, open_ - datetime.timedelta(seconds=0.05)) is None
+    assert _span_at(make, r, open_ + datetime.timedelta(seconds=0.01)) == (0, 72)
+    _span_at(make, r, end - datetime.timedelta(seconds=0.05))
+    assert _span_at(make, r, end + datetime.timedelta(seconds=0.02)) is None
+
+
+def test_takeover_shrinks_into_the_widgets_last_box(make):
+    """A 1-minute meeting with nothing after it: under the alert's end the widget has nothing to show, so the
+    alert shrinks back to where the widget was rather than to the bar's left edge."""
+    short = ev("Acme Law - Export", WED.replace(hour=14), 1)
+    r = make(BASE, [short], now=WED.replace(hour=13, minute=59, second=51))
+    _span_at(make, r, WED.replace(hour=13, minute=59, second=51))
+    late = _span_at(make, r, WED.replace(hour=14, minute=2) - datetime.timedelta(seconds=0.1))
+    assert late[0] == 0 and 60 < late[1] < 90
+
+
 def test_back_to_back_alerts_stay_across_the_bar(make):
     """A started 1:55 ago, B starts in 5 s: the windows overlap, so the bar stays covered (no shrink and regrow)."""
     a = ev("Acme Law - Export", WED.replace(hour=13, minute=58), 2)

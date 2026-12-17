@@ -130,6 +130,7 @@ class NextMeetingWidget:
         self._state = None
         self._base = None                   # what the widget shows under the alert (next / now)
         self._window = None                 # (from, to) of the alert windows running now, overlapping ones merged
+        self._edge = float("inf")           # when an alert window next opens or closes (the cache ends there)
         self.burst = False
         self._no_alert = {**self.rules, "alert": {**self.rules["alert"], "on": False}}
 
@@ -143,25 +144,29 @@ class NextMeetingWidget:
         return self.meetings
 
     def _pick(self, now):
-        """(mode, start, end, kind): "alert" | "now" | "next", or None. Worked out at most every 0.25 s."""
-        if 0 <= now - self._state_at < 0.25:
+        """(mode, start, end, kind): "alert" | "now" | "next", or None. Worked out at most every 0.25 s, and again
+        as soon as an alert window opens or closes (so the takeover starts and ends on the frame)."""
+        if 0 <= now - self._state_at < 0.25 and now < self._edge:
             return self._state
         self._state_at = now
         ms = self._counted()
         p = meetings.pick(ms, self.rules, now)
         self.burst = bool(p and p[4])
         self._state = p[:4] if p else None
-        self._base, self._window = self._state, None
+        self._base = self._state
+        self._window, self._edge = self._alert_window(ms, now)
         if p and p[0] == "alert":
             b = meetings.pick(ms, self._no_alert, now)
             self._base = b[:4] if b else None
-            self._window = self._alert_window(ms, now)
         return self._state
 
     def _alert_window(self, ms, now):
-        """(from, to) of the alert window running at ``now``, merged with any it overlaps (back-to-back starts keep
-        the bar taken over rather than shrinking and growing again in between)."""
+        """((from, to) of the alert window running at ``now`` or None, when the next window opens or this one
+        closes). Overlapping windows are merged: back-to-back starts keep the bar taken over rather than shrinking
+        and growing again in between."""
         al = self.rules["alert"]
+        if not al["on"]:
+            return None, float("inf")
         spans = sorted((st - al["before_s"], st + al["after_s"]) for st, _et, _k, sup in ms if not sup)
         win = None
         for a, b in spans:
@@ -170,8 +175,12 @@ class NextMeetingWidget:
             elif a <= now:
                 win = (a, b)
             else:
-                break
-        return win if win and win[0] <= now <= win[1] else None
+                if win and win[1] >= now:
+                    break
+                return None, a                      # the next window opens at a
+        if win and win[0] <= now <= win[1]:
+            return win, win[1] + 1e-3               # re-check just after it closes
+        return None, float("inf")
 
     def takeover(self, ctx):
         """How far the start alert covers the bar, 0 (the widget's own box) to 1 (all of it), eased; None when

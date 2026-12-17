@@ -113,6 +113,7 @@ class StatusBarRenderer(ModuleRenderer):
             self.widgets.append((spec.get("place", "taskbar"), w))
         self._scratch = None
         self._animating = False
+        self._takeover_box = None              # the start alert's widget box when last seen (x, w)
 
     def _font_cfg(self):
         f = graphics.Font()
@@ -321,8 +322,12 @@ class StatusBarRenderer(ModuleRenderer):
 
         if tk:                                                  # the start alert, over everything
             w, f = tk
+            # it grows out of the widget's box; with none now (nothing under the alert, or no room), the last one
             own = next(((bx, bw) for it, bx, bw in boxes
-                        if (it["w"] is w if it != "slot" else any(s["w"] is w for s in slot))), (x + el, 0))
+                        if (it["w"] is w if it != "slot" else any(s["w"] is w for s in slot))), None)
+            if own is not None:
+                self._takeover_box = own
+            own = own or self._takeover_box or (x + el, 0)
             lo, hi = x + el, x + width - er
             left = round(own[0] + (lo - own[0]) * f)
             right = round(own[0] + own[1] + (hi - own[0] - own[1]) * f)

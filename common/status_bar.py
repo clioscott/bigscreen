@@ -45,7 +45,7 @@ PROCESS_PREFIXES = meetings.PROCESS_PREFIXES      # gear, →phone, phone→, ca
 WIDGET_TYPES = {
     "next_meeting": {"name": "Next meeting",
                      "about": "What kind of event (text, icon or both), weekday and start time; NOW while it's on. "
-                              "When it starts it flashes and grows into the free space. Its rules say which events "
+                              "When it starts it grows across the whole bar and flashes, then shrinks back. Its rules say which events "
                               "count; its labels say how each kind looks.",
                      "rules": True, "kinds": True, "options": {}},
     "weather": {"name": "Weather",
