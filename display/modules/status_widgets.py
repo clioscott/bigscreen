@@ -108,10 +108,12 @@ class CalendarFeed:
 
 
 class NextMeetingWidget:
-    """``EXPORT TUE 14:00``: the next call or meeting, NOW while it's on, and the start alert, which fills the room
-    the other widgets leave: a red box flashing at the calendar's cadence with ``STARTS IN 0:08`` / ``STARTED 0:42``."""
+    """``EXPORT TUE 14:00``: the next call or meeting, NOW while it's on, and the start alert: a red box flashing at
+    the calendar's cadence with ``STARTS IN 0:08`` / ``STARTED 0:42`` that takes over the whole bar. The widget keeps
+    its ordinary place in the layout; the bar draws the alert over everything (``takeover``), growing out of the
+    widget's box at the start of the alert window and shrinking back into it at the end."""
 
-    FILL_FIRST = True
+    GROW_S = 0.7                            # how long the alert takes to grow across the bar, and to shrink back
 
     def __init__(self, bar, spec):
         self.bar = bar
@@ -126,7 +128,11 @@ class NextMeetingWidget:
         self.meetings = []                  # [(start, end, kind, suppressed)] that count, by start
         self._state_at = -1.0
         self._state = None
+        self._base = None                   # what the widget shows under the alert (next / now)
+        self._window = None                 # (from, to) of the alert windows running now, overlapping ones merged
+        self._edge = float("inf")           # when an alert window next opens or closes (the cache ends there)
         self.burst = False
+        self._no_alert = {**self.rules, "alert": {**self.rules["alert"], "on": False}}
 
     def _counted(self):
         ev = self.bar.feed.events
@@ -138,14 +144,59 @@ class NextMeetingWidget:
         return self.meetings
 
     def _pick(self, now):
-        """(mode, start, end, kind): "alert" | "now" | "next", or None. Worked out at most every 0.25 s."""
-        if 0 <= now - self._state_at < 0.25:
+        """(mode, start, end, kind): "alert" | "now" | "next", or None. Worked out at most every 0.25 s, and again
+        as soon as an alert window opens or closes (so the takeover starts and ends on the frame)."""
+        if 0 <= now - self._state_at < 0.25 and now < self._edge:
             return self._state
         self._state_at = now
-        p = meetings.pick(self._counted(), self.rules, now)
+        ms = self._counted()
+        p = meetings.pick(ms, self.rules, now)
         self.burst = bool(p and p[4])
         self._state = p[:4] if p else None
+        self._base = self._state
+        self._window, self._edge = self._alert_window(ms, now)
+        if p and p[0] == "alert":
+            b = meetings.pick(ms, self._no_alert, now)
+            self._base = b[:4] if b else None
         return self._state
+
+    def _alert_window(self, ms, now):
+        """((from, to) of the alert window running at ``now`` or None, when the next window opens or this one
+        closes). Overlapping windows are merged: back-to-back starts keep the bar taken over rather than shrinking
+        and growing again in between."""
+        al = self.rules["alert"]
+        if not al["on"]:
+            return None, float("inf")
+        spans = sorted((st - al["before_s"], st + al["after_s"]) for st, _et, _k, sup in ms if not sup)
+        win = None
+        for a, b in spans:
+            if win and a <= win[1]:
+                win = (win[0], max(win[1], b))
+            elif a <= now:
+                win = (a, b)
+            else:
+                if win and win[1] >= now:
+                    break
+                return None, a                      # the next window opens at a
+        if win and win[0] <= now <= win[1]:
+            return win, win[1] + 1e-3               # re-check just after it closes
+        return None, float("inf")
+
+    def takeover(self, ctx):
+        """How far the start alert covers the bar, 0 (the widget's own box) to 1 (all of it), eased; None when
+        there's no alert."""
+        st = self._pick(ctx.now)
+        if st is None or st[0] != "alert":
+            return None
+        if not self._window:
+            return 1.0
+        a, b = self._window
+        f = max(0.0, min(1.0, (ctx.now - a) / self.GROW_S, (b - ctx.now) / self.GROW_S))
+        return f * f * (3 - 2 * f)
+
+    @property
+    def is_animating(self):
+        return bool(self._state and self._state[0] == "alert")
 
     # -- the label: a kind's text and icon, as a chip or plain -----------------
     def _variants(self, kind):
@@ -212,14 +263,13 @@ class NextMeetingWidget:
             graphics.DrawText(canvas, fs.main, cx, y + fs.base + self.sp["label_y"], self.bar.c(ink), text)
 
     def forms(self, ctx):
-        st = self._pick(ctx.now)
+        self._pick(ctx.now)
+        st = self._base                     # during the alert: what it shows underneath, so nothing moves
         if st is None:
             return []
         mode, start, _end, kind = st
         f, tt = self.fs.main, self.fs.small
         vs = self._variants(kind)
-        if mode == "alert":
-            return [self._alert_need(ctx, start, vs[0])]
         if mode == "now":
             return [v[3] + self.sp["label_gap"] + text_w(f, "NOW") for v in vs]
         day, at = self._when(start, ctx.now)
@@ -238,10 +288,6 @@ class NextMeetingWidget:
     def _day_w(self, day):
         """Width of the weekday and the gap after it."""
         return max(0, text_w(self.fs.small, day) + self.DAY_TIME_GAP + self.sp["day_time_extra"])
-
-    def fill(self, ctx):
-        st = self._pick(ctx.now)
-        return bool(st and st[0] == "alert")
 
     def _when(self, start, now=None):
         """(day label, HH:MM): the weekday, nothing today (``not_today``), or TODAY / TMRW (``relative``)."""
@@ -265,16 +311,20 @@ class NextMeetingWidget:
         return (sp["alert_pad"] + var[3] + sp["alert_label"] + text_w(self.fs.small, main) + sp["alert_value"]
                 + text_w(self.fs.main, val) + sp["alert_pad"] + 4)
 
-    def draw(self, canvas, x, y, w, h, ctx, form):
+    def draw_takeover(self, canvas, x, y, w, h, ctx):
+        """The start alert in the box (x, w) the bar gives it."""
         st = self._pick(ctx.now)
+        if st and st[0] == "alert":
+            self._draw_alert(canvas, x, y, w, h, ctx, st[1], self._variants(st[3])[0])
+
+    def draw(self, canvas, x, y, w, h, ctx, form):
+        self._pick(ctx.now)
+        st = self._base
         if st is None:
             return
         mode, start, _end, kind = st
         bar, f, tt = self.bar, self.fs.main, self.fs.small
         vs = self._variants(kind)
-        if mode == "alert":
-            self._draw_alert(canvas, x, y, w, h, ctx, start, vs[0])
-            return
         var = vs[min(form, len(vs) - 1)]
         self._draw_label(canvas, x, y, var)
         cx = x + var[3] + self.sp["label_gap"]

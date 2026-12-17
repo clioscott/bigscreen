@@ -4,8 +4,9 @@ Settings: ``modules.status_bar`` (common/status_bar.py has the shape and the def
 status_widgets.py. Taskbar widgets line up from the left and tray widgets from the right, a thin line between
 neighbours. List order is priority: when they don't all fit, the lowest-priority ones switch to their compact form
 first, then take turns (6 s each, a 0.5 s slide) in one slot at the end of the taskbar, and any still too wide are
-left out. A widget that fills (the start alert, In progress) takes the room left over. With nothing to show at all,
-the idle look shows: a message, stars and a pixel cat, or nothing.
+left out. A widget that fills (In progress) takes the room left over. The meeting start alert takes over the whole
+bar: drawn over everything, it grows out of the Next meeting widget's box and shrinks back into it when the alert
+ends. With nothing to show at all, the idle look shows: a message, stars and a pixel cat, or nothing.
 
 Each widget is drawn into its own box on a scratch strip and copied over, so nothing it draws can spill onto its
 neighbours.
@@ -112,6 +113,7 @@ class StatusBarRenderer(ModuleRenderer):
             self.widgets.append((spec.get("place", "taskbar"), w))
         self._scratch = None
         self._animating = False
+        self._takeover_box = None              # the start alert's widget box when last seen (x, w)
 
     def _font_cfg(self):
         f = graphics.Font()
@@ -178,9 +180,7 @@ class StatusBarRenderer(ModuleRenderer):
                 continue
             if forms:
                 items.append({"place": place, "w": w, "forms": forms, "form": 0, "fill": fill})
-        # the start alert wins the room left over even when In progress is listed above it
-        fills = [it for it in items if it["fill"]]
-        filler = next((it for it in fills if getattr(it["w"], "FILL_FIRST", False)), fills[0] if fills else None)
+        filler = next((it for it in items if it["fill"]), None)
         for it in items:
             if it is not filler:
                 it["fill"] = False
@@ -262,8 +262,11 @@ class StatusBarRenderer(ModuleRenderer):
         self._animating = any(getattr(it["w"], "is_animating", False) for it in items) or len(slot) > 1
         for it in items:
             it["w"].slot_turn = None            # set by _draw_slot for the widgets taking turns there
+        tk = self._takeover(ctx)
+        if tk:
+            self._animating = True
 
-        if not items:
+        if not items and tk is None:
             if self.idle_stars is not None:
                 self._animating = True
                 s = self._scratch
@@ -316,6 +319,42 @@ class StatusBarRenderer(ModuleRenderer):
             if line and i + 1 < len(boxes) and boxes[i + 1][1] - (bx + bw) == self._sep(it):   # neighbours
                 li = min(self.line_inset, (height - 1) // 2)
                 canvas.FillRect(bx + bw + gap, y + li, 1, height - 2 * li, self.line_color)
+
+        if tk:                                                  # the start alert, over everything
+            w, f = tk
+            # it grows out of the widget's box; with none now (nothing under the alert, or no room), the last one
+            own = next(((bx, bw) for it, bx, bw in boxes
+                        if (it["w"] is w if it != "slot" else any(s["w"] is w for s in slot))), None)
+            if own is not None:
+                self._takeover_box = own
+            own = own or self._takeover_box or (x + el, 0)
+            lo, hi = x + el, x + width - er
+            left = round(own[0] + (lo - own[0]) * f)
+            right = round(own[0] + own[1] + (hi - own[0] - own[1]) * f)
+            if right > left:
+                s = self._scratch
+                sx, sw = left - x, right - left
+                s.buf[:, sx:sx + sw] = self.bg
+                try:
+                    w.draw_takeover(s, sx, 0, sw, height, ctx)
+                except Exception:
+                    self._failed(w)
+                canvas.Blit(s.buf[:height, sx:sx + sw], left, y)
+
+    def _takeover(self, ctx):
+        """(widget, how far it covers the bar 0-1) for a widget taking the bar over (the start alert), or None."""
+        for _place, w in self.widgets:
+            fn = getattr(w, "takeover", None)
+            if fn is None:
+                continue
+            try:
+                f = fn(ctx)
+            except Exception:
+                self._failed(w)
+                continue
+            if f is not None:
+                return w, f
+        return None
 
     def _draw_clipped(self, canvas, draws, bx, y, bw, h, ctx, x0):
         """Draw widgets (item, at x) into the box (bx, bw) only."""

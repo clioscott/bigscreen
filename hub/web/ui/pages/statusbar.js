@@ -364,7 +364,7 @@ const RulesEditor = {
           <Seg v-model="r.label" :options="[{value:'auto', label:'Auto'}, {value:'full', label:'EXPORT'}, {value:'short', label:'EXP'}, {value:'icon', label:'Icon'}, {value:'icon_full', label:'Icon + EXPORT'}]"/></Field>
       </div>
       <div class="section-title">Start alert</div>
-      <ToggleRow label="Flash and fill the free space when an event starts" v-model="r.alert.on"/>
+      <ToggleRow label="Flash across the whole bar when an event starts" v-model="r.alert.on"/>
       <div class="fields" v-if="r.alert.on">
         <Field label="From"><Stepper v-model="r.alert.before_s" :min="0" :max="600" :step="5" unit="s before"/></Field>
         <Field label="Until"><Stepper v-model="r.alert.after_s" :min="0" :max="1800" :step="10" unit="s after"/></Field>

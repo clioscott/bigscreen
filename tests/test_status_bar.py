@@ -233,10 +233,69 @@ def test_start_alert_fills_the_free_room(make):
     assert red[0] == 0 and red[-1] == W - 1
 
 
-def test_start_alert_leaves_the_tray_alone(make):
+def test_start_alert_covers_the_tray_too(make):
     strip = draw(make(BASE, [WED_EXPORT], now=WED.replace(hour=14, second=40)))
-    red, brown = cols(strip, BORDER_RED), cols(strip, GARBAGE_BROWN)
-    assert len(brown) and red[-1] < brown[0] - 3                   # the labels keep their place, a line between
+    red = cols(strip, BORDER_RED)
+    assert red[0] == 0 and red[-1] == W - 1 and not has(strip, GARBAGE_BROWN)
+
+
+def _alert_span(make, events, t):
+    strip = draw(make(BASE, events, now=t))
+    red = cols(strip, BORDER_RED)
+    return (int(red[0]), int(red[-1])) if len(red) else None
+
+
+def test_start_alert_grows_out_of_the_widget_and_shrinks_back(make):
+    """10 s before the start the alert grows from the widget's own box to the whole bar, and in the last 0.7 s of
+    the window (120 s after) it shrinks back into the widget (by then showing NOW)."""
+    first = _alert_span(make, [WED_EXPORT], WED.replace(hour=13, minute=59, second=50))
+    mid = _alert_span(make, [WED_EXPORT], WED.replace(hour=13, minute=59, second=50) + datetime.timedelta(seconds=0.35))
+    full = _alert_span(make, [WED_EXPORT], WED.replace(hour=13, minute=59, second=51))
+    assert first == (0, 72)                                         # starts as the widget's own 73-px box
+    assert first[1] < mid[1] < W - 1                                # growing
+    assert full == (0, W - 1)
+    end = WED.replace(hour=14, minute=2)
+    assert _alert_span(make, [WED_EXPORT], end - datetime.timedelta(seconds=1)) == (0, W - 1)
+    late = _alert_span(make, [WED_EXPORT], end - datetime.timedelta(seconds=0.3))
+    assert late[1] < W - 1                                          # shrinking back
+    strip = draw(make(BASE, [WED_EXPORT], now=end + datetime.timedelta(seconds=1)))
+    assert not has(strip, BORDER_RED) and has(strip, GARBAGE_BROWN)
+
+
+def _span_at(make, r, t):
+    make.set_now(t)
+    red = cols(draw(r), BORDER_RED)
+    return (int(red[0]), int(red[-1])) if len(red) else None
+
+
+def test_takeover_starts_and_ends_on_the_frame(make):
+    """One renderer drawn frame after frame: the state cache never delays the alert's start or keeps it after."""
+    open_ = WED.replace(hour=13, minute=59, second=50)
+    end = WED.replace(hour=14, minute=2)
+    r = make(BASE, [WED_EXPORT], now=open_ - datetime.timedelta(seconds=0.05))
+    assert _span_at(make, r, open_ - datetime.timedelta(seconds=0.05)) is None
+    assert _span_at(make, r, open_ + datetime.timedelta(seconds=0.01)) == (0, 72)
+    _span_at(make, r, end - datetime.timedelta(seconds=0.05))
+    assert _span_at(make, r, end + datetime.timedelta(seconds=0.02)) is None
+
+
+def test_takeover_shrinks_into_the_widgets_last_box(make):
+    """A 1-minute meeting with nothing after it: under the alert's end the widget has nothing to show, so the
+    alert shrinks back to where the widget was rather than to the bar's left edge."""
+    short = ev("Acme Law - Export", WED.replace(hour=14), 1)
+    r = make(BASE, [short], now=WED.replace(hour=13, minute=59, second=51))
+    _span_at(make, r, WED.replace(hour=13, minute=59, second=51))
+    late = _span_at(make, r, WED.replace(hour=14, minute=2) - datetime.timedelta(seconds=0.1))
+    assert late[0] == 0 and 60 < late[1] < 90
+
+
+def test_back_to_back_alerts_stay_across_the_bar(make):
+    """A started 1:55 ago, B starts in 5 s: the windows overlap, so the bar stays covered (no shrink and regrow)."""
+    a = ev("Acme Law - Export", WED.replace(hour=13, minute=58), 2)
+    b = ev("Beta Law - Export", WED.replace(hour=14), 30)
+    for s in (54.8, 55.0, 55.4, 56.0):
+        t = WED.replace(hour=13, minute=59) + datetime.timedelta(seconds=s)
+        assert _alert_span(make, [a, b], t) == (0, W - 1), s
 
 
 # --- layout --------------------------------------------------------------------
