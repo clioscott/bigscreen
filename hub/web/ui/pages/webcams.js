@@ -1326,7 +1326,7 @@ const CropEditor = {
       return out;
     });
     const fmt = (v) => (v >= 10 ? v.toFixed(0) : v.toFixed(1));
-    // the stream's resolution: the default (1080p, hub/webcams.py DEFAULT_QUALITY_H), Auto (the smallest with the
+    // the stream's resolution: the default (1080p, 720p while it plays on one side only: hub/webcams.py default_height), Auto (the smallest with the
     // detail the crops need, up to 4K) or one chosen for this webcam
     const quality = computed(() => String(props.cam.quality ?? "default"));
     const setQuality = (v) => {
@@ -1358,7 +1358,7 @@ const CropEditor = {
     <div v-if="cam.source?.type === 'youtube'" class="row">
       <span class="faint">Stream</span>
       <select class="input" style="width:auto" :value="quality" @change="setQuality($event.target.value)">
-        <option value="default">Default: 1080p</option>
+        <option value="default">Default: 1080p (720p on one side)</option>
         <option value="auto">Auto: what the crops need (up to 4K)</option>
         <option value="max">The highest it has{{ native ? ': ' + resName(native.h) : '' }}</option>
         <option v-for="h in heights" :key="h" :value="String(h)">{{ resName(h) }}</option>

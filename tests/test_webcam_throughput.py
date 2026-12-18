@@ -52,13 +52,14 @@ def test_a_run_with_two_zones_puts_each_on_its_own_pipe():
     for gpu in (False, True):
         args = f._args("https://v/1080.ts", hi_fd=[7, 8], hw=True, piped="ts", gpu=gpu)
         graph = args[args.index("-filter_complex") + 1]
-        assert "split=3[a][b][b1];" in graph and graph.count("[lo]") == 1
+        split = "split=2[a][h];[h]hwmap=derive_device=vulkan,split=2[b][b1];" if gpu else "split=3[a][b][b1];"
+        assert split in graph and graph.count("[lo]") == 1
         assert "[hi]" in graph and "[hi1]" in graph
         assert args.count("-map") == 3 and "pipe:1" in args and "pipe:7" in args and "pipe:8" in args
     one = _feed_shell()
     one.hi = wc.plan(1920, 1080, [LEFT], force=True)
     single = one._args("https://v/1080.ts", hi_fd=7, hw=True, piped="ts", gpu=True)
-    assert "split=2[a][b];" in single[single.index("-filter_complex") + 1] and "pipe:8" not in single
+    assert "split=2[a][h];" in single[single.index("-filter_complex") + 1] and "pipe:8" not in single
 
 
 def test_each_hi_reader_makes_only_the_zones_it_covers():

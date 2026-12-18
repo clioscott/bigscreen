@@ -71,8 +71,11 @@ STREAM_AHEAD_SEC = 16.0      # … and the Pi opens its own stream this long bef
 HOLD_MAX_SEC = 15.0          # the current webcam stays up this much longer while the next one isn't buffered; then the
                              # one after it comes up if that one is, else the current one carries on (it plays smoothly)
                              # until the next is buffered or GIVE_UP_SEC has gone by (then that one sits out)
+OTHER_SIDE_SEC = 2.0         # a zone that drew a webcam this recently is playing webcams (preroll_streams)
 LOOKAHEAD = 3                # the list prepares this many webcams ahead, each by how soon its turn is (short turns:
-PREROLL_STREAMS = 2          # several at once); at most this many of them also have the Pi's stream open (buffering)
+PREROLL_STREAMS = 2          # several at once); at most this many of them also have the Pi's stream open (buffering),
+                             # 1 while the other side of the wall plays webcams too (preroll_streams): every stream opened
+                             # starts a feed decoding at the hub, and two sides' worth of them outran its video engine
 STALL_SEC = 4.0              # a mapped webcam (the ISS) whose feed sends nothing new this long shows its map
 BLACK_SEC = 4.0              # a picture black for this long: the feed is down
 BAD_SEC = 600.0              # a webcam found down while playing sits out this long (the hub's checks may clear it)
@@ -503,6 +506,11 @@ class Stream:
             self.error = ""
 
 
+def _apart(a, b) -> bool:
+    """Zones (x, y, w, h) with no pixel in common."""
+    return a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0] or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1]
+
+
 class WebcamPanel:
     """Draws the ``webcam`` (one side), ``webcam_full`` (full width) and ``webcam_wall`` (whole wall) entries."""
 
@@ -525,6 +533,7 @@ class WebcamPanel:
                 self.per_turn = 1
         self.from_top = s.get("from_top", True) is not False
         self._turns: dict = {}                                # zone -> the list's turn there: {play, cam, t0, shown}
+        self._drawn: dict = {}                                # zone -> when a webcam was last drawn there
         self.grid = CameraGrid(self.hub, s.get("grid") or {})
         self.streams: dict = {}
         self.started: dict = {}
@@ -573,7 +582,7 @@ class WebcamPanel:
             shape = self.shape_for(entry, zone) if zone is not None else None
             first = self._list_first(shape=shape)
             for i, k in enumerate(first):                     # the first ones' streams too (short turns), the rest
-                if soon and zone is not None and i < PREROLL_STREAMS:    # at the hub
+                if soon and zone is not None and i < self.preroll_streams(zone):    # at the hub
                     self._preroll(k, shape, zone)
                 else:
                     self._warm_hub(k, shape, zone)
@@ -615,7 +624,7 @@ class WebcamPanel:
             return True
         shape = self.shape_for(entry, zone)
         cid = entry.get("cam")
-        todo = [cid] if cid else (self._list_first(shape=shape)[:PREROLL_STREAMS] if self.playlist else [])
+        todo = [cid] if cid else (self._list_first(shape=shape)[:self.preroll_streams(zone)] if self.playlist else [])
         if not todo:
             return True
         for k in todo:
@@ -768,7 +777,18 @@ class WebcamPanel:
         from display.modules.webcam_caption import shape_of_panel
         return shape_of_panel(entry.get("panel", "webcam"), zone)
 
+    def preroll_streams(self, zone=None):
+        """How many of the list's next webcams may have the Pi's stream open (buffering) in this zone at once:
+        PREROLL_STREAMS, or 1 while a zone apart from this one (the other side of the wall) has drawn a webcam in the
+        last OTHER_SIDE_SEC (a zone overlapping it, e.g. this side's half before a full-width entry, isn't another
+        side). Each stream keeps a feed decoding at the hub, and the hub's video engine is shared."""
+        now = time.time()
+        if zone is not None and any(now - t < OTHER_SIDE_SEC and _apart(z, zone) for z, t in self._drawn.items()):
+            return 1
+        return PREROLL_STREAMS
+
     def draw(self, c, zone, entry, transition):
+        self._drawn[tuple(zone)] = time.time()
         if entry.get("cam"):
             return self._draw_cam(c, zone, entry, transition)
         return self._draw_list(c, zone, entry, transition)
@@ -803,7 +823,7 @@ class WebcamPanel:
             if all(self._passed(cid, shape, now) for cid, _ in self.playlist):
                 self._centre(c, zone, "Every webcam is down", self.dim)
                 return "skip" if now - t["t0"] > 4 else None
-            first = self._list_first(self._taken(t), shape)[:PREROLL_STREAMS]     # the first one buffered (warm
+            first = self._list_first(self._taken(t), shape)[:self.preroll_streams(zone)]   # the first one buffered (warm
             ready = [k for k in first if (st := self._open(k, shape, zone)) is not None and st.ready()]  # opened them)
             self._switch(t, ready[0] if ready else self._next_up(_list_pos["i"], self._taken(t), shape), now)
         due = t["t0"] + self._sec(t["cam"])
@@ -872,10 +892,10 @@ class WebcamPanel:
             if not ahead:
                 t["next"] = None
                 return None                                   # the only one up is on screen now
-            streams, bad = 0, None
+            streams, bad, most = 0, None, self.preroll_streams(zone)
             for i, (cid, start) in enumerate(ahead):
                 lead = start - now
-                if lead <= STREAM_AHEAD_SEC and streams < PREROLL_STREAMS:
+                if lead <= STREAM_AHEAD_SEC and streams < most:
                     st = self._preroll(cid, shape, zone)
                     streams += 1
                     if i == 0 and st is not None and st.down(now) and not self._mapped(cid):

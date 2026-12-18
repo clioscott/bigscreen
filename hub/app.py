@@ -1280,7 +1280,7 @@ def _webcam_zones():
 
 def _webcam_feed(src, fps):
     try:
-        return webcams.feed(src, fps)
+        return webcams.feed(src, fps, viewer=True)            # (a warm ask can't stop a lined-up feed; this can)
     except webcams.SourceError as e:
         raise HTTPException(503 if "already decoding" in str(e) else 400, str(e))
 
