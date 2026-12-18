@@ -1,5 +1,6 @@
 // The five BC alert pages, each a configuration of the shared page in bcpage.js.
 import { makeBCPage } from "./bcpage.js";
+import { RoadHistory } from "./roadhistory.js";
 
 const pill = (bg, fg = "#000") => ({ background: bg, color: fg, borderColor: bg });
 const SEV = { extreme: "#ff2828", severe: "#ff8000", moderate: "#ffcd00", minor: "#5aaaff", unknown: "#aaaab4" };
@@ -30,7 +31,8 @@ export const Naad = makeBCPage({
 export const Roads = makeBCPage({
   src: "roads", section: "road_alerts", panel: "road_alert", rule: "roads",
   title: "DriveBC",
-  tabs: [{ id: "screen", label: "Screen" }, { id: "cameras", label: "Camera map" }],
+  tabs: [{ id: "screen", label: "Screen" }, { id: "history", label: "History" }, { id: "cameras", label: "Camera map" }],
+  tabViews: { history: RoadHistory },
   fullPages: true,
   intro: "Road incidents, closures and conditions in Metro Vancouver from DriveBC (the same events as BC's Open511 feed), each with the nearest DriveBC highway camera when there is one within a few kilometres. Highway shields are drawn as the real signs.",
   sources: ["DriveBC.ca — events and webcams"],

@@ -403,6 +403,8 @@ tsunami (`tsunami.py`, NTWC + DFO gauges), wildfire (`wildfire.py`, BCWS/EMCR, S
   (`hub/bc/mseed.py`, no obspy), pushes station intensities + QEPB trace to `/bc_quake_obs` only while a quake is fresh,
   detects ≥ 4 triggered stations. Replay a recorded quake: `POST /api/bc/quakes/replay {"name": "orcas2025", "as": "quake|eew|detect"}`.
 - Takeovers: `hub/bc/common.takeover` plays a panel once per new item id; set `BIGSCREEN_NO_PI=1` for dev runs.
+- DriveBC history: every event in the area, whatever the filters, is logged by `hub/bc/road_history.py` to
+  `~/bigscreen-state/history/drivebc.json` (a year, not synced to the Pi); `/api/bc/roads/history`, the panel's History tab.
 - Alert lifecycle (`display/modules/alert_life.py`, all six alert screens incl. the ECCC one): *new* → the full-wall
   entry jumps the queue (rotation priority token) and plays every page (`extra_pages`); *full* → full-wall in the
   rotation; after `modules.alert_lifecycle.full_showings` / `full_minutes` → *half*: the `<panel>_half` entries on

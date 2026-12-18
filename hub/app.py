@@ -875,6 +875,14 @@ def webcams_places_preview(payload: dict = Body(default={})):
     return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/bc/roads/history")
+def bc_road_history(days: float = 0):
+    """Every DriveBC event seen in the screen's area (ongoing first, then the most recently ended), for the
+    panel's History tab. ``days`` > 0 keeps only those seen within that many days."""
+    from hub.bc import road_history
+    return road_history.listing(days or None)
+
+
 @app.get("/api/bc/roads/cameras")
 def bc_road_cameras():
     """Every DriveBC camera in and around the DriveBC screen's area (where it is, which way it looks), what is on

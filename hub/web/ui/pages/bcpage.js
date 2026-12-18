@@ -114,7 +114,8 @@ export function makeBCPage(P) {
         <Seg v-if="P.tabs" v-model="tab" :options="P.tabs.map(x => ({value: x.id, label: x.label}))"/>
         <Toggle :modelValue="val('enabled') !== false" @update:modelValue="v => set('enabled', v)"/></div>
 
-      <div v-if="tab === 'cameras'" class="card"><div class="card-body row" style="gap:12px">
+      <component v-if="P.tabViews?.[tab]" :is="P.tabViews[tab]"/>
+      <div v-else-if="tab === 'cameras'" class="card"><div class="card-body row" style="gap:12px">
         <Icon name="MapPin" :size="18"/><span class="grow">The DriveBC camera map has moved to <b>Webcams → Traffic cams</b>, where any camera
           can also be added to the rotation. It still shows which camera each road event uses.</span>
         <button class="btn primary" @click="openTrafficMap"><Icon name="Video" :size="14"/>Open the camera map</button></div></div>
