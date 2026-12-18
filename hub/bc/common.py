@@ -87,7 +87,8 @@ def simplify(ring, tol):
 
 def takeover(panel, ids, state_name, log=print, entry_extra=None):
     """Put ``panel`` on the wall now (played once: every item, then the rotation resumes) for item ids not
-    taken over before. The data is pushed to the Pi first so the screen has it when it starts."""
+    taken over before. The data is pushed to the Pi first so the screen has it when it starts. Returns the ids it
+    played for (empty, so false, when it played nothing)."""
     first = cache(state_name) is None
     seen = cache(state_name, {}) or {}
     new = [i for i in ids if i not in seen]
@@ -116,4 +117,4 @@ def takeover(panel, ids, state_name, log=print, entry_extra=None):
     seen.update({i: now for i in new})
     seen = {k: v for k, v in seen.items() if now - v < 14 * 86400}
     save_cache(state_name, seen)
-    return True
+    return new

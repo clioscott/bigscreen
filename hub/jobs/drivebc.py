@@ -288,8 +288,8 @@ def run(cfg):
     took = []
     if st.get("takeover") == "closures":
         hot = [i["id"] for i in items if i["closed"] and i["type"] != "CONSTRUCTION" and MAJOR_ROUTES.search(f"{i['road']} {i['route_at']}")]
-        if hot and common.takeover("road_alert", hot, "drivebc_takeover", log=lambda m: print(m, flush=True)):
-            took = hot
+        if hot:
+            took = common.takeover("road_alert", hot, "drivebc_takeover", log=lambda m: print(m, flush=True)) or []
     try:
         from hub.bc import road_history
         road_history.record(every, [i["id"] for i in items], now, took)

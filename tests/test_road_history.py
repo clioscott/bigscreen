@@ -33,11 +33,42 @@ def test_changes_and_end():
     e = rh.load()["events"]["A"]
     assert e["changes"] == [{"at": 2120, "closed": True, "description": "Highway closed."}]
     assert e["group"] == "closure" and e["ever_closed"] and e["shown"]
-    rh.record([], [], now=2360)
+    rh.record([ev("B")], [], now=2360)                              # first miss: still ongoing
+    assert rh.load()["events"]["A"]["active"]
+    rh.record([ev("B")], [], now=2480)                              # second miss: cleared from the first
     e = rh.load()["events"]["A"]
     assert not e["active"] and e["ended"] == 2360 and e["last_seen"] == 2240
-    rh.record([], [], now=2480)                                     # stays ended at the first time it was missed
-    assert rh.load()["events"]["A"]["ended"] == 2360
+
+
+def test_one_miss_or_empty_reply_clears_nothing():
+    rh.record([ev("A"), ev("B")], [], now=2000)
+    rh.record([ev("B")], [], now=2120)                              # a short reply
+    rh.record([], [], now=2240)                                     # an empty reply
+    rh.record([], [], now=2360)
+    rh.record([ev("A"), ev("B")], [], now=2480)
+    e = rh.load()["events"]["A"]
+    assert e["active"] and "ended" not in e and "missed" not in e and "miss_at" not in e
+
+
+def test_back_after_clearing_drops_the_old_end():
+    rh.record([ev("A"), ev("B")], [], now=2000)
+    rh.record([ev("B")], [], now=2120)
+    rh.record([ev("B")], [], now=2240)
+    assert rh.load()["events"]["A"]["ended"] == 2120
+    rh.record([ev("A"), ev("B")], [], now=2360)
+    e = rh.load()["events"]["A"]
+    assert e["active"] and "ended" not in e
+
+
+def test_gap_in_fetches_ends_open_events_at_their_last_sighting():
+    rh.record([ev("A"), ev("B")], [], now=2000)
+    later = 2000 + rh.GAP_SEC + 600                                 # e.g. the screen was off
+    shown = {e["id"]: e for e in rh.listing(now=later)["events"]}
+    assert not shown["A"]["active"] and shown["A"]["ended"] == 2000
+    rh.record([ev("B")], [], now=later)
+    log = rh.load()["events"]
+    assert not log["A"]["active"] and log["A"]["ended"] == 2000
+    assert log["B"]["active"] and "ended" not in log["B"]
 
 
 def test_listing_order_range_and_pruning():
