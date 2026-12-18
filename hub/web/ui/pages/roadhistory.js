@@ -1,5 +1,5 @@
 // DriveBC page → History tab: every road event the job has seen in the screen's area, ongoing and ended.
-import { ref, computed, onMounted, onBeforeUnmount } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { api, dur } from "../core.js";
 
 const span = (sec) => (sec >= 2 * 86400 ? `${Math.round(sec / 86400)} days` : dur(Math.max(0, sec)));
@@ -25,7 +25,8 @@ export const RoadHistory = {
     const wallOnly = ref(false);
     const groups = ref(new Set(["closure", "incident", "condition", "other"]));    // construction & planned are long lists
     const open = ref(null);
-    const load = async () => { try { log.value = await api("/api/bc/roads/history"); loaded.value = true; } catch (e) { /* hub restarting */ } };
+    const load = async () => { try { log.value = await api(`/api/bc/roads/history?days=${days.value}`); loaded.value = true; } catch (e) { /* hub restarting */ } };
+    watch(days, load);
     let poll;
     onMounted(() => { load(); poll = setInterval(load, 60000); });
     onBeforeUnmount(() => clearInterval(poll));
