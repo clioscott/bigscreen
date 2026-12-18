@@ -44,7 +44,7 @@ PROCESS_PREFIXES = meetings.PROCESS_PREFIXES      # gear, →phone, phone→, ca
 # type -> name, what it shows, and its options: {key: {"label", "default", "choices": [[value, label], ...]}}
 WIDGET_TYPES = {
     "next_meeting": {"name": "Next meeting",
-                     "about": "What kind of event (text, icon or both), weekday and start time; NOW while it's on. "
+                     "about": "What kind of event (text, icon or both), weekday and start time (and a T-2:15 countdown if you like); NOW while it's on. "
                               "When it starts it grows across the whole bar and flashes, then shrinks back. Its rules say which events "
                               "count; its labels say how each kind looks.",
                      "rules": True, "kinds": True, "options": {}},
@@ -103,7 +103,8 @@ WIDGET_TYPES = {
 for _t, _c in {
     "next_meeting": {"now": ["NOW", "#e62828"],
                      "alert_border": ["Start alert outline and flash", "#dc1e1e"],
-                     "alert_fill": ["Start alert background", "#5a0000"], "alert_time": ["Start alert time", "#ffbebe"]},
+                     "alert_fill": ["Start alert background", "#5a0000"], "alert_time": ["Start alert time", "#ffbebe"],
+                     "countdown": ["Countdown (T-2:15)", "#b4b4b4"]},
     "weather": {"detail": ["Rain / sky line", "#82beff"]},
     "sun": {"sunset": ["Sunset icon", "#ff9600"], "sunrise": ["Sunrise icon", "#ffc428"]},
     "clock": {},
@@ -143,6 +144,7 @@ BOX = {"pad_left": (0, 20, "Padding left"), "pad_right": (0, 20, "Padding right"
 SPACING = {
     "next_meeting": {"icon_text": (2, 0, 12, "Icon → label"), "chip_pad": (3, 0, 8, "Chip padding"),
                      "label_gap": (3, 0, 12, "Label → time"), "day_time_extra": (0, -4, 8, "Weekday → time (extra)"),
+                     "time_countdown": (3, 0, 12, "Time → countdown"),
                      "alert_pad": (2, 0, 12, "Start alert: edge → label"),
                      "alert_label": (4, 0, 12, "Start alert: label → STARTS IN"),
                      "alert_value": (3, 0, 12, "Start alert: STARTS IN → countdown")},
@@ -167,7 +169,7 @@ SPACING = {
 NUDGE = (-4, 4)
 NUDGES = {
     "next_meeting": {"chip_y": "Label (chip, icon and text)", "icon_y": "Label icon", "label_y": "Label text",
-                     "day_y": "Weekday", "time_y": "Time / NOW", "alert_label_y": "Start alert: label",
+                     "day_y": "Weekday", "time_y": "Time / NOW", "countdown_y": "Countdown", "alert_label_y": "Start alert: label",
                      "alert_text_y": "Start alert: STARTS IN and times"},
     "pickup": {"bins_y": "Bin icons", "labels_y": "Labels", "tmrw_y": "TMRW"},
     "calendar": {"chip_y": "Box", "text_y": "Text"},

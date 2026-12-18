@@ -18,6 +18,8 @@ optional and takes the default below::
      "weekday": "always",                     # always | not_today (just the time today) | relative (TODAY, TMRW)
      "day_place": "stacked",                  # stacked (the weekday over the time) | beside (TUE 14:00)
      "label": "auto",                         # auto (widest that fits) | full (EXPORT) | short (EXP) | icon | icon_full (icon + EXPORT)
+     "countdown": "off",                      # off | beside (TUE 14:00 T-2:15) | instead (T-2:15 in place of the weekday and time)
+     "countdown_hours": 24,                   # only within this many hours of the start (0: always)
      "alert": {"on": true, "before_s": 10, "after_s": 120, "burst_s": 30}}
 """
 
@@ -51,12 +53,15 @@ DEFAULT_RULES = {
     "weekday": "always",
     "day_place": "stacked",
     "label": "auto",
+    "countdown": "off",
+    "countdown_hours": 24,
     "alert": {"on": True, "before_s": 10, "after_s": 120, "burst_s": 30},
 }
 CHOICES = {"free": ("skip", "count"), "tentative": ("count", "skip"), "weekday": ("always", "not_today", "relative"),
            "day_place": ("stacked", "beside"),
-           "label": ("auto", "full", "short", "icon", "icon_full")}
-NUMBERS = {"min_minutes": (0, 600), "max_minutes": (0, 1440), "lookahead_days": (1, 31), "switch_after_min": (0, 240)}
+           "label": ("auto", "full", "short", "icon", "icon_full"), "countdown": ("off", "beside", "instead")}
+NUMBERS = {"min_minutes": (0, 600), "max_minutes": (0, 1440), "lookahead_days": (1, 31), "switch_after_min": (0, 240),
+           "countdown_hours": (0, 168)}
 ALERT_NUMBERS = {"before_s": (0, 600), "after_s": (0, 1800), "burst_s": (0, 600)}
 LISTS = ("include", "skip_calendars", "skip_prefixes", "skip_words", "only_words", "markers")
 _HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
