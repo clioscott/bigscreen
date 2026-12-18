@@ -18,6 +18,7 @@ TUE = datetime.datetime(2026, 12, 15, 13, 19, tzinfo=TZ)          # a Tuesday
 WED = datetime.datetime(2026, 12, 16, 9, 0, tzinfo=TZ)            # a garbage day
 GARBAGE_BROWN = (70, 45, 25)
 EXPORT_BLUE = (24, 62, 109)
+TUE_ORANGE = (0xFF, 0x66, 0x00)    # the weekday, in the clock kanji's Tuesday colour
 DARK_RED = (90, 0, 0)
 BORDER_RED = (220, 30, 30)
 
@@ -1298,7 +1299,7 @@ def test_text_chips_and_small_text_share_the_clocks_centre(make):
     # in the bar's 14 rows (wall rows 177-190): the clock's digits are on bar rows 2-11, centre 6.5
     s = draw(make({"widgets": [AUTO]}, [EXPORT]))
     assert rows_of(s, EXPORT_BLUE) == (1, 12)                 # the chip, 3 rows clear of the text each side
-    assert rows_of(s, (120, 120, 120)) == (5, 9)              # TUE, on the time's baseline
+    assert rows_of(s, TUE_ORANGE) == (5, 9)                   # TUE, on the time's baseline
     t = s[:, lit(s)[1] - 20:]
     assert rows_of(t, (235, 235, 235)) == (5, 9)              # 14:00, in TUE's font
     s = draw(make({"widgets": [{"type": "pickup", "style": "labels"}]}, now=WED))
@@ -1324,7 +1325,7 @@ def test_a_part_nudge_moves_only_that_part(make):
     plain = draw(make({"widgets": [AUTO]}, [EXPORT]))
     down = draw(make({"widgets": [{**AUTO, "spacing": {"label_y": 1}}]}, [EXPORT]))
     assert rows_of(down, EXPORT_BLUE) == rows_of(plain, EXPORT_BLUE)          # the chip stays
-    assert rows_of(down, (120, 120, 120)) == rows_of(plain, (120, 120, 120))  # and so does TUE
+    assert rows_of(down, TUE_ORANGE) == rows_of(plain, TUE_ORANGE)  # and so does TUE
     chip = slice(*cols(plain, EXPORT_BLUE)[[0, -1]] + [0, 1])
     a, b = rows_of(plain[:, chip], (235, 235, 235)), rows_of(down[:, chip], (235, 235, 235))
     assert b[1] == a[1] + 1                                   # the label's bottom moved a row down
@@ -1370,9 +1371,9 @@ def test_weekday_stacked_over_the_time_by_default(make):
     stacked = {**AUTO, "rules": {"label": "auto"}}
     s = draw(make({"widgets": [stacked]}, [EXPORT]))
     s = s[:, cols(s, EXPORT_BLUE)[-1] + 1:]                   # right of the chip
-    day, at = rows_of(s, (120, 120, 120)), rows_of(s, (235, 235, 235))
+    day, at = rows_of(s, TUE_ORANGE), rows_of(s, (235, 235, 235))
     assert day[1] < at[0]                                      # TUE above 14:00
-    day_cols, at_cols = cols(s, (120, 120, 120)), cols(s, (235, 235, 235))
+    day_cols, at_cols = cols(s, TUE_ORANGE), cols(s, (235, 235, 235))
     assert at_cols[0] <= day_cols[0] and day_cols[-1] <= at_cols[-1]      # TUE centred over the wider time
     _, beside = _laid_out(make, [AUTO])
     _, used = _laid_out(make, [stacked])

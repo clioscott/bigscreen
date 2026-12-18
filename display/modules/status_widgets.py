@@ -19,6 +19,7 @@ from common.meeting_icons import ICONS
 from common import status_bar as sb
 from display.gfx import graphics
 from display.modules import wx_icons
+from display.modules.date_display import _WEEKDAY_COLORS
 
 WHITE = (235, 235, 235)
 GREY = (120, 120, 120)
@@ -332,14 +333,15 @@ class NextMeetingWidget:
             graphics.DrawText(canvas, f, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.col["now"]), "NOW")
             return
         day, at = self._when(start, ctx.now)
+        day_col = bar.c(_WEEKDAY_COLORS[datetime.datetime.fromtimestamp(start).weekday()])   # the clock kanji's colour
         if self._stacked(day):              # the weekday over the time, the narrower one centred on the wider
             dw, tw = text_w(tt, day), text_w(tt, at)
             wide = max(dw, tw)
-            graphics.DrawText(canvas, tt, cx + (wide - dw) // 2, y + self.fs.l1 + self.sp["day_y"], bar.c(self.fs.dim), day)
+            graphics.DrawText(canvas, tt, cx + (wide - dw) // 2, y + self.fs.l1 + self.sp["day_y"], day_col, day)
             graphics.DrawText(canvas, tt, cx + (wide - tw) // 2, y + self.fs.l2 + self.sp["time_y"], bar.c(self.fs.ink), at)
             return
         if day:                             # weekday and time in the same font, on one baseline
-            graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["day_y"], bar.c(self.fs.dim), day)
+            graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["day_y"], day_col, day)
             cx += self._day_w(day)
         graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.fs.ink), at)
 
