@@ -188,7 +188,8 @@ def run(cfg):
     now = time.time()
     box = [float(v) for v in st.get("bbox") or DEFAULTS["bbox"]]
     metro = [e for e in events if _in_box(e, box)]
-    items = [item_of(e) for e in metro if wanted(e, st, now)]
+    every = [item_of(e) for e in metro]                  # (all of them go into the History tab's log)
+    items = [it for it, e in zip(every, metro) if wanted(e, st, now)]
     rank = {"CLOSURE": 0, "MAJOR": 1, "MODERATE": 2, "MINOR": 3}
     items.sort(key=lambda i: (not i["closed"], i["type"] != "INCIDENT", rank.get(i["severity"], 4), -(i["updated"] or 0)))
     # cameras: the nearest one for what's on the wall (DriveBC refreshes stills every few minutes), and for each
@@ -284,10 +285,16 @@ def run(cfg):
                              "sample_cams": {k_: v for k_, v in sample_cams.items() if v} if st.get("cameras") else {}})
     for i in items:
         print(f"{i['severity']} {i['kind']}: {i['road']} {i['direction']} — {i['description'][:90]}", flush=True)
+    took = []
     if st.get("takeover") == "closures":
         hot = [i["id"] for i in items if i["closed"] and i["type"] != "CONSTRUCTION" and MAJOR_ROUTES.search(f"{i['road']} {i['route_at']}")]
-        if hot:
-            common.takeover("road_alert", hot, "drivebc_takeover", log=lambda m: print(m, flush=True))
+        if hot and common.takeover("road_alert", hot, "drivebc_takeover", log=lambda m: print(m, flush=True)):
+            took = hot
+    try:
+        from hub.bc import road_history
+        road_history.record(every, [i["id"] for i in items], now, took)
+    except Exception as e:
+        print(f"history: {e}", flush=True)
     return {"ok": True, "message": f"{len(items)} event(s) on the wall · {len(metro)} in Metro Vancouver",
             "events": [f"{i['road']}: {i['kind']}" for i in items[:10]], "files": ["drivebc.json", "drivebc/"]}
 
