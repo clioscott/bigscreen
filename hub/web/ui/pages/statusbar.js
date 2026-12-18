@@ -362,6 +362,10 @@ const RulesEditor = {
         <Field label="Weekday and time"><Seg v-model="r.day_place" :options="[{value:'stacked', label:'Stacked'}, {value:'beside', label:'Side by side'}]"/></Field>
         <Field label="Label" hint="Auto: the widest that fits. Icon needs an icon on the kind (else the short text).">
           <Seg v-model="r.label" :options="[{value:'auto', label:'Auto'}, {value:'full', label:'EXPORT'}, {value:'short', label:'EXP'}, {value:'icon', label:'Icon'}, {value:'icon_full', label:'Icon + EXPORT'}]"/></Field>
+        <Field label="Countdown" hint="Hours and minutes to the start, rounded up.">
+          <Seg v-model="r.countdown" :options="[{value:'off', label:'Off'}, {value:'beside', label:'TUE 14:00 T-2:15'}, {value:'instead', label:'T-2:15 only'}]"/></Field>
+        <Field v-if="r.countdown !== 'off'" label="Countdown from" hint="0: always. Further off, it shows the weekday and time as usual.">
+          <Stepper v-model="r.countdown_hours" :min="0" :max="168" unit="h before"/></Field>
       </div>
       <div class="section-title">Start alert</div>
       <ToggleRow label="Flash across the whole bar when an event starts" v-model="r.alert.on"/>

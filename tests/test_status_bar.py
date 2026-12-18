@@ -1381,3 +1381,48 @@ def test_weekday_stacked_over_the_time_by_default(make):
     today = {**stacked, "rules": {"label": "auto", "weekday": "not_today"}}    # no weekday: the time on the one line
     t = draw(make({"widgets": [today]}, [EXPORT]))
     assert rows_of(t[:, cols(t, EXPORT_BLUE)[-1] + 1:], (235, 235, 235)) == (5, 9)
+
+
+# -- the countdown (T-h:mm) -----------------------------------------------------------------------------------------
+CD_GREY = (0xB4, 0xB4, 0xB4)
+
+
+def nm_widget(r):
+    from display.modules.status_widgets import NextMeetingWidget
+    return next(w for _, w in r.widgets if isinstance(w, NextMeetingWidget))
+
+
+def test_countdown_text_rounds_up_to_the_minute_and_keeps_to_its_window(make):
+    w = nm_widget(make(nm({"countdown": "beside"}), [EXPORT]))
+    start = at(14).timestamp()
+    assert w._countdown(start, at(13, 19).timestamp()) == "T-0:41"
+    assert w._countdown(start, at(13, 59, 59.5).timestamp()) == "T-0:01"
+    assert w._countdown(start, at(11, 45).timestamp()) == "T-2:15"
+    assert w._countdown(start, at(14).timestamp()) == ""                         # started: NOW / the alert
+    assert w._countdown(start, start - 24 * 3600 - 60) == ""                     # over 24 h off (the default)
+    w = nm_widget(make(nm({"countdown": "beside", "countdown_hours": 0}), [EXPORT]))
+    assert w._countdown(start, start - 27 * 3600 - 15 * 60) == "T-27:15"        # 0: always
+    assert nm_widget(make(nm(), [EXPORT]))._countdown(start, at(13).timestamp()) == ""   # off by default
+
+
+def test_countdown_beside_goes_after_the_time_and_instead_replaces_it(make):
+    plain = draw(make(nm({"day_place": "beside"}), [EXPORT]))
+    assert not has(plain, CD_GREY)
+    beside = draw(make(nm({"day_place": "beside", "countdown": "beside"}), [EXPORT]))
+    assert has(beside, TUE_ORANGE) and has(beside, CD_GREY)
+    assert cols(beside, CD_GREY)[0] > cols(beside, (235, 235, 235))[-1]         # T-0:41 right of 14:00
+    assert lit(beside)[1] > lit(plain)[1]                                        # the widget grows by it
+    stacked = draw(make(nm({"countdown": "beside"}), [EXPORT]))
+    assert cols(stacked, CD_GREY)[0] > cols(stacked, TUE_ORANGE)[-1]           # beside the stacked TUE / 14:00
+    instead = draw(make(nm({"countdown": "instead"}), [EXPORT]))
+    assert has(instead, CD_GREY) and not has(instead, TUE_ORANGE)
+    far = draw(make(nm({"countdown": "instead", "countdown_hours": 0}), [ev("Acme Law - Export", WED.replace(hour=20), 60)]))
+    assert has(far, CD_GREY)
+    later = draw(make(nm({"countdown": "instead"}), [ev("Acme Law - Export", at(14) + datetime.timedelta(days=3), 60)]))
+    assert not has(later, CD_GREY) and has(later, (0xFF, 0xD7, 0x00))          # outside 24 h: FRI 14:00 as usual
+
+
+@pytest.mark.parametrize("rules, msg", [({"countdown": "yes"}, "off, beside, instead"),
+                                         ({"countdown_hours": 200}, "from 0 to 168")])
+def test_countdown_rules_are_checked(rules, msg):
+    assert any(msg in p for p in meetings.problems(rules))

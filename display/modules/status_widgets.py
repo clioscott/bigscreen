@@ -273,12 +273,27 @@ class NextMeetingWidget:
         vs = self._variants(kind)
         if mode == "now":
             return [v[3] + self.sp["label_gap"] + text_w(f, "NOW") for v in vs]
+        cd = self._countdown(start, ctx.now)
+        if cd and self.rules["countdown"] == "instead":
+            return [v[3] + self.sp["label_gap"] + text_w(tt, cd) for v in vs]
         day, at = self._when(start, ctx.now)
         if self._stacked(day):
             tail = self.sp["label_gap"] + max(text_w(tt, day), text_w(tt, at))
         else:
             tail = self.sp["label_gap"] + (self._day_w(day) if day else 0) + text_w(tt, at)
+        if cd:
+            tail += self.sp["time_countdown"] + text_w(tt, cd)
         return [v[3] + tail for v in vs]
+
+    def _countdown(self, start, now):
+        """``T-2:15`` (hours:minutes to the start, rounded up) when the countdown is on and the start is within
+        ``countdown_hours`` (0: any time); "" otherwise."""
+        r = self.rules
+        left = start - now
+        if r["countdown"] == "off" or left <= 0 or (r["countdown_hours"] and left > r["countdown_hours"] * 3600):
+            return ""
+        m = int(-(-left // 60))
+        return f"T-{m // 60}:{m % 60:02d}"
 
     def _stacked(self, day):
         """Weekday over the time (``day_place: stacked``), when there is a weekday and two lines fit in the bar."""
@@ -332,6 +347,11 @@ class NextMeetingWidget:
         if mode == "now":
             graphics.DrawText(canvas, f, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.col["now"]), "NOW")
             return
+        cd = self._countdown(start, ctx.now)
+        cd_col, cd_y = bar.c(self.col["countdown"]), y + self.fs.base + self.sp["countdown_y"]
+        if cd and self.rules["countdown"] == "instead":
+            graphics.DrawText(canvas, tt, cx, cd_y, cd_col, cd)
+            return
         day, at = self._when(start, ctx.now)
         day_col = bar.c(_WEEKDAY_COLORS[datetime.datetime.fromtimestamp(start).weekday()])   # the clock kanji's colour
         if self._stacked(day):              # the weekday over the time, the narrower one centred on the wider
@@ -339,11 +359,15 @@ class NextMeetingWidget:
             wide = max(dw, tw)
             graphics.DrawText(canvas, tt, cx + (wide - dw) // 2, y + self.fs.l1 + self.sp["day_y"], day_col, day)
             graphics.DrawText(canvas, tt, cx + (wide - tw) // 2, y + self.fs.l2 + self.sp["time_y"], bar.c(self.fs.ink), at)
-            return
-        if day:                             # weekday and time in the same font, on one baseline
-            graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["day_y"], day_col, day)
-            cx += self._day_w(day)
-        graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.fs.ink), at)
+            cx += wide
+        else:
+            if day:                         # weekday and time in the same font, on one baseline
+                graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["day_y"], day_col, day)
+                cx += self._day_w(day)
+            graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.fs.ink), at)
+            cx += text_w(tt, at)
+        if cd:                              # the countdown after the time, centred on the bar like a one-line time
+            graphics.DrawText(canvas, tt, cx + self.sp["time_countdown"], cd_y, cd_col, cd)
 
     def _draw_alert(self, canvas, x, y, w, h, ctx, start, var):
         bar, f, tt = self.bar, self.fs.main, self.fs.small
