@@ -3,6 +3,8 @@
 A widget has ``forms(ctx)``: the widths it can be drawn at, widest first (an empty list: nothing to show now), and
 ``draw(canvas, x, y, w, h, ctx, form)``, which draws form ``form`` into the box (x, y, w, h); anything outside the
 box is cut off. ``fill(ctx)`` True: the widget takes the room the others leave (``w`` is then wider than its form).
+``optional_w(ctx)``: px of an optional part the bar adds to the full form only when nothing else wants the room
+(``want(ctx)``: the room a filling widget would like).
 ``ctx`` carries this frame's time. Data is read through ``bar.feed`` (calendar) and ``bar.loader``; nothing is
 re-parsed per frame.
 """
@@ -281,9 +283,16 @@ class NextMeetingWidget:
             tail = self.sp["label_gap"] + max(text_w(tt, day), text_w(tt, at))
         else:
             tail = self.sp["label_gap"] + (self._day_w(day) if day else 0) + text_w(tt, at)
-        if cd:
-            tail += self.sp["time_countdown"] + text_w(tt, cd)
         return [v[3] + tail for v in vs]
+
+    def optional_w(self, ctx):
+        """The room a ``beside`` countdown would add after the time (0: none now). Not one of the forms: the bar gives
+        it only room nothing else wants, so it's the first thing to go (and draw shows it only when the box has it)."""
+        st = self._base
+        if st is None or st[0] != "next" or self.rules["countdown"] != "beside":
+            return 0
+        cd = self._countdown(st[1], ctx.now)
+        return self.sp["time_countdown"] + text_w(self.fs.small, cd) if cd else 0
 
     def _countdown(self, start, now):
         """``T-2:15`` (hours:minutes to the start, rounded up) when the countdown is on and the start is within
@@ -366,8 +375,9 @@ class NextMeetingWidget:
                 cx += self._day_w(day)
             graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.fs.ink), at)
             cx += text_w(tt, at)
-        if cd:                              # the countdown after the time, centred on the bar like a one-line time
-            graphics.DrawText(canvas, tt, cx + self.sp["time_countdown"], cd_y, cd_col, cd)
+        cx += self.sp["time_countdown"]     # the countdown after the time, when the bar gave the box room for it
+        if cd and cx + text_w(tt, cd) <= x + w:
+            graphics.DrawText(canvas, tt, cx, cd_y, cd_col, cd)
 
     def _draw_alert(self, canvas, x, y, w, h, ctx, start, var):
         bar, f, tt = self.bar, self.fs.main, self.fs.small
@@ -550,6 +560,10 @@ class InProgressWidget:
 
     def fill(self, ctx):
         return bool(self.bar.feed.now_on)
+
+    def want(self, ctx):
+        """The room its longest title would like (the bar gives optional extras only what's left after this)."""
+        return max((text_w(self.fs.main, _msg(m)[0]) + self.pad + 1 for m in self.bar.feed.now_on), default=0)
 
     def draw(self, canvas, x, y, w, h, ctx, form):
         msgs = self.bar.feed.now_on
