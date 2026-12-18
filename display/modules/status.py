@@ -4,7 +4,8 @@ Settings: ``modules.status_bar`` (common/status_bar.py has the shape and the def
 status_widgets.py. Taskbar widgets line up from the left and tray widgets from the right, a thin line between
 neighbours. List order is priority: when they don't all fit, the lowest-priority ones switch to their compact form
 first, then take turns (6 s each, a 0.5 s slide) in one slot at the end of the taskbar, and any still too wide are
-left out. A widget that fills (In progress) takes the room left over. The meeting start alert takes over the whole
+left out. A widget that fills (In progress) takes the room left over. Optional extras (Next meeting's countdown) get
+only room nothing else wants, so they are the first to go. The meeting start alert takes over the whole
 bar: drawn over everything, it grows out of the Next meeting widget's box and shrinks back into it when the alert
 ends. With nothing to show at all, the idle look shows: a message, stars and a pixel cat, or nothing.
 
@@ -222,6 +223,28 @@ class StatusBarRenderer(ModuleRenderer):
                     break
         if filler is not None and filler not in items:
             filler = None
+        # 5. optional extras (Next meeting's countdown) only in room nothing else wants: every widget at its full
+        #    form and the filling widget's whole text fit first; highest priority first. The first thing to go.
+        spare = width - need()
+        if filler is not None and getattr(filler["w"], "want", None):
+            try:
+                bx = getattr(filler["w"], "box", None) or {}
+                want = int(filler["w"].want(ctx)) + bx.get("pad_left", 0) + bx.get("pad_right", 0)
+                spare -= max(0, want - filler["forms"][filler["form"]])
+            except Exception:
+                self._failed(filler["w"])
+        for it in items:
+            fn = getattr(it["w"], "optional_w", None)
+            if fn is None or it in slot or it["form"] != 0:
+                continue
+            try:
+                ex = int(fn(ctx) or 0)
+            except Exception:
+                self._failed(it["w"])
+                continue
+            if 0 < ex <= spare:
+                it["forms"] = [it["forms"][0] + ex] + it["forms"][1:]
+                spare -= ex
         return items, slot, filler, need()
 
     @staticmethod

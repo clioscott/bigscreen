@@ -1426,3 +1426,24 @@ def test_countdown_beside_goes_after_the_time_and_instead_replaces_it(make):
                                          ({"countdown_hours": 200}, "from 0 to 168")])
 def test_countdown_rules_are_checked(rules, msg):
     assert any(msg in p for p in meetings.problems(rules))
+
+def test_countdown_is_the_first_to_go_when_the_bar_is_short(make):
+    rules = {"day_place": "beside", "countdown": "beside"}
+    roomy = draw(make(nm(rules), [EXPORT]))
+    base = draw(make(nm({"day_place": "beside"}), [EXPORT]))
+    assert has(roomy, CD_GREY)
+    edge = lit(base)[1] + 1                                     # just wide enough for EXPORT TUE 14:00
+    tight = draw(make(nm(rules), [EXPORT]), edge + 3)
+    assert not has(tight, CD_GREY)
+    assert (tight[:, :edge] == base[:, :edge]).all()            # the label and time as they were: nothing shrank
+
+
+def test_countdown_gives_way_to_what_is_in_progress(make):
+    rules = {"day_place": "beside", "countdown": "beside"}
+    section = {"widgets": [{"type": "next_meeting", "rules": rules}, {"type": "calendar"}]}
+    focus = lambda title: ev(title, at(13), 120, etype="focusTime")    # noqa: E731
+    short = draw(make(section, [EXPORT, focus("Focus")]))
+    assert has(short, CD_GREY)                                   # its title fits with room to spare
+    long_title = "Focus: drafting the quarterly report for the whole team, with notes and every appendix"
+    busy = draw(make(section, [EXPORT, focus(long_title)]))
+    assert has(busy, TUE_ORANGE) and not has(busy, CD_GREY)     # the title wants the room: no countdown
