@@ -656,13 +656,20 @@ def test_a_youtube_run_on_the_video_engine_scales_there_in_light():
     assert args[args.index("-hwaccel") + 1] == "vaapi" and args[args.index("-hwaccel_output_format") + 1] == "vaapi"
     assert "vulkan=vk@va" in args and args[args.index("-filter_hw_device") + 1] == "vk"
     graph = args[args.index("-filter_complex") + 1]
-    # mapped to Vulkan once; each picture cut (an odd corner as it is) and averaged there, never dithered
-    assert graph.startswith("[0:v:0]fps=30,hwmap=derive_device=vulkan,split=2[a][b];")
-    lo = wc.gpu_filter(640, "trunc(ih*640/iw/2+0.5)*2")                    # the whole frame, whatever its size
-    assert "crop_" not in lo and "[a]" + lo + "[lo]" in graph
+    # the hi pictures: mapped to Vulkan once, cut (an odd corner as it is) and averaged there, never dithered; the
+    # lo one (the panel's) beside them from VAAPI's fixed scaler, split off before the mapping
+    assert graph.startswith("[0:v:0]fps=30,split=2[a][h];[h]hwmap=derive_device=vulkan,split=1[b];")
+    assert "[a]" + wc.LO_VAAPI + "[lo]" in graph
     assert "[b]" + wc.gpu_filter(448, 175, (47, 179, 1792, 700)) + "[hi]" in graph
     assert "crop_x=47:crop_y=179:crop_w=1792:crop_h=700" in graph
-    assert graph.count("downscaler=nearest:dithering=-1") == 2 and "flags=area" not in graph
+    assert graph.count("downscaler=nearest:dithering=-1") == 1 and "flags=area" not in graph
+    f.extra = [{"full_w": 1920, "x": 0, "y": 0, "w": 1920, "h": 1080, "out_w": 224, "out_h": 134, "exact": True}]
+    two = (lambda a: a[a.index("-filter_complex") + 1])(f._args("https://v/1080.ts", hi_fd=[7, 8], hw=True,
+                                                                piped="ts", gpu=True))
+    assert two.count("hwmap") == 1 and "split=2[b][b1]" in two and "[b1]" + wc.gpu_filter(224, 134, (0, 0, 1920, 1080))
+    f.extra = []
+    lo = wc.gpu_filter(640, "trunc(ih*640/iw/2+0.5)*2")                    # the whole frame, whatever its size
+    assert "crop_" not in lo
     assert "pipe:1" in args and "pipe:7" in args
     f.hi = None                                                            # the lo picture alone
     lo_only = f._args("https://v/1080.ts", hw=True, piped="ts", gpu=True)
@@ -689,9 +696,10 @@ def test_a_dash_run_scales_all_the_way_on_the_video_engine():
     assert "pipe" in args[args.index("-protocol_whitelist") + 1].split(",")
     graph = args[args.index("-filter_complex") + 1]
     p = f.hi
-    assert "scale_vaapi" not in graph and "flags=area" not in graph
+    hi = graph.split(";[b]")[1]                                            # the zone's picture: libplacebo all the way
+    assert "scale_vaapi" not in hi and "flags=area" not in graph
     assert wc.gpu_filter(448, 175, (p["x"], p["y"], p["w"], p["h"])) + "[hi]" in graph
-    assert wc.gpu_filter(640, "trunc(ih*640/iw/2+0.5)*2") + "[lo]" in graph
+    assert "[a]" + wc.LO_VAAPI + "[lo]" in graph                          # the panel's: VAAPI's fixed scaler
 
 
 def test_ffmpegs_lines_tell_a_broken_video_engine_scaler_from_a_healthy_run():
@@ -707,3 +715,18 @@ def test_ffmpegs_lines_tell_a_broken_video_engine_scaler_from_a_healthy_run():
                "pipe:0: Invalid data found when processing input", "Error parsing global options: Generic error",
                "Exiting normally, received signal 15."]
     assert not any(wc.gpu_error(line) for line in healthy)
+
+
+def test_one_side_of_the_wall_plays_720p_by_default():
+    f = wc.formats_of(_live_info())
+    want = [(448, 175, None)]
+    left, right = (224, 134, None), (223, 134, {"x": 0.1, "y": 0.0, "w": 0.8})
+    assert wc.choose_format(f, want, hw=True, live=[left])["h"] == 720             # one side: 720p
+    assert wc.choose_format(f, want, hw=True, live=[left, right])["h"] == 720      # both sides (one feed): still
+    assert wc.choose_format(f, want, hw=True, live=[left, (448, 192, None)])["h"] == 1080   # full width too: 1080p
+    assert wc.choose_format(f, want, hw=True, live=[])["h"] == 1080                # none playing: the default
+    assert wc.choose_format(f, want, hw=True)["h"] == 1080
+    snap = (224, 134, {"x": 0.0, "y": 0.0, "w": round(4 * 224 / 1920, 6), "snap": True})
+    assert wc.choose_format(f, want, hw=True, live=[snap])["h"] == 1080            # Whole pixels: where it was set
+    assert wc.choose_format(f, want, hw=True, quality=1080, live=[left])["h"] == 1080   # a webcam's own choice wins
+    assert wc.choose_format(f, want, hw=True, quality="upto1440", live=[left])["h"] == 1440

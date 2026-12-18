@@ -63,6 +63,11 @@ GPU_KEEP = 6                 # a 4K run: the video engine scales a region down t
                              # this: 48 dB at a third of a core; a region already smaller than that is only cropped)
 DEFAULT_QUALITY_H = 1080     # a webcam with no quality of its own plays the stream's 1080p (or its best below): at
                              # the wall's size 1080p already gives ~8 px per LED, and 4K costs bandwidth and a DASH run
+HALF_QUALITY_H = 720         # ... and 720p while every zone playing it is one side of the wall (HALF_W wide or less): still
+                             # ~5.7 source pixels per LED there, and under half of 1080p's work for the video engine, whose
+                             # scaling is what the hub's feeds share (two sides of webcams outran it at 1080p: every feed
+                             # fell to ~20 fps and the Pi's buffers ran dry, 2026-12-18)
+HALF_W = 224                 # a zone this wide or less is one side of the wall
 OVERSAMPLE = 1.5             # a crop gets this many source pixels per LED pixel when the stream has them (then
                              # scaled down: sharper than 1:1, which shows the encoder's blocks)
 HI_BUDGET = 1920 * 1088      # the hi picture is at most this many pixels (a 4K zoom gets just its region)
@@ -430,13 +435,14 @@ def is_snap(crop) -> bool:
     return isinstance(crop, dict) and bool(crop.get("snap")) and bool(crop.get("w"))
 
 
-def choose_format(formats, wants, hw=None, quality=None):
+def choose_format(formats, wants, hw=None, quality=None, live=None):
     """The format a feed should decode for these consumers [(out_w, out_h, crop)]: the smallest playable one giving
     each crop OVERSAMPLE pixels per LED, on which every Whole pixels crop is still exact (4K and 1080p both are for
     a crop made on either: 4K is 2 x 2 of 1080p). ``quality`` (the webcam's own choice, quality_of): None (the
     default) is DEFAULT_QUALITY_H whatever the crops need; "auto": what the crops need; a height: at least that tall
     ("max": the biggest there is); "upto<height>" (set for every webcam: common/webcam_globals.py): the biggest
-    no taller than that."""
+    no taller than that. ``live``: the zones playing it now or about to (Feed.live_wants): the default is
+    HALF_QUALITY_H while every one of them is one side of the wall (default_height)."""
     fs = playable(formats, hw)
     if not fs:
         return None
@@ -445,8 +451,8 @@ def choose_format(formats, wants, hw=None, quality=None):
         fs = [f for f in fs if f["h"] <= cap] or fs[:1]
         quality = "max"
     if quality is None:
-        fs = [f for f in fs if f["h"] <= DEFAULT_QUALITY_H] or fs[:1]
-        quality = DEFAULT_QUALITY_H
+        quality = default_height(live)
+        fs = [f for f in fs if f["h"] <= quality] or fs[:1]
     top = native_of(fs)
     need = max([need_of(top["w"], top["h"], ow, oh, {k: v for k, v in c.items() if k != "snap"}
                         if is_snap(c) else c) for ow, oh, c in wants] or [0.0])
@@ -496,12 +502,25 @@ def gpu_filter(out_w, out_h, region=None) -> str:
             f"dithering=-1:format=rgba,hwdownload,format=rgba,format=rgb24")
 
 
+LO_VAAPI = f"scale_vaapi=w={WORK_W}:h=-2:format=nv12,hwdownload,format=nv12,format=rgb24"   # _gpu_filters
+
+
 def gpu_error(line) -> bool:
     """Is this line of ffmpeg's about the video engine's scaler going wrong? (No Vulkan driver, a device that won't
     open, a filter that can't be set up, a frame it can't map.) Not the driver's own warnings, which every healthy
     run prints."""
     text = line.lower()
     return any(s in text for s in GPU_ERRORS) and not any(s in text for s in GPU_WARNINGS)
+
+
+def default_height(live=None) -> int:
+    """The source height a webcam with no quality of its own plays at: HALF_QUALITY_H while every zone playing it
+    (``live`` [(out_w, out_h, crop)]) is one side of the wall, else DEFAULT_QUALITY_H (none known, or a Whole pixels
+    crop among them: the default too)."""
+    if live and all(int(w[0]) <= HALF_W and not is_snap(w[2]) for w in live):   # (a Whole pixels crop was set
+                                                                                  # on the stream it's exact on)
+        return HALF_QUALITY_H
+    return DEFAULT_QUALITY_H
 
 
 def cap_of(quality) -> int:
@@ -1048,6 +1067,12 @@ class Feed:
         if had is not None and c is not None:                 # asked twice at once: one hold is enough
             self.release(c)
 
+    def lined_up(self, now=None) -> bool:
+        """A wall zone is about to play it (expect, not yet expired)."""
+        now = now or time.time()
+        with self._lock:
+            return any(v[1] >= now for v in getattr(self, "_expected", {}).values())
+
     def _expire(self, now=None):
         """Expected zones past their time: no longer counted, their frames no longer kept for them."""
         now = now or time.time()
@@ -1183,6 +1208,7 @@ class Feed:
         _seg: this run fetches the segments itself (``{"timing": HLS playlist URL, "dash": DASH format URL or
         None}``), or None: ffmpeg opens the URL (other sources; a stream whose segments couldn't be fetched)."""
         wants = self.wants()
+        live = self.live_wants()
         self._seg = None
         if self.kind == "youtube":
             info = lookup(self.url, fresh)
@@ -1190,7 +1216,7 @@ class Feed:
             top = native_of(self.formats)
             self.native = {k: top[k] for k in ("w", "h", "fps", "vcodec")}
             fmt = choose_format(self.formats, wants, hw=True,          # (already only what this hub can play)
-                                quality=quality_for(self.kind, self.url))
+                                quality=quality_for(self.kind, self.url), live=live)
             self.source = {k: fmt[k] for k in ("w", "h", "fps", "vcodec", "dash")}
             media, title = fmt["url"], info["title"]
             hls = [f for f in self.formats if not f.get("dash") and is_hls(f["url"])]
@@ -1201,7 +1227,6 @@ class Feed:
         else:
             media, title = self.url, ""                      # its size is known once ffmpeg has opened it once
         src = self.source or {}
-        live = self.live_wants()
         force = True                                         # the wall is always cut from the stream's own pixels
         many = not getattr(self, "_multi_broken", False)
         ps = (plans(src.get("w", 0), src.get("h", 0), live, force) if many else
@@ -1220,12 +1245,13 @@ class Feed:
             return False
         src = self.source
         quality = quality_for(self.kind, self.url) if self.kind == "youtube" else None
-        if self.formats:                                      # a bigger stream would give more
-            fmt = choose_format(self.formats, wants, hw=True, quality=quality)
+        live = self.live_wants()
+        if self.formats and (live or quality is not None):    # a bigger stream would give more (the default's
+            # height follows the zones playing it: with none, e.g. in its grace time, it stays as it is)
+            fmt = choose_format(self.formats, wants, hw=True, quality=quality, live=live)
             if fmt and (fmt["w"] > src["w"] or (quality != "auto" and fmt["w"] != src["w"])):
                 return True                                   # (a quality chosen lower, or the default: down to it too)
-        force = True
-        live = self.live_wants()                              # the hi pictures: for the zones playing now
+        force = True                                          # the hi pictures: for the zones playing now (live)
         have = [p for p in [self.hi, *getattr(self, "extra", [])] if p is not None]
         lacking = [w for w in live if (force or need_of(src["w"], src["h"], *w) > WORK_W * 1.1)
                    and not any(covers(p, src["w"], src["h"], w) for p in have)]
@@ -1369,14 +1395,18 @@ class Feed:
         return list(zip(ps, fds))
 
     @staticmethod
-    def _graph(args, head, lo, his):
+    def _graph(args, head, lo, his, hi_head=None):
         """ffmpeg's outputs: ``lo`` on pipe:1 and each of ``his`` [(filters, fd)] on its own pipe, all split from one
-        decoded frame after ``head``."""
+        decoded frame after ``head``; ``hi_head``: filters the hi pictures share after that split (once per frame)."""
         if not his:
             return args + ["-an", "-sn", "-dn", "-vf", f"{head},{lo}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
         names = ["b"] + [f"b{i}" for i in range(1, len(his))]
         outs = ["hi"] + [f"hi{i}" for i in range(1, len(his))]
-        graph = f"[0:v:0]{head},split={len(his) + 1}[a]" + "".join(f"[{n}]" for n in names) + f";[a]{lo}[lo]"
+        if hi_head:
+            graph = f"[0:v:0]{head},split=2[a][h];[h]{hi_head},split={len(his)}" + "".join(f"[{n}]" for n in names)
+            graph += f";[a]{lo}[lo]"
+        else:
+            graph = f"[0:v:0]{head},split={len(his) + 1}[a]" + "".join(f"[{n}]" for n in names) + f";[a]{lo}[lo]"
         graph += "".join(f";[{n}]{f}[{o}]" for n, o, (f, _) in zip(names, outs, his))
         args = args + ["-filter_complex", graph, "-map", "[lo]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
         for o, (_, fd) in zip(outs, his):
@@ -1384,13 +1414,17 @@ class Feed:
         return args
 
     def _gpu_filters(self, args, hi_fd):
-        """The filters of a run that scales on the video engine: each frame is mapped to Vulkan once, and the lo
-        picture (pipe:1) and each hi one (plans, hi_fd) are cut and scaled from it there (gpu_filter)."""
-        head = f"fps={self.fps},hwmap=derive_device=vulkan"
+        """The filters of a run that scales on the video engine: each frame is mapped to Vulkan once, and each hi
+        picture (plans, hi_fd) is cut and scaled from it there, in light (gpu_filter). The lo picture (pipe:1) too
+        when it's the only one; beside hi pictures it only serves the panel (previews, snapshots, the health check),
+        so VAAPI's fixed scaler makes it (LO_VAAPI): libplacebo averaging the whole frame for it as well cost as much
+        again as a zone's picture, and the hub's feeds share that engine."""
+        his = [(gpu_filter(p["out_w"], p["out_h"], (p["x"], p["y"], p["w"], p["h"])), fd) for p, fd in self._outs(hi_fd)]
+        if his:
+            return self._graph(args, f"fps={self.fps}", LO_VAAPI, his, hi_head="hwmap=derive_device=vulkan")
         # (the whole frame whatever its size, like the CPU chain's scale=640:-2: the lookup's size isn't trusted here)
         lo = gpu_filter(WORK_W, f"trunc(ih*{WORK_W}/iw/2+0.5)*2")
-        his = [(gpu_filter(p["out_w"], p["out_h"], (p["x"], p["y"], p["w"], p["h"])), fd) for p, fd in self._outs(hi_fd)]
-        return self._graph(args, head, lo, his)
+        return self._graph(args, f"fps={self.fps},hwmap=derive_device=vulkan", lo, his)
 
     def _filters(self, args, hi_fd, gpu=False):
         """The filters after the input: the lo picture on pipe:1, and each hi one (plans) on its own pipe (hi_fd: one
@@ -1871,9 +1905,12 @@ def still_for(src):
         return None
 
 
-def feed(src, fps=15) -> Feed:
+def feed(src, fps=15, viewer=False) -> Feed:
     """The running feed for a source, started if needed (raises SourceError). One feed per source, decoding at
-    the highest frame rate anyone asked for; viewers that want fewer thin it themselves (app.py min_gap)."""
+    the highest frame rate anyone asked for; viewers that want fewer thin it themselves (app.py min_gap). At
+    MAX_FEEDS, a new one stops the longest-unwatched feed nobody is watching or has lined up (expect: the wall's
+    other side preparing its next webcam); only a ``viewer`` (a stream opening now, not a warm ask) stops a lined-up
+    one, when there's nothing else."""
     kind, url = check_source(src)
     fps = 1 if kind in STILLS else max(1, min(30, int(fps or 15)))
     key = (kind, url)
@@ -1888,9 +1925,10 @@ def feed(src, fps=15) -> Feed:
         live = [x for x in _feeds.values() if x.state != "stopped" and x.kind not in STILLS]
         if kind not in STILLS and len(live) >= MAX_FEEDS:
             idle = [x for x in live if x.viewers == 0]
-            if not idle:
+            free = [x for x in idle if not x.lined_up()] or (idle if viewer else [])
+            if not free:
                 raise SourceError(f"already decoding {MAX_FEEDS} webcams")
-            stale = min(idle, key=lambda x: x.last_view)
+            stale = min(free, key=lambda x: x.last_view)
             stale.last_view = 0                         # its watchdog stops it within a second
             _feeds.pop((stale.kind, stale.url), None)
         f = _feeds[key] = Feed(kind, url, fps, refresh_of(src))
