@@ -72,3 +72,20 @@ def test_a_side_prerolls_one_webcam_while_the_other_side_plays_webcams():
     assert p.preroll_streams(right) == 1                            # the other side is on webcams
     p._drawn[left] = time.time() - dw.OTHER_SIDE_SEC - 1
     assert p.preroll_streams(right) == dw.PREROLL_STREAMS           # ... no longer
+    p._drawn[left] = time.time()
+    assert p.preroll_streams((0, 0, 448, 192)) == dw.PREROLL_STREAMS  # this side's half before a full-width entry
+    assert p.preroll_streams(None) == dw.PREROLL_STREAMS
+
+
+def test_a_run_with_vaapi_lo_seeds_no_backlog_for_the_wall():
+    from tests.test_webcam_resolution import _feed_shell
+    f = _feed_shell()
+    f.source = {"w": 1920, "h": 1080, "dash": False}
+    f.hi = wc.plan(1920, 1080, [(224, 134, None)], force=True)
+    f._args("https://v/1080.ts", hi_fd=7, hw=True, piped="ts", gpu=True)
+    assert f._lo_vaapi and "mode=hq" in wc.LO_VAAPI
+    f.hi = None
+    f._args("https://v/1080.ts", hw=True, piped="ts", gpu=True)
+    assert not f._lo_vaapi                                          # lo alone: libplacebo's, as before
+    f._args("https://v/1080.ts", hi_fd=7, hw=True, piped="ts")      # the CPU chain: as before
+    assert not f._lo_vaapi

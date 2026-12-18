@@ -502,7 +502,7 @@ def gpu_filter(out_w, out_h, region=None) -> str:
             f"dithering=-1:format=rgba,hwdownload,format=rgba,format=rgb24")
 
 
-LO_VAAPI = f"scale_vaapi=w={WORK_W}:h=-2:format=nv12,hwdownload,format=nv12,format=rgb24"   # _gpu_filters
+LO_VAAPI = f"scale_vaapi=w={WORK_W}:h=-2:mode=hq:format=nv12,hwdownload,format=nv12,format=rgb24"   # _gpu_filters
 
 
 def gpu_error(line) -> bool:
@@ -888,6 +888,7 @@ class Consumer:
 
 class Feed:
     """One source decoded by one ffmpeg; the newest frame is always in ``frame`` (h, WORK_W, 3) uint8."""
+    _lo_vaapi = False
 
     def __init__(self, kind, url, fps, refresh=60.0):
         self.kind, self.url, self.fps = kind, url, fps
@@ -937,6 +938,7 @@ class Feed:
         self._run_t = 0.0                # when the current ffmpeg started
         self._run_hi = False             # the current ffmpeg gives a hi picture (its reader renders the consumers)
         self._hi_broken = False          # a run with a hi picture wouldn't open: this feed sticks to lo
+        self._lo_vaapi = False           # the run's lo picture is VAAPI's (_gpu_filters): no backlog from it
         self._dash_broken = False        # a DASH run wouldn't open: this feed sticks to HLS
         self.gpu = False                 # scaling on the video engine (gpu_filter)
         self._gpu_broken = False         # a run scaling there wouldn't open, or broke: this feed scales on the CPU
@@ -1026,7 +1028,9 @@ class Feed:
                 keep = (self.decoded.maxlen or 200) if draft else int(BACKLOG_SEC * max(1, getattr(self, "fps", 15))) + 1
                 c = self.consumers[key] = Consumer(w, h, crop, colour, draft, maxlen=keep)
             c.refs += 1
-            backlog = list(self.decoded) if new and not draft else []
+            # (not when the run's lo is VAAPI's (_lo_vaapi): the wall's first seconds would be its soft picture, not the
+            # zone's own made in light; its frames start with the next one decoded)
+            backlog = list(self.decoded) if new and not draft and not self._lo_vaapi else []
         if backlog:                                         # what's already decoded, from lo (a new run renders hi)
             ver, seeded = c.ver, []
             for d, fr in backlog:
@@ -1208,10 +1212,11 @@ class Feed:
         _seg: this run fetches the segments itself (``{"timing": HLS playlist URL, "dash": DASH format URL or
         None}``), or None: ffmpeg opens the URL (other sources; a stream whose segments couldn't be fetched)."""
         wants = self.wants()
-        live = self.live_wants()
         self._seg = None
+        live = None
         if self.kind == "youtube":
             info = lookup(self.url, fresh)
+            live = self.live_wants()                         # (after the lookup: the zone warm expects lands meanwhile)
             self.formats = self._playable(info["formats"])
             top = native_of(self.formats)
             self.native = {k: top[k] for k in ("w", "h", "fps", "vcodec")}
@@ -1227,6 +1232,7 @@ class Feed:
         else:
             media, title = self.url, ""                      # its size is known once ffmpeg has opened it once
         src = self.source or {}
+        live = self.live_wants() if live is None else live
         force = True                                         # the wall is always cut from the stream's own pixels
         many = not getattr(self, "_multi_broken", False)
         ps = (plans(src.get("w", 0), src.get("h", 0), live, force) if many else
@@ -1354,6 +1360,7 @@ class Feed:
         scaled on the video engine). ``gpu`` (with hw): both pictures are cut and scaled on the video engine, in
         light (gpu_filter); the stream's size must be known (self.source)."""
         gpu = bool(gpu and hw)
+        self._lo_vaapi = False                              # (_gpu_filters sets it for a run with hi pictures)
         # -nostats: the progress line ends in \r, which readline would keep growing for hours
         args = ["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-protocol_whitelist", PROTOCOLS]
         if piped == "dash":
@@ -1416,10 +1423,12 @@ class Feed:
     def _gpu_filters(self, args, hi_fd):
         """The filters of a run that scales on the video engine: each frame is mapped to Vulkan once, and each hi
         picture (plans, hi_fd) is cut and scaled from it there, in light (gpu_filter). The lo picture (pipe:1) too
-        when it's the only one; beside hi pictures it only serves the panel (previews, snapshots, the health check),
-        so VAAPI's fixed scaler makes it (LO_VAAPI): libplacebo averaging the whole frame for it as well cost as much
-        again as a zone's picture, and the hub's feeds share that engine."""
+        when it's the only one; beside hi pictures VAAPI's fixed scaler makes it (LO_VAAPI): libplacebo averaging the
+        whole frame for it as well cost as much again as a zone's picture, and the hub's feeds share that engine. It
+        serves the panel (previews, snapshots, the health check) and a zone the run's hi pictures don't cover yet
+        (until _wants_more's restart adds it), never a new wall consumer's backlog (consumer)."""
         his = [(gpu_filter(p["out_w"], p["out_h"], (p["x"], p["y"], p["w"], p["h"])), fd) for p, fd in self._outs(hi_fd)]
+        self._lo_vaapi = bool(his)
         if his:
             return self._graph(args, f"fps={self.fps}", LO_VAAPI, his, hi_head="hwmap=derive_device=vulkan")
         # (the whole frame whatever its size, like the CPU chain's scale=640:-2: the lookup's size isn't trusted here)

@@ -506,6 +506,11 @@ class Stream:
             self.error = ""
 
 
+def _apart(a, b) -> bool:
+    """Zones (x, y, w, h) with no pixel in common."""
+    return a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0] or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1]
+
+
 class WebcamPanel:
     """Draws the ``webcam`` (one side), ``webcam_full`` (full width) and ``webcam_wall`` (whole wall) entries."""
 
@@ -774,10 +779,11 @@ class WebcamPanel:
 
     def preroll_streams(self, zone=None):
         """How many of the list's next webcams may have the Pi's stream open (buffering) in this zone at once:
-        PREROLL_STREAMS, or 1 while another zone (the other side of the wall) has drawn a webcam in the last
-        OTHER_SIDE_SEC. Each stream keeps a feed decoding at the hub, and the hub's video engine is shared."""
-        now, here = time.time(), tuple(zone) if zone is not None else None
-        if any(z != here and now - t < OTHER_SIDE_SEC for z, t in self._drawn.items()):
+        PREROLL_STREAMS, or 1 while a zone apart from this one (the other side of the wall) has drawn a webcam in the
+        last OTHER_SIDE_SEC (a zone overlapping it, e.g. this side's half before a full-width entry, isn't another
+        side). Each stream keeps a feed decoding at the hub, and the hub's video engine is shared."""
+        now = time.time()
+        if zone is not None and any(now - t < OTHER_SIDE_SEC and _apart(z, zone) for z, t in self._drawn.items()):
             return 1
         return PREROLL_STREAMS
 
