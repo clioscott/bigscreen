@@ -35,5 +35,5 @@ def test_outlined_home_has_dark_ring():
 def test_alert_map_home_centred():
     c = Canvas(60, 40)
     wa.draw_home(c, 30, 20, 1.0)
-    ys, xs = np.nonzero(c.buf.any(axis=2))
-    assert xs.min() == 30 - 8 - 1 and ys.max() == 20 - 7 + 14
+    ys, xs = np.nonzero(c.buf.any(axis=2))                              # the icon (its outline is black)
+    assert (xs.min(), xs.max(), ys.min(), ys.max()) == (22, 37, 13, 26)
