@@ -177,9 +177,13 @@ raises is logged once and left off. Panel page: `hub/web/ui/pages/statusbar.js` 
   `/api/webcams/warm` every `WARM_EVERY` s, and the screen then opens on a picture.
   Each viewer gets its own crop/scale/colour. At most `MAX_FEEDS` at once.
 - Segments (YouTube, live): the hub fetches them itself (`Feed._feed_segments`) and feeds each to ffmpeg as soon as
-  it's listed, starting `START_BACK_SEC` (15) behind the newest, so a feed arrives with a buffer's worth at once and a
+  it's listed, starting `START_BACK_SEC` (25) behind the newest, so a feed arrives with a buffer's worth at once and a
   restart for more detail carries on seamlessly. The Pi plays every webcam from a deep buffer (`PLAY_BUFFER_SEC`) at
   exactly the feed's rate: never sped up or slowed down, nothing keeping webcams in line with each other or with live.
+  Smooth beats live (Scott doesn't mind any delay): the Pi never drops a frame to make room. A full buffer makes its
+  reader wait (the hub holds the frames: `BACKLOG_SEC`), and a backlog is read at most `INTAKE_SPEED` x real time
+  (all at once, it stalled the draws and skipped frames at every webcam change). Its `/status` webcams show
+  `lag_sec` (video the hub has yet to send), `held_sec`, `skipped` and `dry_runs`.
   (Deliberately dropped 2026-11: playing every webcam a fixed delay behind live froze and skipped whenever a frame
   came late. Don't bring back wall-clock due times or speed correction.)
 - Never loading on screen: a warm (with the zone, crop and colour) makes the hub keep that zone's frames
