@@ -1447,3 +1447,67 @@ def test_countdown_gives_way_to_what_is_in_progress(make):
     long_title = "Focus: drafting the quarterly report for the whole team, with notes and every appendix"
     busy = draw(make(section, [EXPORT, focus(long_title)]))
     assert has(busy, TUE_ORANGE) and not has(busy, CD_GREY)     # the title wants the room: no countdown
+
+# -- the event's name (title: under) --------------------------------------------------------------------------------
+NAME_GREY = (0xC8, 0xC8, 0xC8)
+UNDER = {"countdown": "beside", "title": "under"}
+
+
+def test_title_rule_is_checked_and_off_by_default():
+    assert meetings.rules({})["title"] == "off"
+    assert meetings.rules({"rules": {"title": "under"}})["title"] == "under"
+    assert any("off, under" in p for p in meetings.problems({"title": "beside"}))
+
+
+def test_counted_titles_drop_the_call_type_suffix():
+    ctx = meetings.Context({"event_processing": {}})
+    got = meetings.counted([EXPORT, ev("Team standup", at(15))], meetings.rules({}), ctx, titles=True)
+    assert [m[4] for m in got] == ["Acme Law", "Team standup"]
+    assert meetings.pick(got, meetings.rules({}), at(13).timestamp())[5] == "Acme Law"
+    assert meetings.pick(meetings.counted([EXPORT], meetings.rules({}), ctx), meetings.rules({}),
+                         at(13).timestamp())[5] == ""                       # no titles asked for
+
+
+def test_name_sits_under_the_countdown_in_the_spare_room(make):
+    plain = draw(make(nm({"countdown": "beside"}), [EXPORT]))
+    under = draw(make(nm(UNDER), [EXPORT]))
+    assert not has(plain, NAME_GREY) and has(under, NAME_GREY)
+    cd, name = cols(under, CD_GREY), cols(under, NAME_GREY)
+    assert name[0] == cd[0]                                                   # the same column
+    rows = lambda rgb: np.flatnonzero((under == np.array(rgb, np.uint8)).all(axis=2).any(axis=1))   # noqa: E731
+    assert rows(NAME_GREY)[0] > rows(CD_GREY)[-1]                             # under it
+    assert lit(under)[1] > lit(plain)[1]                                      # the widget grows by it
+
+
+def test_long_name_is_cut_to_the_room_there_is(make):
+    long_name = ev("Quarterly planning review with finance and the whole leadership team", at(14))
+    roomy = draw(make(nm(UNDER), [long_name]))
+    assert has(roomy, NAME_GREY)
+    assert cols(roomy, NAME_GREY)[-1] < W - 1                                 # inside the bar
+    w = nm_widget(make(nm(UNDER), [long_name]))
+    assert w._fit(w.fs.small, "Quarterly planning review", 40).endswith("..")
+    assert w._fit(w.fs.small, "Team", 40) == "Team"
+
+
+def test_name_without_a_countdown_sits_on_the_middle_line(make):
+    far = ev("Team standup", at(14) + datetime.timedelta(days=3))           # past countdown_hours: no T-
+    s = draw(make(nm(UNDER), [far]))
+    assert has(s, NAME_GREY) and not has(s, CD_GREY)
+
+
+def test_name_takes_turns_with_the_time_when_the_bar_has_no_room(make):
+    rules = {"day_place": "beside", "countdown": "beside", "title": "under"}
+    base = draw(make(nm({"day_place": "beside"}), [EXPORT]))
+    edge = lit(base)[1] + 1                                                   # just wide enough for EXPORT TUE 14:00
+    r = make(nm(rules), [EXPORT], now=at(13, 19))
+    first = draw(r, edge + 3)
+    assert has(first, TUE_ORANGE) and not has(first, NAME_GREY)              # the weekday and time's turn
+    make.set_now(at(13, 19) + datetime.timedelta(seconds=r.dwell + r.dwell / 2))
+    second = draw(r, edge + 3)
+    assert has(second, NAME_GREY) and not has(second, TUE_ORANGE)            # the name's turn, in the same box
+    assert (second[:, :12] == first[:, :12]).all()                           # the label stays put
+
+
+def test_name_is_left_out_with_the_option_off(make):
+    s = draw(make(nm({"countdown": "beside"}), [ev("Team standup", at(14))]))
+    assert not has(s, NAME_GREY)

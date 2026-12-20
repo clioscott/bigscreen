@@ -19,7 +19,7 @@ from common import meeting_kinds, meetings
 from common import rooms as rooms_mod
 from common.meeting_icons import ICONS
 from common import status_bar as sb
-from display.gfx import graphics
+from display.gfx import Canvas, graphics
 from display.modules import wx_icons
 from display.modules.date_display import _WEEKDAY_COLORS
 
@@ -114,9 +114,16 @@ class NextMeetingWidget:
     """``EXPORT TUE 14:00``: the next call or meeting, NOW while it's on, and the start alert: a red box flashing at
     the calendar's cadence with ``STARTS IN 0:08`` / ``STARTED 0:42`` that takes over the whole bar. The widget keeps
     its ordinary place in the layout; the bar draws the alert over everything (``takeover``), growing out of the
-    widget's box at the start of the alert window and shrinking back into it at the end."""
+    widget's box at the start of the alert window and shrinking back into it at the end.
+
+    ``title: under``: the event's name under the countdown (or on its own line without one), in whatever room the bar
+    has spare, cut with ``..`` when it's longer. With no room for it, the name takes turns with the weekday and time
+    in the widget's own box (rolling up, the bar's dwell each), scrolling through when it's wider than the box."""
 
     GROW_S = 0.7                            # how long the alert takes to grow across the bar, and to shrink back
+    TITLE_MIN = 24                          # px of the name worth giving it a column of its own (6 small letters)
+    SCROLL_PX_S = 16                        # how fast a name wider than its box scrolls through on its turn
+    SCROLL_HOLD_S = 1.0                     # still at its start, and at its end, before and after scrolling
 
     def __init__(self, bar, spec):
         self.bar = bar
@@ -136,6 +143,9 @@ class NextMeetingWidget:
         self._edge = float("inf")           # when an alert window next opens or closes (the cache ends there)
         self.burst = False
         self._no_alert = {**self.rules, "alert": {**self.rules["alert"], "on": False}}
+        self.titles = self.rules["title"] != "off"
+        self._clean = {}                    # raw title -> the title in the fonts' characters
+        self._turn_anim = False             # the name's turn is sliding or scrolling (or about to)
 
     def _counted(self):
         ev = self.bar.feed.events
@@ -143,11 +153,12 @@ class NextMeetingWidget:
             self._events = ev
             ks = self.kinds
             self.meetings = meetings.counted(ev, self.rules, self.bar.feed.ctx,
-                                             lambda title, kind: (meeting_kinds.classify(title, kind, ks)["id"], kind))
+                                             lambda title, kind: (meeting_kinds.classify(title, kind, ks)["id"], kind),
+                                             titles=self.titles)
         return self.meetings
 
     def _pick(self, now):
-        """(mode, start, end, kind): "alert" | "now" | "next", or None. Worked out at most every 0.25 s, and again
+        """(mode, start, end, kind, title): "alert" | "now" | "next", or None. Worked out at most every 0.25 s, and again
         as soon as an alert window opens or closes (so the takeover starts and ends on the frame)."""
         if 0 <= now - self._state_at < 0.25 and now < self._edge:
             return self._state
@@ -155,12 +166,12 @@ class NextMeetingWidget:
         ms = self._counted()
         p = meetings.pick(ms, self.rules, now)
         self.burst = bool(p and p[4])
-        self._state = p[:4] if p else None
+        self._state = p[:4] + p[5:6] if p else None
         self._base = self._state
         self._window, self._edge = self._alert_window(ms, now)
         if p and p[0] == "alert":
             b = meetings.pick(ms, self._no_alert, now)
-            self._base = b[:4] if b else None
+            self._base = b[:4] + b[5:6] if b else None
         return self._state
 
     def _alert_window(self, ms, now):
@@ -170,7 +181,7 @@ class NextMeetingWidget:
         al = self.rules["alert"]
         if not al["on"]:
             return None, float("inf")
-        spans = sorted((st - al["before_s"], st + al["after_s"]) for st, _et, _k, sup in ms if not sup)
+        spans = sorted((st - al["before_s"], st + al["after_s"]) for st, _et, _k, sup, *_ in ms if not sup)
         win = None
         for a, b in spans:
             if win and a <= win[1]:
@@ -199,7 +210,7 @@ class NextMeetingWidget:
 
     @property
     def is_animating(self):
-        return bool(self._state and self._state[0] == "alert")
+        return bool(self._state and self._state[0] == "alert") or self._turn_anim
 
     # -- the label: a kind's text and icon, as a chip or plain -----------------
     def _variants(self, kind):
@@ -270,7 +281,7 @@ class NextMeetingWidget:
         st = self._base                     # during the alert: what it shows underneath, so nothing moves
         if st is None:
             return []
-        mode, start, _end, kind = st
+        mode, start, _end, kind = st[:4]
         f, tt = self.fs.main, self.fs.small
         vs = self._variants(kind)
         if mode == "now":
@@ -286,13 +297,45 @@ class NextMeetingWidget:
         return [v[3] + tail for v in vs]
 
     def optional_w(self, ctx):
-        """The room a ``beside`` countdown would add after the time (0: none now). Not one of the forms: the bar gives
-        it only room nothing else wants, so it's the first thing to go (and draw shows it only when the box has it)."""
+        """The room a ``beside`` countdown and the event's name would add after the time: px, or (least worth
+        having, all of it) for the name, which takes what it can get (0: none now). Not one of the forms: the bar
+        gives it only room nothing else wants, so it's the first thing to go (and draw shows it only when the box has
+        it)."""
         st = self._base
-        if st is None or st[0] != "next" or self.rules["countdown"] != "beside":
+        if st is None or st[0] != "next":
             return 0
-        cd = self._countdown(st[1], ctx.now)
-        return self.sp["time_countdown"] + text_w(self.fs.small, cd) if cd else 0
+        tt, gap = self.fs.small, self.sp["time_countdown"]
+        cd = self._countdown(st[1], ctx.now) if self.rules["countdown"] == "beside" else ""
+        cdw = text_w(tt, cd) if cd else 0
+        title = self._title(st)
+        if not title:
+            return gap + cdw if cd else 0
+        tw = text_w(tt, title)
+        return gap + max(cdw, min(tw, self.TITLE_MIN)), gap + max(cdw, tw)
+
+    def _title(self, st):
+        """The event's name as the fonts can draw it ("" with the name off): characters neither font has (emoji)
+        dropped, spaces squeezed."""
+        raw = st[4] if self.titles and len(st) > 4 else ""
+        t = self._clean.get(raw)
+        if t is None:
+            fonts = (self.fs.small, self.fs.main)
+            t = " ".join("".join(ch for ch in raw if all(f.CharacterWidth(ord(ch)) > 0 for f in fonts)).split())
+            if len(self._clean) > 200:
+                self._clean.clear()
+            self._clean[raw] = t
+        return t
+
+    @staticmethod
+    def _fit(font, text, room):
+        """``text`` cut to ``room`` px, ending in ``..`` when it had to be cut ("" when not even that fits)."""
+        if text_w(font, text) <= room:
+            return text
+        dots = text_w(font, "..")
+        while text and text_w(font, text) + dots > room:
+            text = text[:-1]
+        text = text.rstrip()
+        return text + ".." if text else ""
 
     def _countdown(self, start, now):
         """``T-2:15`` (hours:minutes to the start, rounded up) when the countdown is on and the start is within
@@ -347,20 +390,105 @@ class NextMeetingWidget:
         st = self._base
         if st is None:
             return
-        mode, start, _end, kind = st
-        bar, f, tt = self.bar, self.fs.main, self.fs.small
+        mode, start, _end, kind = st[:4]
+        bar, f = self.bar, self.fs.main
         vs = self._variants(kind)
         var = vs[min(form, len(vs) - 1)]
         self._draw_label(canvas, x, y, var)
         cx = x + var[3] + self.sp["label_gap"]
+        self._turn_anim = False
         if mode == "now":
             graphics.DrawText(canvas, f, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.col["now"]), "NOW")
             return
+        title = self._title(st)
+        if title and self._title_fits(cx, x + w, start, ctx, title):
+            self._draw_when(canvas, cx, y, x + w, start, ctx, title)
+            return
+        if not title:
+            self._draw_when(canvas, cx, y, x + w, start, ctx)
+            return
+        # no room for the name beside: it takes turns with the weekday and time, rolling up, in the widget's own box
+        dwell, slide = bar.dwell, bar.slide
+        room = x + w - cx
+        tw = text_w(f, title)
+        title_turn = dwell if tw <= room else max(dwell, 2 * self.SCROLL_HOLD_S + (tw - room) / self.SCROLL_PX_S + slide)
+        period = dwell + title_turn
+        ph = ctx.now % period
+        on_title = ph >= dwell
+        t_in = ph - dwell if on_title else ph
+        turn = title_turn if on_title else dwell
+        scroll = on_title and tw > room
+        self._turn_anim = scroll or t_in > turn - slide - 0.6
+        off = round(BAR_H * (t_in - (turn - slide)) / slide) if slide > 0 and t_in > turn - slide else 0
+        name_dx = 0
+        if scroll:                          # hold, scroll through to its end, hold
+            name_dx = -min(tw - room, max(0.0, (t_in - self.SCROLL_HOLD_S) * self.SCROLL_PX_S))
+        parts = (("name", 0), ("when", BAR_H)) if on_title else (("when", 0), ("name", BAR_H))
+        for part, dy in parts:
+            if dy - off >= BAR_H:
+                continue
+            strip = Canvas(w, BAR_H)        # each part on a strip the tail's size, so the roll is cut at its edges
+            if part == "when":
+                self._draw_when(strip, cx - x, 0, w, start, ctx)
+            else:
+                graphics.DrawText(strip, f, cx - x + round(name_dx), self.fs.base + self.sp["title_y"],
+                                  bar.c(self.col["title"]), title if scroll else self._fit(f, title, room))
+            top = dy - off
+            a, b = max(0, top), min(BAR_H, top + BAR_H)
+            if b > a:
+                src = strip.buf[a - top:b - top, cx - x:w]
+                lit = src.any(axis=2)
+                dst = canvas.buf[y + a:y + b, cx:x + w]
+                n = min(dst.shape[1], src.shape[1])
+                dst[:, :n][lit[:, :n]] = src[:, :n][lit[:, :n]]
+
+    def _title_fits(self, cx, right, start, ctx, title):
+        """Whether the box has room after the weekday and time for the name's column (the bar gave it the spare)."""
+        tt = self.fs.small
+        room = right - (cx + self._when_w(start, ctx) + self.sp["time_countdown"])
+        cd = self._countdown(start, ctx.now) if self.rules["countdown"] == "beside" else ""
+        return room >= max(text_w(tt, cd) if cd else 0, min(text_w(tt, title), self.TITLE_MIN))
+
+    def _when_w(self, start, ctx):
+        """Width of what goes after the label: the weekday and time, or the countdown in their place."""
+        tt = self.fs.small
+        cd = self._countdown(start, ctx.now)
+        if cd and self.rules["countdown"] == "instead":
+            return text_w(tt, cd)
+        day, at = self._when(start, ctx.now)
+        if self._stacked(day):
+            return max(text_w(tt, day), text_w(tt, at))
+        return (self._day_w(day) if day else 0) + text_w(tt, at)
+
+    def _draw_when(self, canvas, cx, y, right, start, ctx, title=""):
+        """The weekday and time (or the countdown in their place) from cx, then the countdown beside them and the
+        name, as far as ``right`` has room."""
+        bar, tt = self.bar, self.fs.small
         cd = self._countdown(start, ctx.now)
         cd_col, cd_y = bar.c(self.col["countdown"]), y + self.fs.base + self.sp["countdown_y"]
         if cd and self.rules["countdown"] == "instead":
             graphics.DrawText(canvas, tt, cx, cd_y, cd_col, cd)
+            cx += text_w(tt, cd)
+            cd = ""
+        else:
+            cx = self._draw_day_time(canvas, cx, y, start, ctx)
+        cx += self.sp["time_countdown"]     # the countdown after the time, when the bar gave the box room for it
+        room = right - cx
+        if title:                           # the name under the countdown, or on its own on the middle line
+            t_col = bar.c(self.col["title"])
+            name = self._fit(tt, title, room)
+            if cd:
+                graphics.DrawText(canvas, tt, cx, y + self.fs.l1 + self.sp["countdown_y"], cd_col, cd)
+                graphics.DrawText(canvas, tt, cx, y + self.fs.l2 + self.sp["title_y"], t_col, name)
+            else:
+                graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["title_y"], t_col, name)
             return
+        if cd and text_w(tt, cd) <= room:
+            graphics.DrawText(canvas, tt, cx, cd_y, cd_col, cd)
+
+    def _draw_day_time(self, canvas, cx, y, start, ctx):
+        """The weekday and the time from cx; returns where they end."""
+        bar, tt = self.bar, self.fs.small
         day, at = self._when(start, ctx.now)
         day_col = bar.c(_WEEKDAY_COLORS[datetime.datetime.fromtimestamp(start).weekday()])   # the clock kanji's colour
         if self._stacked(day):              # the weekday over the time, the narrower one centred on the wider
@@ -375,9 +503,7 @@ class NextMeetingWidget:
                 cx += self._day_w(day)
             graphics.DrawText(canvas, tt, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.fs.ink), at)
             cx += text_w(tt, at)
-        cx += self.sp["time_countdown"]     # the countdown after the time, when the bar gave the box room for it
-        if cd and cx + text_w(tt, cd) <= x + w:
-            graphics.DrawText(canvas, tt, cx, cd_y, cd_col, cd)
+        return cx
 
     def _draw_alert(self, canvas, x, y, w, h, ctx, start, var):
         bar, f, tt = self.bar, self.fs.main, self.fs.small
