@@ -1278,9 +1278,9 @@ def _webcam_zones():
     return spacemap.zones(config.load())
 
 
-def _webcam_feed(src, fps):
+def _webcam_feed(src, fps, zone=None):
     try:
-        return webcams.feed(src, fps, viewer=True)            # (a warm ask can't stop a lined-up feed; this can)
+        return webcams.feed(src, fps, viewer=True, zone=zone)  # (a warm ask can't stop a lined-up feed; this can)
     except webcams.SourceError as e:
         raise HTTPException(503 if "already decoding" in str(e) else 400, str(e))
 
@@ -1965,8 +1965,8 @@ async def webcams_frames(type: str, w: int, h: int, url: str = "", id: int | Non
     them), each behind a 12-byte header (hub/webcams.py pack)."""
     if not (8 <= w <= 448 and 8 <= h <= 192):
         raise HTTPException(400, "w/h out of range")
-    f = _webcam_feed({"type": type, "url": url, "id": id, "refresh_sec": refresh}, fps)
     crop, colour = _consumer_args(cw, x, y, b, c, s, sh, px)
+    f = _webcam_feed({"type": type, "url": url, "id": id, "refresh_sec": refresh}, fps, zone=(w, h, crop, colour))
 
     def make(frame, feed):
         age = time.time() - (feed.image_t or feed.frame_t)      # stills: the image's age, for the caption
@@ -1998,12 +1998,15 @@ def webcams_warm(type: str, url: str = "", id: int | None = None, refresh: int |
     by GRACE_SEC. With the zone it will play in (w, h, the crop and the colour: what the stream will ask), the feed
     decodes the detail that crop needs from the start, and keeps that zone's frames (BACKLOG_SEC), so the wall's
     stream opens with a full buffer. Never fails loudly: the screen itself reports a source that won't come up."""
+    zone = (w, h, *_consumer_args(cw, x, y, b, c, s, sh, px)) if w and h and 8 <= w <= 448 and 8 <= h <= 192 \
+        else None
     try:
-        f = webcams.feed({"type": type, "url": url, "id": id, "refresh_sec": refresh}, max(1, min(30, fps)))
+        f = webcams.feed({"type": type, "url": url, "id": id, "refresh_sec": refresh}, max(1, min(30, fps)),
+                         zone=zone)        # (a new feed knows the zone before its first run: no restart for it)
     except Exception as e:
         return {"ok": False, "error": str(e)[:200]}
-    if w and h and 8 <= w <= 448 and 8 <= h <= 192 and hasattr(f, "expect"):
-        f.expect(w, h, *_consumer_args(cw, x, y, b, c, s, sh, px))
+    if zone and hasattr(f, "expect"):
+        f.expect(*zone)                    # (an older feed: from now on; a new one: already, this keeps it)
     return {"ok": True, "state": f.state}
 
 
