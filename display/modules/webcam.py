@@ -61,7 +61,12 @@ PLAY_BUFFER_SEC = 20.0       # … and starts at this depth, then plays at exact
                              # back sends faster than it's filmed until it catches up, and that used to pile up past
                              # PLAY_MAX_SEC after the start trimmed to 20 s here, dropping seconds mid-play (2026-12-19)
 PLAY_MIN_SEC = 10.0          # … but a start keeps at least this much here, whatever the hub says is still to come
-PLAY_MAX_SEC = 30.0          # kept at most (only a far worse stall than seen drops anything: counted as overflowed)
+PLAY_MAX_SEC = 30.0          # kept at most: when it's full the reader waits (the hub keeps the frames meanwhile: TCP holds
+                             # its send), so nothing is ever dropped to make room (a jump ahead); counted in held_sec
+INTAKE_SPEED = 3.0           # video is read at most this many times its own rate: a backlog (a prerolled stream's ~22 s)
+                             # came in as fast as the network went, ~660 frames in 1-2 s, and the reader's Python held
+                             # the GIL so much that the render thread's draws took 25-50 ms: frames skipped on the wall
+                             # at every webcam change (2026-12-20). 3x still fills a preroll well inside STREAM_AHEAD_SEC
 LAG_ROOM_SEC = PLAY_MAX_SEC - PLAY_MIN_SEC - 5.0   # a start waits while more than this is still to come (room for
                              # it and one 5 s segment on top of the least a start keeps) …
 LAG_TREND_SEC = 6.0          # … unless it hasn't fallen by LAG_FALL_MIN a second over this long: a hub that can't catch
@@ -290,7 +295,8 @@ class Stream:
     """Reads one frame stream from the hub on its own thread; ``frame`` is the newest (h, w, 3) uint8."""
     dry_runs = 0                               # times playback ran out of frames (a freeze while it refills)
     skipped = 0                                # frames passed over (two due in one draw: the draws fell behind)
-    overflowed = 0                             # frames lost while playing because the buffer was full (PLAY_MAX_SEC)
+    held_sec = 0.0                             # time the reader waited for room while playing (buffer full: PLAY_MAX_SEC)
+    _intake_next = 0.0                         # when the reader may take the next video frame (INTAKE_SPEED)
     lag = 0.0                                  # how far the newest frame is behind the newest video the hub has listed
                                                # (s): what's still to come, faster than real time while it catches up
     shown = 0
@@ -443,7 +449,7 @@ class Stream:
         d = {"w": self.w, "h": self.h, "fps": self.fps, "url": self.query.get("url") or self.query.get("id"),
              "playing": self._play_t0 is not None, "buffered_sec": round(len(self._q) / self.fps, 1),
              "lag_sec": round(self.lag, 1), "shown": self.shown, "skipped": self.skipped,
-             "overflowed": self.overflowed, "dry_runs": self.dry_runs, "error": self.error,
+             "held_sec": round(self.held_sec, 1), "dry_runs": self.dry_runs, "error": self.error,
              "started_playing": self._played}
         return d
 
@@ -541,8 +547,7 @@ class Stream:
             self.frame_t = time.time()
             if self.video and not placeholder:                # the placeholder shows while loading, never in the video
                 self.note_lag(age or 0.0, self.frame_t)         # a video frame's "age": the video still to come
-                if self._play_t0 is not None and len(self._q) == self._q.maxlen:
-                    self.overflowed += 1                        # full: the frame due next drops (a jump ahead)
+                self._wait_for_room()
                 self._q.append(self.frame)
                 self._got_t = self.frame_t
                 if self._play_t0 is None:                       # prerolled (not playing yet): only what the start keeps
@@ -554,6 +559,26 @@ class Stream:
                 self.check_blank(self.frame, self.frame_t)      # about the video: it isn't checked)
             self.age = age
             self.error = ""
+            if self.video and not placeholder:
+                self._pace_intake()
+
+    def _wait_for_room(self, sleep=time.sleep):
+        """Playing and the buffer full: wait until playback takes a frame (one frame time at a time) instead of
+        dropping the oldest, which is the frame due next (a jump ahead). Not reading meanwhile holds the hub's
+        send, and its frames wait there (hub/webcams.py BACKLOG_SEC). A stream not playing trims itself instead."""
+        while self.alive and self._play_t0 is not None and len(self._q) >= (self._q.maxlen or 1 << 30):
+            step = 1.0 / self.fps
+            sleep(step)
+            self.held_sec += step
+
+    def _pace_intake(self, now=None, sleep=time.sleep):
+        """After a video frame: wait so frames are taken at most INTAKE_SPEED times the feed's rate. A source sending
+        in real time is never held back (its frames are further apart than this); a backlog comes in over seconds instead of
+        all at once."""
+        now = time.time() if now is None else now
+        self._intake_next = max(self._intake_next, now) + 1.0 / (INTAKE_SPEED * self.fps)
+        if self._intake_next > now:
+            sleep(self._intake_next - now)
 
 
 def _apart(a, b) -> bool:
