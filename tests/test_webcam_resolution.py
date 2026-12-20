@@ -759,3 +759,18 @@ def test_one_side_of_the_wall_plays_720p_by_default():
     assert wc.choose_format(f, want, hw=True, live=[snap])["h"] == 1080            # Whole pixels: where it was set
     assert wc.choose_format(f, want, hw=True, quality=1080, live=[left])["h"] == 1080   # a webcam's own choice wins
     assert wc.choose_format(f, want, hw=True, quality="upto1440", live=[left])["h"] == 1440
+
+
+def test_a_run_fed_segments_catches_up_at_most_catchup_speed():
+    """A new feed starts START_BACK_SEC behind and catches up: capped (ffmpeg -readrate, an input option) so it doesn't
+    take 2-3x its share of the video engine meanwhile. Streams ffmpeg opens itself (real time anyway) aren't capped."""
+    f = _feed_shell()
+    f.source = {"w": 1920, "h": 1080, "dash": False}
+    f.hi = wc.plan(1920, 1080, [(448, 175, None)], force=True)
+    for piped, gpu in (("ts", True), ("ts", False), ("dash", True), ("dash", False)):
+        f.source["dash"] = piped == "dash"
+        args = f._args("https://v/x", hi_fd=7, hw=True, piped=piped, gpu=gpu)
+        i = args.index("-readrate")
+        assert args[i + 1] == str(wc.CATCHUP_SPEED) and i < args.index("-i") and args[args.index("-i") + 1] == "pipe:0"
+    assert "-readrate" not in f._args("rtsp://cam/x", hw=True)
+    assert 1.0 < wc.CATCHUP_SPEED < 2.0
