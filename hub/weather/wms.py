@@ -24,7 +24,35 @@ from hub.util import atomic_write_json, read_json
 
 WMS = "https://geo.weather.gc.ca/geomet"
 UA = "BigScreen/2.0 (personal LED weather display; ~1 request per layer per frame)"
-_s = requests.Session()
+class GeoMetDown(requests.ConnectionError):
+    """GeoMet failed several requests in a row; further requests in this run fail at once."""
+
+
+class _Session(requests.Session):
+    """Session with a circuit breaker. When GeoMet is down or overloaded every request waits out its
+    timeout (30-60 s) and retries, so one run of the maps job could spend far past its 600 s limit on
+    requests that will not work. After BREAK_AFTER connection failures or timeouts in a row the rest of
+    the run fails fast; each job run is a fresh process, so the next run tries again."""
+
+    BREAK_AFTER = 4
+
+    def __init__(self):
+        super().__init__()
+        self.fails = 0
+
+    def request(self, *a, **kw):
+        if self.fails >= self.BREAK_AFTER:
+            raise GeoMetDown(f"GeoMet unreachable ({self.fails} failures in a row); skipped")
+        try:
+            r = super().request(*a, **kw)
+        except (requests.ConnectionError, requests.Timeout):
+            self.fails += 1
+            raise
+        self.fails = 0 if r.status_code < 500 else self.fails + 1
+        return r
+
+
+_s = _Session()
 _s.headers["User-Agent"] = UA                 # MSC policy: meaningful UA, no no-cache headers
 
 RAIN = ("RADAR_1KM_RRAI", "Radar-Rain_14colors",
@@ -124,7 +152,7 @@ def get_map(layer, view, when=None, style="", scale=1, retries=2):
             if "time" in text.lower() and ("outside" in text.lower() or "dehors" in text.lower()):
                 raise FrameGap(text[:200])
             err = f"WMS error: {re.sub(r'<[^>]+>', ' ', text)[:200]}"
-        except FrameGap:
+        except (FrameGap, GeoMetDown):
             raise
         except Exception as e:
             err = str(e)

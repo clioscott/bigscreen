@@ -17,6 +17,9 @@ from hub.util import atomic_write_json, read_json
 from hub.weather import forecast, geo, radar, tracks
 
 STATE = paths.CACHE_DIR / "maps_state.json"
+# The scheduler kills the job at 600 s (hub/scheduler.py), losing its summary and the sync. Normally a run
+# takes ~30 s; when GeoMet is slow, stop starting new work after BUDGET_SEC and leave it for the next run.
+BUDGET_SEC = 420
 
 
 def _sig(track, area, cfg):
@@ -32,6 +35,10 @@ def run(cfg):
     state = read_json(STATE, {}) or {}
     now = time.time()
     notes, errors = [], []
+    skipped = []
+
+    def left():
+        return BUDGET_SEC - (time.time() - now)
 
     # 1. radar archive per area (full-width grid). GeoMet only serves the last 3 h, so every area a radar
     #    track uses keeps a full ARCHIVE_HOURS of frames, whatever the tracks' current windows: history
@@ -77,6 +84,9 @@ def run(cfg):
                or (t.get("kind") == "forecast" and run_id and st.get("run") != run_id))
         if not due:
             continue
+        if left() < 30:
+            skipped.append(tid)                       # still due: next run picks it up
+            continue
         _harness.progress(step - 1, steps, f"rendering {t.get('label') or tid}")
         print(f"rendering {tid} ({t.get('label') or tid}) …", flush=True)
         t0 = time.time()
@@ -97,12 +107,14 @@ def run(cfg):
         from hub.weather import alert_pages
         live = read_json(paths.DATA_DIR / "alerts.json", {}) or {}
         hazards = {alert_brief.hazard_of(a) for a in live.get("alerts") or []}
-        done, errs = alert_pages.update(cfg, hazards, log=lambda m: print(m, flush=True))
+        done, errs = alert_pages.update(cfg, hazards, log=lambda m: print(m, flush=True),
+                                        budget_sec=max(0, min(240, left() - 60)))
         rendered += [f"alert page {p}" for p in done]
         errors += errs[:4]
         from hub.weather import alert_data
         hot = {v for h in hazards for v in alert_brief.HAZARD_VARS.get(h, [])}
-        done, errs = alert_data.update(cfg, hot, log=lambda m: print(m, flush=True), budget_sec=150)
+        done, errs = alert_data.update(cfg, hot, log=lambda m: print(m, flush=True),
+                                       budget_sec=max(0, min(150, left() - 30)))
         rendered += [f"alert data {v}" for v in done]
         errors += errs[:4]
         from hub.weather import alert_extra                       # DFO tides, ECCC AQHI
@@ -112,6 +124,8 @@ def run(cfg):
     except Exception as e:
         errors.append(f"alert pages: {type(e).__name__}: {e}"[:160])
 
+    if skipped:
+        errors.append(f"out of time, left for next run: {', '.join(skipped)}")
     _harness.progress(steps, steps, "cleaning up")
     # drop packs for tracks that no longer exist
     for p in list(tracks.ANIM_DIR.glob("*.json")):

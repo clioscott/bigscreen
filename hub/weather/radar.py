@@ -83,7 +83,11 @@ def update_archive(view, keep_hours, log=print):
     """Fetch any frames GeoMet has that we don't; prune frames older than keep_hours. Returns (added, errors)."""
     d = _dir(view)
     have = {p.name for p in d.glob("*.npz")}
-    times = [t for t in wms.layer_times(wms.RAIN[0]) if t >= datetime.now(timezone.utc) - timedelta(hours=keep_hours)]
+    try:
+        times = wms.layer_times(wms.RAIN[0])
+    except Exception as e:                     # GeoMet down: keep what we have, render from it, try next run
+        return 0, [f"radar times: {e}"[:160]]
+    times = [t for t in times if t >= datetime.now(timezone.utc) - timedelta(hours=keep_hours)]
     added, errors = 0, []
     for t in times:
         if _fname(t) in have:
@@ -92,6 +96,9 @@ def update_archive(view, keep_hours, log=print):
             rain = wms.decoder("rain").decode(wms.get_map(wms.RAIN[0], view, t, style=wms.RAIN[1]))
         except wms.FrameGap:
             continue
+        except wms.GeoMetDown as e:
+            errors.append(str(e)[:160])
+            break
         except Exception as e:
             errors.append(str(e)[:160])
             continue
