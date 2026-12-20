@@ -83,6 +83,8 @@ def _town_px(view):
 def _value(spec, layer, lon, lat, t):
     try:
         props = wms.point_value(layer, lon, lat, t)
+    except wms.GeoMetDown:
+        raise                              # fail the page; keep the old one
     except Exception:
         props = None
     v = props.get("value") if props else None

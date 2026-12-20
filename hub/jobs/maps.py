@@ -14,7 +14,7 @@ import time
 from hub import paths
 from hub.jobs import _harness
 from hub.util import atomic_write_json, read_json
-from hub.weather import forecast, geo, radar, tracks
+from hub.weather import forecast, geo, radar, tracks, wms
 
 STATE = paths.CACHE_DIR / "maps_state.json"
 # The scheduler kills the job at 600 s (hub/scheduler.py), losing its summary and the sync. Normally a run
@@ -94,6 +94,8 @@ def run(cfg):
             res = tracks.render_track(tid, t, cfg)
         except Exception as e:
             res = {"ok": False, "message": f"{type(e).__name__}: {e}"}
+        if res.get("ok") and wms._s.tripped:     # layers may have been skipped: written, but redo next run
+            res = dict(res, ok=False, message=f"{res['message']} (GeoMet went down; may be missing layers)")
         res["seconds"] = round(time.time() - t0, 1)
         state[tid] = {"at": now if res.get("ok") else st.get("at", 0), "sig": sig if res.get("ok") else st.get("sig"),
                       "last": res, "tried": now, "run": run_id if res.get("ok") else st.get("run")}
@@ -125,7 +127,7 @@ def run(cfg):
         errors.append(f"alert pages: {type(e).__name__}: {e}"[:160])
 
     if skipped:
-        errors.append(f"out of time, left for next run: {', '.join(skipped)}")
+        errors.insert(0, f"out of time, left for next run: {', '.join(skipped)}")
     _harness.progress(steps, steps, "cleaning up")
     # drop packs for tracks that no longer exist
     for p in list(tracks.ANIM_DIR.glob("*.json")):

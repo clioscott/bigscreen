@@ -56,6 +56,8 @@ def _point(layer, lon, lat, t):
         try:
             props = wms.point_value(layer, lon, lat, t)
             return props.get("value") if props else None
+        except wms.GeoMetDown:
+            raise                          # fail the variable; keep the old series
         except Exception:
             time.sleep(1 + attempt)
     return None
