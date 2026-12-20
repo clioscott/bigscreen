@@ -98,6 +98,7 @@ BOT_COOL = 20 * 60.0         # YouTube asked the hub to prove it isn't a bot: no
 LOOKUP_ARGS = ("--extractor-args", "youtube:formats=incomplete")   # a live stream's DASH formats (1440p, 4K) too,
                              # beside its HLS ones (yt-dlp leaves them out by default: it can't download them whole)
 SEG_TIMEOUT = 20.0           # a segment or playlist request gives up after this long
+LAG_MAX_SEC = 120.0          # lag_of never says more than this (it travels in the frame header's u32 of ms)
 START_BACK_SEC = 25.0        # a feed's first run starts this far behind the newest segment: the Pi's buffer fills at once
 PLAYLIST_EVERY = 10.0        # the playlist is read again this often (sooner when the next segment isn't on it yet)
 SCHEMES = {"http", "https", "rtsp", "rtsps", "rtmp", "rtmps"}
@@ -995,6 +996,18 @@ class Feed:
             self._restart = self._resume = True
             proc.kill()
 
+    def lag_of(self, dseq):
+        """How far frame ``dseq`` is behind the newest video listed (s): the video still to come after it, which a run
+        that started START_BACK_SEC back sends faster than it's filmed until it catches up. The Pi starts playing at a
+        depth that counts it (display/modules/webcam.py Stream.current), so the catch-up never piles up past its
+        buffer. 0 when unknown (a run not fed by segments, which comes in real time)."""
+        run = getattr(self, "_last_run", None) or {}
+        edge, fps = run.get("edge"), run.get("fps") or 0
+        if edge is None or fps <= 0:
+            return 0.0
+        t = (dseq - run.get("base", 0) - 1 + run.get("skip", 0)) / fps   # frame k of a run: (skip + k - 1) / fps in
+        return max(0.0, min(LAG_MAX_SEC, edge - t))                    # (an earlier run's frames: before its start)
+
     def _resume_point(self, prev):
         """Where a run started by _kick carries on: (segment to feed first, frames of it to drop), from the last run's
         notes ``prev`` ({"base", "fps", "fed": [(seq, start s, duration s)]}). Killing ffmpeg loses what it had read but
@@ -1493,6 +1506,10 @@ class Feed:
         polled, prev = 0.0, None
         fed = run.setdefault("fed", [])       # (seq, start s, duration s) of each segment fed, for _resume_point
         t = 0.0                               # this run's timeline: where the next segment starts
+
+        def edge():                           # the live edge on this run's timeline (lag_of): the end of the newest
+            n = self._next_seq or 0           # segment listed, fed or not
+            run["edge"] = t + sum(s.dur for k, s in idx.items() if k >= n)
         try:
             while proc.poll() is None:
                 now = time.time()
@@ -1522,6 +1539,7 @@ class Feed:
                         run["skip"] = 0                           # (not where a resumed run meant to carry on)
                     for k in [k for k in idx if k < (self._next_seq or 0) - 2]:
                         del idx[k]
+                    edge()
                     continue
                 s = idx[n]
                 if prev is not None and (s.disc or (s.pdt is not None and prev.pdt is not None
@@ -1536,6 +1554,7 @@ class Feed:
                         t += s.dur
                         if not fed:                               # the segment a resumed run meant to carry on in
                             run["skip"] = 0
+                        edge()
                         continue
                     if e.code == 403:                             # the URL expired: look the stream up again
                         self._expired = self._restart = True
@@ -1549,6 +1568,7 @@ class Feed:
                     return
                 self._fed = True
                 self._next_seq, prev = n + 1, s
+                edge()
         except Exception as e:
             self._seg_error = self.error = f"segments: {type(e).__name__}: {e}"[:300]
         finally:
@@ -2418,7 +2438,7 @@ def render_region(hi, p, src_w, src_h, out_w, out_h, crop=None, colour=None) -> 
 
 # --- wire format to the Pi -------------------------------------------------------------------------------------
 MAGIC = b"BSWC"
-HEADER = 12                  # MAGIC, width u16, height u16, frame age in ms u32 (big-endian)
+HEADER = 12                  # MAGIC, width u16, height u16, ms u32 (big-endian): a still's age, a video frame's lag_of
 PLACEHOLDER_AGE = 0xFFFFFFFF  # the age of the still sent while a feed starts: a placeholder, not part of the video
 
 
