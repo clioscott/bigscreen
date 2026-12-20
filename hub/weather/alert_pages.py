@@ -228,6 +228,8 @@ def update(cfg, active_hazards=(), log=print, progress=None, budget_sec=240):
             res = render(pid, cfg, log)
         except Exception as e:
             res = {"ok": False, "message": f"{type(e).__name__}: {e}"}
+        if res.get("ok") and wms._s.tripped:     # layers or frames may be missing: redo next run
+            res = dict(res, ok=False, message=f"{res['message']} (GeoMet went down; may be incomplete)")
         log(f"  alert page {pid}: {'ok' if res.get('ok') else 'FAILED'} in {time.time() - t0:.1f}s — {res['message']}")
         if res.get("ok"):
             state[pid] = {"at": now, "run": run}
