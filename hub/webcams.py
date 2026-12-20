@@ -102,11 +102,13 @@ LAG_MAX_SEC = 120.0          # lag_of never says more than this (it travels in t
 EDGE_AHEAD_SEC = 15.0        # lag_of moves the live edge on by the time since it last moved, at most this (a stream
                              # that stopped being filmed doesn't seem ever further ahead)
 START_BACK_SEC = 25.0        # a feed's first run starts this far behind the newest segment: the Pi's buffer fills at once
-CATCHUP_SPEED = 1.5          # a run fed segments (HLS, DASH) decodes at most this many times real time (ffmpeg -readrate).
-                             # Uncapped, a new feed caught up from START_BACK_SEC at 2-3x and every 5 s segment was decoded
-                             # in a burst: the video engine's render share went 2-3x a feed's own (1080p: 12% -> ~38%) just
-                             # as the next webcams were being prepared beside the one playing (2026-12-20). The Pi starts on
-                             # the video still to come (lag_of), and its deep buffer covers the slower catch-up
+CATCHUP_SPEED = 1.5          # a run fed segments (HLS, DASH) catches up at most this many times real time (ffmpeg
+                             # -readrate). Uncapped, a new feed caught up from START_BACK_SEC at 2-3x and took 2-3x its
+                             # share of the video engine (1080p: 12% -> ~38% of render) just as the next webcams were being
+                             # prepared beside the one playing (2026-12-20). ffmpeg 7.1 holds the input to a schedule set
+                             # when the run starts, so this caps the catch-up (and the time just after a stall) only: at
+                             # live each 5 s segment is still decoded in one burst. Keep it well above 1 + the Pi's
+                             # LAG_FALL_MIN (display/modules/webcam.py), or a capped catch-up looks stuck there
 PLAYLIST_EVERY = 10.0        # the playlist is read again this often (sooner when the next segment isn't on it yet)
 SCHEMES = {"http", "https", "rtsp", "rtsps", "rtmp", "rtmps"}
 PROTOCOLS = "http,https,tcp,tls,crypto,httpproxy,rtsp,rtsps,rtmp,rtmps,rtmpt"     # network only: no file:, data:
