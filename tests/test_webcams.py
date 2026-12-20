@@ -841,6 +841,42 @@ def test_feeds_note_their_own_health(monkeypatch, tmp_path):
     webcams.note_health("youtube", "https://youtu.be/abcdefghijk", False, "black")     # unchanged: not written again
     got = json.loads((tmp_path / "webcam_health.json").read_text())
     assert list(got) == ["a"] and got["a"]["up"] is False and got["a"]["why"] == "black" and len(started) == 1
+    assert got["a"]["url"] == "https://youtu.be/abcdefghijk"
+
+
+def test_health_for_an_unsaved_url_is_noted_again_once_saved(monkeypatch, tmp_path):
+    """A new URL tried in the panel (up) before it's saved reaches no webcam; once saved, the feed's next "up" must
+    still be written, or the old URL's "down" stays on the webcam for good."""
+    import json
+    import threading
+
+    from hub import config, paths, sync, webcams
+    new = "https://youtu.be/newnewnewnn"
+    cams = {"a": {"source": {"type": "youtube", "url": "https://youtu.be/oldoldoldol"}}}
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "load", lambda: {"modules": {"webcams": {"cams": cams}}})
+    monkeypatch.setattr(sync, "push_data", lambda: None)
+    monkeypatch.setattr(webcams, "_health_seen", {})
+    monkeypatch.setattr(threading, "Thread", lambda target, args, **k: type(
+        "T", (), {"start": lambda self: target(*args)})())
+    webcams.note_health("youtube", "https://youtu.be/oldoldoldol", False, "recording is not available")
+    webcams.note_health("youtube", new, True)                 # the panel's test of the new URL: no webcam has it
+    cams["a"]["source"]["url"] = new                          # saved
+    webcams.note_health("youtube", new, True)                 # the new feed, playing
+    got = json.loads((tmp_path / "webcam_health.json").read_text())
+    assert got["a"]["up"] is True and got["a"]["url"] == new
+
+
+def test_health_job_drops_a_verdict_about_an_old_source():
+    from hub.jobs import webcam_health as job
+    before = {"a": {"up": False, "why": "gone", "since": 1, "by": "feed", "url": "https://youtu.be/oldoldoldol"},
+              "b": {"up": False, "why": "black", "since": 1, "by": "feed", "url": "https://youtu.be/bbbbbbbbbbb"},
+              "c": {"up": False, "why": "black", "since": 1}}
+    cams = {"a": {"source": {"type": "youtube", "url": "https://youtu.be/newnewnewnn"}},
+            "b": {"source": {"type": "youtube", "url": "https://youtu.be/bbbbbbbbbbb"}},
+            "c": {"source": {"type": "youtube", "url": "https://youtu.be/ccccccccccc"}}}
+    out = job.update(before, {}, 10.0, keep=set(cams), sources=job.source_urls(cams))
+    assert sorted(out) == ["b", "c"]
 
 
 def test_youtube_thumbnails_without_yt_dlp(monkeypatch, tmp_path):

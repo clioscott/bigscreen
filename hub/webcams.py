@@ -2112,13 +2112,15 @@ def youtube_thumb(vid) -> bytes:
 
 # --- health from what the feeds do (hub/jobs/webcam_health.py leaves YouTube to this) ----------------------------
 HEALTH_EVERY = 60.0          # a playing feed's picture is checked for black this often
-_health_seen: dict = {}      # (type, url) -> (up, why) last noted
+_health_seen: dict = {}      # (type, url) -> (up, why) last written to at least one webcam
 _health_lock = threading.Lock()
 
 
 def note_health(kind, url, up, why=""):
     """A feed's own verdict: up (a lit picture), or down (black, or failing again and again). Written to
-    data/webcam_health.json for every webcam with this source, only when it changes; never blocks the feed."""
+    data/webcam_health.json for every webcam with this source, only when it changes; never blocks the feed.
+    A verdict that reached no webcam (a URL tried in the panel before it's saved) is forgotten, so the next one
+    is written once the webcam has that source."""
     if not up and is_bot_check(why):                  # the hub is throttled, not the webcam
         return
     key, val = (kind, url), (bool(up), "" if up else str(why)[:200])
@@ -2130,31 +2132,42 @@ def note_health(kind, url, up, why=""):
 
 
 def _write_health(kind, url, up, why):
+    written = False
     try:
-        from hub import config, paths, sync
-        from hub.util import atomic_write_json, read_json
-        cams = ((config.load().get("modules") or {}).get("webcams") or {}).get("cams") or {}
-        ids = []
-        for cid, cam in cams.items():
-            try:
-                if isinstance(cam, dict) and check_source(cam.get("source")) == (kind, url):
-                    ids.append(cid)
-            except SourceError:
-                pass
-        if not ids:
-            return
-        path = paths.DATA_DIR / "webcam_health.json"
-        now = time.time()
-        with _health_lock:
-            data = read_json(path, {}) or {}
-            for cid in ids:
-                old = data.get(cid) if isinstance(data.get(cid), dict) else {}
-                since = old.get("since") if old.get("up") == up and old.get("since") else now
-                data[cid] = {"up": up, "why": why, "since": since, "checked": now, "by": "feed"}
-            atomic_write_json(path, data)
-        sync.push_data()
+        written = _store_health(kind, url, up, why)
     except Exception as e:
         print(f"[webcams] health not written: {e}", flush=True)
+    if not written:
+        with _health_lock:
+            if _health_seen.get((kind, url)) == (up, why):
+                del _health_seen[(kind, url)]
+
+
+def _store_health(kind, url, up, why) -> bool:
+    """Write one verdict for every webcam with this source; False when none has it."""
+    from hub import config, paths, sync
+    from hub.util import atomic_write_json, read_json
+    cams = ((config.load().get("modules") or {}).get("webcams") or {}).get("cams") or {}
+    ids = []
+    for cid, cam in cams.items():
+        try:
+            if isinstance(cam, dict) and check_source(cam.get("source")) == (kind, url):
+                ids.append(cid)
+        except SourceError:
+            pass
+    if not ids:
+        return False
+    path = paths.DATA_DIR / "webcam_health.json"
+    now = time.time()
+    with _health_lock:
+        data = read_json(path, {}) or {}
+        for cid in ids:
+            old = data.get(cid) if isinstance(data.get(cid), dict) else {}
+            since = old.get("since") if old.get("up") == up and old.get("since") else now
+            data[cid] = {"up": up, "why": why, "since": since, "checked": now, "by": "feed", "url": url}
+        atomic_write_json(path, data)
+    sync.push_data()
+    return True
 
 
 # --- fetch every feed (the panel's "Fetch all feeds") ----------------------------------------------------------
