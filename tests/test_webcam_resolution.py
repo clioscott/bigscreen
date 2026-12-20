@@ -397,6 +397,25 @@ def test_a_run_knows_where_the_live_edge_is_on_its_timeline(monkeypatch):
     assert p.written == [b"109.ts|"] and run["edge"] == 15.0            # 109 fed (0-5 s), 110 and 111 listed: 15 s
     f._last_run = {**run, "base": 0, "fps": 30, "skip": 0}
     assert f.lag_of(1) == 15.0 and f.lag_of(30 * 5) == 10.0 + 1 / 30   # its first frame, its last frame of 109
+    clock.t += 4                                                          # filmed meanwhile, not read yet: to come too
+    assert f.lag_of(1) == 19.0
+    clock.t += 100
+    assert f.lag_of(1) == 15.0 + wc.EDGE_AHEAD_SEC                       # (not without end)
+
+
+def test_a_missing_first_segment_doesnt_move_the_runs_timeline(monkeypatch):
+    import urllib.error
+    now = 1_000_000.0
+
+    def get(url, n):
+        if url.endswith("/109.ts"):
+            raise urllib.error.HTTPError(url, 404, "gone", {}, None)
+        return url.rsplit("/", 1)[1].encode() + b"|"
+    f, run, clock = _feeder(monkeypatch, _playlist(100, now - 60, 12), now, get=get)
+    p = _FakeProc(1)
+    f._feed_segments(p, run)
+    assert p.written == [b"110.ts|"] and run["fed"][0][:2] == (110, 0.0)   # ffmpeg's first frame is 110's
+    assert run["edge"] == 10.0
 
 
 def test_a_new_segment_goes_in_as_soon_as_it_is_listed(monkeypatch):
