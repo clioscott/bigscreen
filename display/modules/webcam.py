@@ -565,8 +565,11 @@ class Stream:
     def _wait_for_room(self, sleep=time.sleep):
         """Playing and the buffer full: wait until playback takes a frame (one frame time at a time) instead of
         dropping the oldest, which is the frame due next (a jump ahead). Not reading meanwhile holds the hub's
-        send, and its frames wait there (hub/webcams.py BACKLOG_SEC). A stream not playing trims itself instead."""
-        while self.alive and self._play_t0 is not None and len(self._q) >= (self._q.maxlen or 1 << 30):
+        send, and its frames wait there (hub/webcams.py BACKLOG_SEC). A stream not playing trims itself instead. A
+        stream nobody draws any more stops waiting (IDLE_SEC) so _read hangs up: playback no longer takes frames then,
+        and a reader held for good kept the hub's feed decoding (and counted as watched)."""
+        while self.alive and self._play_t0 is not None and len(self._q) >= (self._q.maxlen or 1 << 30) \
+                and time.time() - self.last_use < IDLE_SEC:
             step = 1.0 / self.fps
             sleep(step)
             self.held_sec += step

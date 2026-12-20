@@ -18,6 +18,7 @@ def _stream(fps=30):
     st._play_t0, st._play_k, st._play_pos, st._play_last, st._shown = None, 0, 0.0, 0.0, None
     st._played, st._buffer_since = False, 0.0
     st.held_sec, st.lag, st.alive = 0.0, 0.0, True
+    st.last_use = 1e18                                  # (drawn: never idle)
     st.__dict__.pop("_lag_hist", None)
     return st
 
@@ -134,6 +135,17 @@ def test_the_reader_waits_for_room_only_while_playing():
     st._play_t0 = 1.0
     st._wait_for_room(sleep=sleep)
     assert len(slept) == 3 and len(st._q) == st._q.maxlen - 1 and abs(st.held_sec - 3 / 30) < 1e-9
+
+
+def test_a_held_reader_stops_waiting_once_nobody_draws_it():
+    st = _stream()
+    for n in range(st._q.maxlen):
+        st._q.append(n)
+    st._play_t0 = 1.0                                   # playing, full, and the screen moved on: nothing takes frames
+    st.last_use = wm.time.time() - wm.IDLE_SEC - 1
+    slept = []
+    st._wait_for_room(sleep=slept.append)               # returns, so _read sees it's idle and hangs up
+    assert slept == []
 
 
 def test_a_backlog_is_read_at_most_intake_speed():
