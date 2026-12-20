@@ -67,10 +67,16 @@ INTAKE_SPEED = 3.0           # video is read at most this many times its own rat
                              # came in as fast as the network went, ~660 frames in 1-2 s, and the reader's Python held
                              # the GIL so much that the render thread's draws took 25-50 ms: frames skipped on the wall
                              # at every webcam change (2026-12-20). 3x still fills a preroll well inside STREAM_AHEAD_SEC
-LAG_ROOM_SEC = PLAY_MAX_SEC - PLAY_MIN_SEC - 5.0   # a start waits while more than this is still to come (room for
-                             # it and one 5 s segment on top of the least a start keeps) …
+HUB_HOLD_SEC = 20.0          # video a start may leave for the hub to hold (the Pi's buffer full: it holds what doesn't fit
+                             # yet; hub/webcams.py BACKLOG_SEC, 26 s, is all it keeps) …
+LAG_ROOM_SEC = PLAY_MAX_SEC - PLAY_MIN_SEC + HUB_HOLD_SEC   # … so a start waits while more than this is still to come (a
+                             # normal start is 25-30 s behind and never waits: since the reader waits for room instead of
+                             # dropping frames, a full buffer costs nothing; waiting for the catch-up instead made a
+                             # cold webcam take 20-30 s more at the hub's capped catch-up, CATCHUP_SPEED) …
 LAG_TREND_SEC = 6.0          # … unless it hasn't fallen by LAG_FALL_MIN a second over this long: a hub that can't catch
-LAG_FALL_MIN = 0.25          # up (busy) stays that far behind, sends in real time and never overfills: it plays at once
+LAG_FALL_MIN = 0.25          # up (busy) stays that far behind and sends in real time, so the hub never holds more than it
+                             # does now: it plays at once. (Below hub/webcams.py CATCHUP_SPEED - 1, 0.5: a capped catch-up
+                             # still counts as falling)
 PREROLL_KEEP_SEC = 2.0       # a stream not playing yet (prerolled) keeps at most this much beyond PLAY_BUFFER_SEC (memory)
 WARM_EVERY = 10.0            # while a webcam is next in the rotation, ask the hub to keep its feed going this often
 WEBCAM_SEC = 40.0            # how long a webcam in the list shows when it doesn't say (the panel's default for a new one)
@@ -421,8 +427,8 @@ class Stream:
         return min(self._start_depth() if need is None else need, max(1, int(self.fps * PLAY_MIN_SEC)))
 
     def _can_start(self, need=None):
-        """Enough here and still to come for a start, and no more still to come than the buffer has room for (a hub
-        far behind catches up first: the screen before carries on meanwhile, as for any buffer still filling)."""
+        """Enough here and still to come for a start, and no more still to come than this buffer and the hub's hold
+        together have room for (a hub far behind catches up first: the screen before carries on meanwhile)."""
         need = self._start_depth() if need is None else need
         q = len(self._q)
         return q >= self._min_start(need) and q + int(self.lag * self.fps) >= need and \

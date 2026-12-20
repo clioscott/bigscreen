@@ -177,7 +177,8 @@ raises is logged once and left off. Panel page: `hub/web/ui/pages/statusbar.js` 
   `/api/webcams/warm` every `WARM_EVERY` s, and the screen then opens on a picture.
   Each viewer gets its own crop/scale/colour. At most `MAX_FEEDS` at once.
 - Segments (YouTube, live): the hub fetches them itself (`Feed._feed_segments`) and feeds each to ffmpeg as soon as
-  it's listed, starting `START_BACK_SEC` (25) behind the newest, so a feed arrives with a buffer's worth at once and a
+  it's listed, starting `START_BACK_SEC` (25) behind the newest (caught up at most `CATCHUP_SPEED` x real time, ffmpeg
+  `-readrate`: uncapped catch-ups took 2-3x a feed's GPU share), so a feed arrives with a buffer's worth at once and a
   restart for more detail carries on seamlessly. The Pi plays every webcam from a deep buffer (`PLAY_BUFFER_SEC`) at
   exactly the feed's rate: never sped up or slowed down, nothing keeping webcams in line with each other or with live.
   Smooth beats live (Scott doesn't mind any delay): the Pi never drops a frame to make room. A full buffer makes its

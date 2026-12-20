@@ -102,6 +102,13 @@ LAG_MAX_SEC = 120.0          # lag_of never says more than this (it travels in t
 EDGE_AHEAD_SEC = 15.0        # lag_of moves the live edge on by the time since it last moved, at most this (a stream
                              # that stopped being filmed doesn't seem ever further ahead)
 START_BACK_SEC = 25.0        # a feed's first run starts this far behind the newest segment: the Pi's buffer fills at once
+CATCHUP_SPEED = 1.5          # a run fed segments (HLS, DASH) catches up at most this many times real time (ffmpeg
+                             # -readrate). Uncapped, a new feed caught up from START_BACK_SEC at 2-3x and took 2-3x its
+                             # share of the video engine (1080p: 12% -> ~38% of render) just as the next webcams were being
+                             # prepared beside the one playing (2026-12-20). ffmpeg 7.1 holds the input to a schedule set
+                             # when the run starts, so this caps the catch-up (and the time just after a stall) only: at
+                             # live each 5 s segment is still decoded in one burst. Keep it well above 1 + the Pi's
+                             # LAG_FALL_MIN (display/modules/webcam.py), or a capped catch-up looks stuck there
 PLAYLIST_EVERY = 10.0        # the playlist is read again this often (sooner when the next segment isn't on it yet)
 SCHEMES = {"http", "https", "rtsp", "rtsps", "rtmp", "rtmps"}
 PROTOCOLS = "http,https,tcp,tls,crypto,httpproxy,rtsp,rtsps,rtmp,rtmps,rtmpt"     # network only: no file:, data:
@@ -1394,7 +1401,7 @@ class Feed:
             self._buffer_sec = BUFFER_SEC
             if hw:
                 args += hw_input(gpu)
-            args += ["-f", "mpegts", "-i", "pipe:0"]
+            args += ["-readrate", str(CATCHUP_SPEED), "-f", "mpegts", "-i", "pipe:0"]
             return self._filters(args, hi_fd, gpu)
         if scheme in ("http", "https"):
             args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
@@ -1480,9 +1487,10 @@ class Feed:
         self._buffer_sec = BUFFER_SEC                       # 5 s segments, like the HLS
         args = args[:-1] + [PROTOCOLS + ",pipe"]
         if gpu:
-            return self._gpu_filters(args + hw_input(True) + ["-f", "matroska", "-i", "pipe:0"], hi_fd)
+            return self._gpu_filters(args + hw_input(True) + ["-readrate", str(CATCHUP_SPEED), "-f", "matroska",
+                                                              "-i", "pipe:0"], hi_fd)
         args += ["-hwaccel", "vaapi", "-hwaccel_device", HW_DEVICE, "-hwaccel_output_format", "vaapi",
-                 "-f", "matroska", "-i", "pipe:0"]
+                 "-readrate", str(CATCHUP_SPEED), "-f", "matroska", "-i", "pipe:0"]
         src = self.source
 
         def gpu(x, y, w, h, out_w, out_h, keep=GPU_KEEP):
