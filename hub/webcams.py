@@ -99,6 +99,8 @@ LOOKUP_ARGS = ("--extractor-args", "youtube:formats=incomplete")   # a live stre
                              # beside its HLS ones (yt-dlp leaves them out by default: it can't download them whole)
 SEG_TIMEOUT = 20.0           # a segment or playlist request gives up after this long
 LAG_MAX_SEC = 120.0          # lag_of never says more than this (it travels in the frame header's u32 of ms)
+EDGE_AHEAD_SEC = 15.0        # lag_of moves the live edge on by the time since it last moved, at most this (a stream
+                             # that stopped being filmed doesn't seem ever further ahead)
 START_BACK_SEC = 25.0        # a feed's first run starts this far behind the newest segment: the Pi's buffer fills at once
 PLAYLIST_EVERY = 10.0        # the playlist is read again this often (sooner when the next segment isn't on it yet)
 SCHEMES = {"http", "https", "rtsp", "rtsps", "rtmp", "rtmps"}
@@ -1000,11 +1002,14 @@ class Feed:
         """How far frame ``dseq`` is behind the newest video listed (s): the video still to come after it, which a run
         that started START_BACK_SEC back sends faster than it's filmed until it catches up. The Pi starts playing at a
         depth that counts it (display/modules/webcam.py Stream.current), so the catch-up never piles up past its
-        buffer. 0 when unknown (a run not fed by segments, which comes in real time)."""
+        buffer. The playlist is read only every PLAYLIST_EVERY while a run catches up, so the edge also moves on by the
+        time since it was last seen to move (up to EDGE_AHEAD_SEC): the video filmed meanwhile is still to come too.
+        0 when unknown (a run not fed by segments, which comes in real time)."""
         run = getattr(self, "_last_run", None) or {}
         edge, fps = run.get("edge"), run.get("fps") or 0
         if edge is None or fps <= 0:
             return 0.0
+        edge += min(EDGE_AHEAD_SEC, max(0.0, time.time() - run.get("edge_t", time.time())))
         t = (dseq - run.get("base", 0) - 1 + run.get("skip", 0)) / fps   # frame k of a run: (skip + k - 1) / fps in
         return max(0.0, min(LAG_MAX_SEC, edge - t))                    # (an earlier run's frames: before its start)
 
@@ -1508,8 +1513,10 @@ class Feed:
         t = 0.0                               # this run's timeline: where the next segment starts
 
         def edge():                           # the live edge on this run's timeline (lag_of): the end of the newest
-            n = self._next_seq or 0           # segment listed, fed or not
-            run["edge"] = t + sum(s.dur for k, s in idx.items() if k >= n)
+            n = self._next_seq or 0           # segment listed, fed or not, and when it last moved (the stream goes
+            e = t + sum(s.dur for k, s in idx.items() if k >= n)   # on being filmed between playlist reads)
+            if run.get("edge") is None or abs(e - run["edge"]) > 0.5:
+                run["edge"], run["edge_t"] = e, time.time()
         try:
             while proc.poll() is None:
                 now = time.time()
@@ -1551,8 +1558,9 @@ class Feed:
                 except urllib.error.HTTPError as e:
                     if e.code == 404:                             # gone (or never made): on to the next; ffmpeg's
                         self._next_seq, prev = n + 1, s           # fps filter holds the picture over the gap
-                        t += s.dur
-                        if not fed:                               # the segment a resumed run meant to carry on in
+                        if fed:                                   # (before the first one fed: ffmpeg's frames start
+                            t += s.dur                            # at the first it gets, and so does the timeline)
+                        else:                                     # the segment a resumed run meant to carry on in
                             run["skip"] = 0
                         edge()
                         continue
