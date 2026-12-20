@@ -1076,22 +1076,13 @@ class AlertScreen:
 
 # zone fill on alert maps: the alert level's colour; the strength and outline say how severe
 FILL_STRENGTH = {"warning": 0.58, "watch": 0.46, "advisory": 0.36, "statement": 0.28}
-HOME_ICON = ["....W....", "...WWW...", "..WWWWW..", ".WWWWWWW.", "WWWWWWWWW", ".WW...WW.", ".WW.W.WW.", ".WW.W.WW.", ".WWWWWWW."]
 
 
 def draw_home(c, x, y, glow):
-    """A small pixel house centred on (x, y), dark outline so it reads on any fill."""
-    m = np.array([[ch == "W" for ch in r] for r in HOME_ICON])
-    h, w = m.shape
-    ox, oy = x - w // 2, y - h // 2
-    pad = np.pad(m, 1)
-    outline = (pad[:-2, 1:-1] | pad[2:, 1:-1] | pad[1:-1, :-2] | pad[1:-1, 2:]) & ~m
-    big = np.zeros((h + 2, w + 2), dtype=bool)
-    big[1:-1, 1:-1] = outline
-    for (dy, dx) in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-        big[1 + dy:h + 1 + dy, 1 + dx:w + 1 + dx] |= outline
-    c.BlitMask(big & ~np.pad(m, 1), ox - 1, oy - 1, Color(0, 0, 0))
-    c.BlitMask(m, ox, oy, Color(*_dim((255, 255, 255), glow)))
+    """Home on the map: the status bar's townhouse centred on (x, y), dark-outlined so it reads on any fill;
+    ``glow`` (0-1) pulses its brightness."""
+    w, h = px.home_size()
+    px.draw_home(c, x - w // 2, y - h // 2, bright=glow)
 
 
 class _MapCache:
