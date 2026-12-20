@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -39,16 +40,23 @@ class _Session(requests.Session):
     def __init__(self):
         super().__init__()
         self.fails = 0
+        self._lock = threading.Lock()          # alert data fetches points from 4 threads
+
+    @property
+    def tripped(self):
+        return self.fails >= self.BREAK_AFTER
 
     def request(self, *a, **kw):
-        if self.fails >= self.BREAK_AFTER:
+        if self.tripped:
             raise GeoMetDown(f"GeoMet unreachable ({self.fails} failures in a row); skipped")
         try:
             r = super().request(*a, **kw)
         except (requests.ConnectionError, requests.Timeout):
-            self.fails += 1
+            with self._lock:
+                self.fails += 1
             raise
-        self.fails = 0 if r.status_code < 500 else self.fails + 1
+        with self._lock:
+            self.fails = 0 if r.status_code < 500 else self.fails + 1
         return r
 
 

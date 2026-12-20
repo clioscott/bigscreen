@@ -104,10 +104,16 @@ def update_archive(view, keep_hours, log=print):
             continue
         try:
             snow = wms.decoder("snow").decode(wms.get_map(wms.SNOW[0], view, t, style=wms.SNOW[1]))
+        except wms.GeoMetDown as e:            # don't archive a frame with layers missing: it's never refetched
+            errors.append(str(e)[:160])
+            break
         except Exception:
             snow = np.zeros_like(rain)
         try:
             ptype = wms.decoder("ptype").decode(wms.get_map(wms.PTYPE[0], view, t, style=wms.PTYPE[1]))
+        except wms.GeoMetDown as e:
+            errors.append(str(e)[:160])
+            break
         except Exception:
             ptype = np.full(rain.shape, wms.PT_NONE, dtype=np.uint8)
         tmp = d / (_fname(t) + ".tmp.npz")
