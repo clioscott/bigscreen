@@ -62,3 +62,41 @@ def outlined(c, name, x, y, colour, outline=(0, 0, 0), size=24):
     c.BlitMask(big & ~np.pad(m, 1), x - 1, y - 1, Color(*outline))
     c.BlitMask(m, x, y, Color(*colour))
     return m.shape[1]
+
+
+# --- home: the status bar's townhouse (common/rooms.py), in its own colours ---------------------------------------
+_HOME = None
+
+
+def _home_layers():
+    """[(mask, rgb)] for the townhouse, plus the union mask (for the outline)."""
+    global _HOME
+    if _HOME is None:
+        from common.rooms import COLOUR_ICONS
+        ic = COLOUR_ICONS["townhouse"]
+        rows = ic["rows"]
+        layers = [(np.array([[ch == key for ch in r] for r in rows], bool),
+                   tuple(int(hx.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)))
+                  for key, hx in ic["palette"].items() if any(key in r for r in rows)]
+        _HOME = (layers, np.any([m for m, _ in layers], axis=0))
+    return _HOME
+
+
+def home_size():
+    """(w, h) of the home icon (16 x 14)."""
+    m = _home_layers()[1]
+    return m.shape[1], m.shape[0]
+
+
+def draw_home(c, x, y, outline=(0, 0, 0), bright=1.0):
+    """The townhouse with its top-left at (x, y), a 1-px ``outline`` (None: none) so it reads on maps; returns its
+    width. ``bright`` scales its colours (a pulse)."""
+    layers, m = _home_layers()
+    if outline is not None:
+        p = np.pad(m, 1)                                      # the icon in a 1-px border; ring = its 4-neighbours
+        ring = (np.pad(m, ((0, 2), (1, 1))) | np.pad(m, ((2, 0), (1, 1))) | np.pad(m, ((1, 1), (0, 2)))
+                | np.pad(m, ((1, 1), (2, 0)))) & ~p
+        c.BlitMask(ring, x - 1, y - 1, Color(*outline))
+    for lm, rgb in layers:
+        c.BlitMask(lm, x, y, Color(*(min(255, int(v * bright)) for v in rgb)))
+    return m.shape[1]

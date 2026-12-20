@@ -346,9 +346,6 @@ ART = {
     "child": [".....####.......", "....######......", "....######......", ".....####.......", "......##........",
               "...########.....", "..##.####.##....", ".##..####..##...", ".....####.......", ".....####.......",
               "....##..##......", "....##..##......", "...##....##.....", "...##....##....."],
-    "house": [".......##.......", "......####......", ".....######.....", "....########....", "...##########...",
-              "..############..", ".##############.", "..##........##..", "..##.###....##..", "..##.###.##.##..",
-              "..##.###.##.##..", "..##.###....##..", "..############.."],
     "drop": [".......#........", "......###.......", "......###.......", ".....#####......", "....#######.....",
              "...#########....", "..###########...", "..###########...", ".#############..", ".#############..",
              ".#############..", "..###########...", "...#########....", ".....#####......"],
@@ -386,7 +383,10 @@ def art(name):
 
 
 def icon(c, name, x, y, col, size=16):
-    """Draw an icon from ART or the shared pixel icon set; returns its width."""
+    """Draw an icon from ART or the shared pixel icon set; returns its width. ``house`` is home: the status bar's
+    townhouse, in its own colours (``col`` is ignored)."""
+    if name == "house":
+        return px.draw_home(c, int(x), int(y), outline=None)
     if name in ART:
         m = art(name)
         if size and size != 16 and m.shape[0] != size:           # ART is drawn at 16; 2× for the big plates
@@ -398,6 +398,8 @@ def icon(c, name, x, y, col, size=16):
 
 
 def icon_size(name, size=16):
+    if name == "house":
+        return px.home_size()
     if name in ART:
         m = art(name)
         k = max(1, int(round(size / 16))) if size and size != 16 else 1
@@ -407,6 +409,8 @@ def icon_size(name, size=16):
 
 
 def icon_outlined(c, name, x, y, col, outline=BLACK, size=16):
+    if name == "house":
+        return px.draw_home(c, int(x), int(y), outline=outline)
     w, h = icon_size(name, size)
     for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
         icon(c, name, x + dx, y + dy, outline, size)
