@@ -1914,7 +1914,10 @@ async def _webcam_consumer_frames(f, take, fps, still=None, make_still=None, bac
     rendered (from the hi picture when the crop needs it), starting with the few seconds already decoded; the Pi
     plays them evenly from its own buffer. still(): a picture to send first while the feed has none yet. back: the
     Pi's stream reconnecting, its last frame this many seconds ago: it carries on about there instead of being sent
-    the whole backlog again (BACKLOG_SEC), which it has already shown."""
+    the whole backlog again (BACKLOG_SEC), which it has already shown. Each frame's header carries, where a video
+    frame's age would be, how far it is behind the newest video listed (Feed.lag_of, in ms): the Pi starts at a depth
+    that counts the video still to come."""
+    lag_of = getattr(f, "lag_of", None)
     loop = asyncio.get_running_loop()
     ev = asyncio.Event()
     f.attach()
@@ -1936,7 +1939,7 @@ async def _webcam_consumer_frames(f, take, fps, still=None, make_still=None, bac
             got = c.after(dseq + step - 1) if dseq is not None else None
             if got is not None:
                 dseq, frame = got
-                yield webcams.pack(frame, 0)
+                yield webcams.pack(frame, lag_of(dseq) * 1000 if lag_of else 0)
                 continue
             if f.state == "stopped":
                 return

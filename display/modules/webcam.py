@@ -57,7 +57,15 @@ PLAY_BUFFER_SEC = 20.0       # … and starts at this depth, then plays at exact
                              # never show. YouTube's frames come 5 s at a time (a segment), so it swings 15-20 s: an
                              # uploader or hub ~14 s late is still unseen (12 s left ~6 s, and a 4K uploader was seen
                              # ~7 s late, 2026-11-24). Seconds behind live: nobody minds
-PLAY_MAX_SEC = 30.0          # kept at most (only a far worse stall than seen drops anything)
+                             # The depth counts the video the hub hasn't sent yet (Stream.lag): a feed that started 25 s
+                             # back sends faster than it's filmed until it catches up, and that used to pile up past
+                             # PLAY_MAX_SEC after the start trimmed to 20 s here, dropping seconds mid-play (2026-12-19)
+PLAY_MIN_SEC = 10.0          # … but a start keeps at least this much here, whatever the hub says is still to come
+PLAY_MAX_SEC = 30.0          # kept at most (only a far worse stall than seen drops anything: counted as overflowed)
+LAG_ROOM_SEC = PLAY_MAX_SEC - PLAY_MIN_SEC - 5.0   # a start waits while more than this is still to come (room for
+                             # it and one 5 s segment on top of the least a start keeps) …
+LAG_TREND_SEC = 6.0          # … unless it hasn't fallen by LAG_FALL_MIN a second over this long: a hub that can't catch
+LAG_FALL_MIN = 0.25          # up (busy) stays that far behind, sends in real time and never overfills: it plays at once
 PREROLL_KEEP_SEC = 2.0       # a stream not playing yet (prerolled) keeps at most this much beyond PLAY_BUFFER_SEC (memory)
 WARM_EVERY = 10.0            # while a webcam is next in the rotation, ask the hub to keep its feed going this often
 WEBCAM_SEC = 40.0            # how long a webcam in the list shows when it doesn't say (the panel's default for a new one)
@@ -282,6 +290,9 @@ class Stream:
     """Reads one frame stream from the hub on its own thread; ``frame`` is the newest (h, w, 3) uint8."""
     dry_runs = 0                               # times playback ran out of frames (a freeze while it refills)
     skipped = 0                                # frames passed over (two due in one draw: the draws fell behind)
+    overflowed = 0                             # frames lost while playing because the buffer was full (PLAY_MAX_SEC)
+    lag = 0.0                                  # how far the newest frame is behind the newest video the hub has listed
+                                               # (s): what's still to come, faster than real time while it catches up
     shown = 0
     skip_card = False                          # a "please wait" card counts as black (skips_card)
 
@@ -320,20 +331,21 @@ class Stream:
     def current(self, now=None):
         """The frame to show now. Video plays from the buffer by this clock at exactly the feed's own speed, one frame
         after another: the first start waits for a full PLAY_BUFFER_SEC, later ones (after running dry: the picture
-        holds meanwhile) for PLAY_START_SEC. Stills: the newest."""
+        holds meanwhile) for PLAY_START_SEC. Both count the video the hub has yet to send (lag), so a feed still
+        catching up never overfills the buffer. Stills: the newest."""
         if not self.video:
             return self.frame
         now = time.time() if now is None else now
         q = self._q
         target = max(1, int(self.fps * PLAY_BUFFER_SEC))
-        start = max(1, int(self.fps * PLAY_START_SEC)) if self._played else target   # first start: a full buffer
         if self._shown is None and q:
             self._shown = q[0]                                 # a picture at once (the hub's still, or the first)
         if self._play_t0 is None:
-            if len(q) < start:
+            if not self._can_start():
                 return self._shown if self._shown is not None else self.frame
-            while len(q) > target:                             # a prerolled backlog: start at the buffer's depth
-                q.popleft()
+            keep = max(self._min_start(), target - int(self.lag * self.fps))
+            while len(q) > keep:                               # a prerolled backlog: start at the buffer's depth,
+                q.popleft()                                    # the video still to come included
             # from the frame it carries on from (the still shown while buffering was the oldest, which then jumped
             # seconds ahead); a quarter frame in: on the draw grid the frame changes between two draws, never on one
             self._shown = q.popleft()
@@ -393,10 +405,45 @@ class Stream:
         self._last_sub = sub
         return frozen or is_flat(frame)
 
+    def _start_depth(self):
+        """Frames a start needs, here and still to come together: a full buffer the first time, PLAY_START_SEC after
+        running dry."""
+        return max(1, int(self.fps * (PLAY_START_SEC if self._played else PLAY_BUFFER_SEC)))
+
+    def _min_start(self, need=None):
+        """Frames a start needs here at least (the rest may still be on its way from the hub)."""
+        return min(self._start_depth() if need is None else need, max(1, int(self.fps * PLAY_MIN_SEC)))
+
+    def _can_start(self, need=None):
+        """Enough here and still to come for a start, and no more still to come than the buffer has room for (a hub
+        far behind catches up first: the screen before carries on meanwhile, as for any buffer still filling)."""
+        need = self._start_depth() if need is None else need
+        q = len(self._q)
+        return q >= self._min_start(need) and q + int(self.lag * self.fps) >= need and \
+            (self.lag <= LAG_ROOM_SEC or not self._lag_falling())
+
+    def note_lag(self, lag, now):
+        """The reader's: the newest frame's lag (the hub's), its recent history kept once a second (_lag_falling)."""
+        self.lag = lag
+        h = self.__dict__.setdefault("_lag_hist", collections.deque(maxlen=int(LAG_TREND_SEC) + 4))
+        if not h or now - h[-1][0] >= 1.0:
+            h.append((now, lag))
+
+    def _lag_falling(self):
+        """Still catching up: the lag fell by LAG_FALL_MIN a second over the last LAG_TREND_SEC (or there's no such
+        history yet, so it may be)."""
+        h = getattr(self, "_lag_hist", None)
+        if not h:
+            return True
+        t, lag = h[-1]
+        old = next(((a, b) for a, b in h if t - a >= LAG_TREND_SEC), None)
+        return old is None or old[1] - lag >= LAG_FALL_MIN * (t - old[0])
+
     def describe(self):
         d = {"w": self.w, "h": self.h, "fps": self.fps, "url": self.query.get("url") or self.query.get("id"),
              "playing": self._play_t0 is not None, "buffered_sec": round(len(self._q) / self.fps, 1),
-             "shown": self.shown, "skipped": self.skipped, "dry_runs": self.dry_runs, "error": self.error,
+             "lag_sec": round(self.lag, 1), "shown": self.shown, "skipped": self.skipped,
+             "overflowed": self.overflowed, "dry_runs": self.dry_runs, "error": self.error,
              "started_playing": self._played}
         return d
 
@@ -408,7 +455,7 @@ class Stream:
         """Ready to play smoothly from the start: playing, or a full buffer waiting (a prerolled stream)."""
         if not self.video:
             return True
-        return self._play_t0 is not None or len(self._q) >= max(1, int(self.fps * PLAY_BUFFER_SEC))
+        return self._play_t0 is not None or self._can_start(max(1, int(self.fps * PLAY_BUFFER_SEC)))
 
     def ready(self):
         """Ready to come up: a recent frame that isn't black and, for video, a full buffer (so it plays smoothly)."""
@@ -484,7 +531,7 @@ class Stream:
             w, h = int.from_bytes(head[4:6], "big"), int.from_bytes(head[6:8], "big")
             raw_age = int.from_bytes(head[8:12], "big")
             placeholder = raw_age == PLACEHOLDER_AGE                # the hub's still while the feed starts
-            age = None if placeholder else raw_age / 1000.0         # a still's image age at send (s)
+            age = None if placeholder else raw_age / 1000.0         # a still's image age at send (s); video: lag
             if (w, h) != (self.w, self.h):
                 raise RuntimeError(f"hub sent {w}x{h}, wanted {self.w}x{self.h}")
             body = r.read(n)
@@ -493,6 +540,9 @@ class Stream:
             self.frame = np.frombuffer(body, np.uint8).reshape(h, w, 3)
             self.frame_t = time.time()
             if self.video and not placeholder:                # the placeholder shows while loading, never in the video
+                self.note_lag(age or 0.0, self.frame_t)         # a video frame's "age": the video still to come
+                if self._play_t0 is not None and len(self._q) == self._q.maxlen:
+                    self.overflowed += 1                        # full: the frame due next drops (a jump ahead)
                 self._q.append(self.frame)
                 self._got_t = self.frame_t
                 if self._play_t0 is None:                       # prerolled (not playing yet): only what the start keeps
