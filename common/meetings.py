@@ -20,6 +20,8 @@ optional and takes the default below::
      "label": "auto",                         # auto (widest that fits) | full (EXPORT) | short (EXP) | icon | icon_full (icon + EXPORT)
      "countdown": "off",                      # off | beside (TUE 14:00 T-2:15) | instead (T-2:15 in place of the weekday and time)
      "countdown_hours": 24,                   # only within this many hours of the start (0: always)
+     "title": "off",                          # off | under (the event's name under the countdown, in the room the bar
+                                              #   has spare; with none, it takes turns with the weekday and time)
      "alert": {"on": true, "before_s": 10, "after_s": 120, "burst_s": 30}}
 """
 
@@ -55,11 +57,13 @@ DEFAULT_RULES = {
     "label": "auto",
     "countdown": "off",
     "countdown_hours": 24,
+    "title": "off",
     "alert": {"on": True, "before_s": 10, "after_s": 120, "burst_s": 30},
 }
 CHOICES = {"free": ("skip", "count"), "tentative": ("count", "skip"), "weekday": ("always", "not_today", "relative"),
            "day_place": ("stacked", "beside"),
-           "label": ("auto", "full", "short", "icon", "icon_full"), "countdown": ("off", "beside", "instead")}
+           "label": ("auto", "full", "short", "icon", "icon_full"), "countdown": ("off", "beside", "instead"),
+           "title": ("off", "under")}
 NUMBERS = {"min_minutes": (0, 600), "max_minutes": (0, 1440), "lookahead_days": (1, 31), "switch_after_min": (0, 240),
            "countdown_hours": (0, 168)}
 ALERT_NUMBERS = {"before_s": (0, 600), "after_s": (0, 1800), "burst_s": (0, 600)}
@@ -263,15 +267,27 @@ def judge(e: dict, r: dict, ctx: Context):
     return out("")
 
 
-def counted(events, r: dict, ctx: Context, label=None):
+def short_title(title: str, ctx: Context) -> str:
+    """The event's name without the calendar's call-type suffix (``Acme Law - Export`` -> ``Acme Law``: the label
+    already says Export)."""
+    title = (title or "").strip()
+    for s in ctx.suffixes:
+        if title.endswith(s) and len(title) > len(s):
+            return title[:-len(s)].strip()
+    return title
+
+
+def counted(events, r: dict, ctx: Context, label=None, titles=False):
     """[(start, end, kind, suppressed)] of the events that count, by start. ``label(title, kind)``, if given,
-    replaces the kind with what the widget shows (common/meeting_kinds.classify)."""
+    replaces the kind with what the widget shows (common/meeting_kinds.classify). ``titles``: each also carries the
+    event's name (``short_title``) as a fifth item."""
     out = []
     for e in events if isinstance(events, list) else []:
         try:
             j = judge(e, r, ctx)
             if j and j[4]:
-                out.append((j[0], j[1], label(j[3], j[2]) if label else j[2], j[6]))
+                m = (j[0], j[1], label(j[3], j[2]) if label else j[2], j[6])
+                out.append(m + (short_title(j[3], ctx),) if titles else m)
         except Exception:                                  # one odd event never takes the bar down
             continue
     out.sort(key=lambda m: m[0])
@@ -279,27 +295,27 @@ def counted(events, r: dict, ctx: Context, label=None):
 
 
 def pick(meetings, r: dict, now: float):
-    """(mode, start, end, kind, burst) for now from ``counted``'s list: "alert" | "now" | "next", or None.
-    ``burst``: some alerting start is under ``burst_s`` old (fast flashing)."""
+    """(mode, start, end, kind, burst, title) for now from ``counted``'s list: "alert" | "now" | "next", or None.
+    ``burst``: some alerting start is under ``burst_s`` old (fast flashing); ``title``: the event's name ("" unless
+    ``counted`` was asked for titles)."""
     al = r["alert"]
     alert = cur = nxt = None
     burst = False
     horizon = now + r["lookahead_days"] * 86400
     switch = r["switch_after_min"] * 60
-    for st, et, kind, suppressed in meetings:
+    for m in meetings:
+        st, et, kind, suppressed = m[:4]
+        title = m[4] if len(m) > 4 else ""
         if st > horizon:
             break
         if al["on"] and not suppressed and -al["after_s"] <= st - now <= al["before_s"]:
-            alert = (st, et, kind)                         # the latest start in the window wins
+            alert = (st, et, kind, title)                  # the latest start in the window wins
             burst = burst or -al["burst_s"] < st - now <= 0
         if st <= now < et and cur is None and not (switch and now - st >= switch):
-            cur = (st, et, kind)
+            cur = (st, et, kind, title)
         elif st > now and nxt is None:
-            nxt = (st, et, kind)
-    if alert:
-        return ("alert",) + alert + (burst,)
-    if cur:
-        return ("now",) + cur + (False,)
-    if nxt:
-        return ("next",) + nxt + (False,)
+            nxt = (st, et, kind, title)
+    for mode, got, b in (("alert", alert, burst), ("now", cur, False), ("next", nxt, False)):
+        if got:
+            return (mode,) + got[:3] + (b, got[3])
     return None
