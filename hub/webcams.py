@@ -893,7 +893,7 @@ class Feed:
     """One source decoded by one ffmpeg; the newest frame is always in ``frame`` (h, WORK_W, 3) uint8."""
     _lo_vaapi = False
 
-    def __init__(self, kind, url, fps, refresh=60.0):
+    def __init__(self, kind, url, fps, refresh=60.0, zone=None):
         self.kind, self.url, self.fps = kind, url, fps
         self.frame = None
         self.seq = 0
@@ -955,6 +955,11 @@ class Feed:
         self._seg_broken = False         # fetching segments didn't work for this stream: ffmpeg opens it
         self._next_seq = None            # the next segment to feed (a new run resumes the timeline from it)
         self._expired = False            # the run ended on an expired URL: look the stream up again, at once
+        if zone:
+            # the wall zone it's started for (w, h, crop, colour), known before the first run is chosen: expect() after
+            # starting raced the lookup, which is instant once cached, so the first run had no zone (the default 1080p,
+            # no hi picture: the zone's frames scaled here from lo, on the CPU) and restarted ~RAISE_GAP later for it
+            self.expect(*zone)
         threading.Thread(target=self._run, name=f"webcam-{urlparse(url).netloc}", daemon=True).start()
         if kind not in STILLS:                              # stills publish directly
             threading.Thread(target=self._pace, name="webcam-pacer", daemon=True).start()
@@ -1942,12 +1947,13 @@ def still_for(src):
         return None
 
 
-def feed(src, fps=15, viewer=False) -> Feed:
+def feed(src, fps=15, viewer=False, zone=None) -> Feed:
     """The running feed for a source, started if needed (raises SourceError). One feed per source, decoding at
     the highest frame rate anyone asked for; viewers that want fewer thin it themselves (app.py min_gap). At
     MAX_FEEDS, a new one stops the longest-unwatched feed nobody is watching or has lined up (expect: the wall's
     other side preparing its next webcam); only a ``viewer`` (a stream opening now, not a warm ask) stops a lined-up
-    one, when there's nothing else."""
+    one, when there's nothing else. ``zone`` (w, h, crop, colour): the wall zone it's for; a feed started now expects
+    it before its first run is chosen (Feed: zone)."""
     kind, url = check_source(src)
     fps = 1 if kind in STILLS else max(1, min(30, int(fps or 15)))
     key = (kind, url)
@@ -1968,7 +1974,8 @@ def feed(src, fps=15, viewer=False) -> Feed:
             stale = min(free, key=lambda x: x.last_view)
             stale.last_view = 0                         # its watchdog stops it within a second
             _feeds.pop((stale.kind, stale.url), None)
-        f = _feeds[key] = Feed(kind, url, fps, refresh_of(src))
+        extra = {"zone": zone} if zone and kind not in STILLS else {}
+        f = _feeds[key] = Feed(kind, url, fps, refresh_of(src), **extra)
         return f
 
 

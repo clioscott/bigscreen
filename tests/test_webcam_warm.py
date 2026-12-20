@@ -137,11 +137,11 @@ def test_warm_asks_the_hub_for_the_source_once_per_interval(monkeypatch):
 def test_hub_warm_starts_the_feed_and_never_fails_loudly(monkeypatch):
     from hub import app as hub_app
     started = []
-    monkeypatch.setattr(hub_app.webcams, "feed", lambda src, fps: started.append((src, fps)) or type("F", (), {"state": "starting"})())
+    monkeypatch.setattr(hub_app.webcams, "feed", lambda src, fps, zone=None: started.append((src, fps)) or type("F", (), {"state": "starting"})())
     assert hub_app.webcams_warm(type="youtube", url="https://youtu.be/x", fps=99) == {"ok": True, "state": "starting"}
     assert started[0] == ({"type": "youtube", "url": "https://youtu.be/x", "id": None, "refresh_sec": None}, 30)
 
-    def boom(src, fps):
+    def boom(src, fps, zone=None):
         raise hub_app.webcams.SourceError("already decoding 4 webcams")
     monkeypatch.setattr(hub_app.webcams, "feed", boom)
     assert hub_app.webcams_warm(type="youtube", url="x")["ok"] is False
