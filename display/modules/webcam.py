@@ -63,7 +63,9 @@ PLAY_BUFFER_SEC = 20.0       # … and starts at this depth, then plays at exact
 PLAY_MIN_SEC = 10.0          # … but a start keeps at least this much here, whatever the hub says is still to come
 PLAY_MAX_SEC = 30.0          # kept at most (only a far worse stall than seen drops anything: counted as overflowed)
 LAG_ROOM_SEC = PLAY_MAX_SEC - PLAY_MIN_SEC - 5.0   # a start waits while more than this is still to come (room for
-                             # it and one 5 s segment on top of the least a start keeps)
+                             # it and one 5 s segment on top of the least a start keeps) …
+LAG_TREND_SEC = 6.0          # … unless it hasn't fallen by LAG_FALL_MIN a second over this long: a hub that can't catch
+LAG_FALL_MIN = 0.25          # up (busy) stays that far behind, sends in real time and never overfills: it plays at once
 PREROLL_KEEP_SEC = 2.0       # a stream not playing yet (prerolled) keeps at most this much beyond PLAY_BUFFER_SEC (memory)
 WARM_EVERY = 10.0            # while a webcam is next in the rotation, ask the hub to keep its feed going this often
 WEBCAM_SEC = 40.0            # how long a webcam in the list shows when it doesn't say (the panel's default for a new one)
@@ -417,7 +419,25 @@ class Stream:
         far behind catches up first: the screen before carries on meanwhile, as for any buffer still filling)."""
         need = self._start_depth() if need is None else need
         q = len(self._q)
-        return q >= self._min_start(need) and q + int(self.lag * self.fps) >= need and self.lag <= LAG_ROOM_SEC
+        return q >= self._min_start(need) and q + int(self.lag * self.fps) >= need and \
+            (self.lag <= LAG_ROOM_SEC or not self._lag_falling())
+
+    def note_lag(self, lag, now):
+        """The reader's: the newest frame's lag (the hub's), its recent history kept once a second (_lag_falling)."""
+        self.lag = lag
+        h = self.__dict__.setdefault("_lag_hist", collections.deque(maxlen=int(LAG_TREND_SEC) + 4))
+        if not h or now - h[-1][0] >= 1.0:
+            h.append((now, lag))
+
+    def _lag_falling(self):
+        """Still catching up: the lag fell by LAG_FALL_MIN a second over the last LAG_TREND_SEC (or there's no such
+        history yet, so it may be)."""
+        h = getattr(self, "_lag_hist", None)
+        if not h:
+            return True
+        t, lag = h[-1]
+        old = next(((a, b) for a, b in h if t - a >= LAG_TREND_SEC), None)
+        return old is None or old[1] - lag >= LAG_FALL_MIN * (t - old[0])
 
     def describe(self):
         d = {"w": self.w, "h": self.h, "fps": self.fps, "url": self.query.get("url") or self.query.get("id"),
@@ -520,7 +540,7 @@ class Stream:
             self.frame = np.frombuffer(body, np.uint8).reshape(h, w, 3)
             self.frame_t = time.time()
             if self.video and not placeholder:                # the placeholder shows while loading, never in the video
-                self.lag = age or 0.0                           # a video frame's "age": the video still to come
+                self.note_lag(age or 0.0, self.frame_t)         # a video frame's "age": the video still to come
                 if self._play_t0 is not None and len(self._q) == self._q.maxlen:
                     self.overflowed += 1                        # full: the frame due next drops (a jump ahead)
                 self._q.append(self.frame)
