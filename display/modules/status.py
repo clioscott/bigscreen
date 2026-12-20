@@ -4,8 +4,8 @@ Settings: ``modules.status_bar`` (common/status_bar.py has the shape and the def
 status_widgets.py. Taskbar widgets line up from the left and tray widgets from the right, a thin line between
 neighbours. List order is priority: when they don't all fit, the lowest-priority ones switch to their compact form
 first, then take turns (6 s each, a 0.5 s slide) in one slot at the end of the taskbar, and any still too wide are
-left out. A widget that fills (In progress) takes the room left over. Optional extras (Next meeting's countdown) get
-only room nothing else wants, so they are the first to go. The meeting start alert takes over the whole
+left out. A widget that fills (In progress) takes the room left over. Optional extras (Next meeting's countdown and
+event name) get only room nothing else wants, so they are the first to go; the name takes as much of it as it can use. The meeting start alert takes over the whole
 bar: drawn over everything, it grows out of the Next meeting widget's box and shrinks back into it when the alert
 ends. With nothing to show at all, the idle look shows: a message, stars and a pixel cat, or nothing.
 
@@ -223,7 +223,7 @@ class StatusBarRenderer(ModuleRenderer):
                     break
         if filler is not None and filler not in items:
             filler = None
-        # 5. optional extras (Next meeting's countdown) only in room nothing else wants: every widget at its full
+        # 5. optional extras (Next meeting's countdown and name) only in room nothing else wants: every widget at its full
         #    form and the filling widget's whole text fit first; highest priority first. The first thing to go.
         spare = width - need()
         if filler is not None and getattr(filler["w"], "want", None):
@@ -238,13 +238,15 @@ class StatusBarRenderer(ModuleRenderer):
             if fn is None or it in slot or it["form"] != 0:
                 continue
             try:
-                ex = int(fn(ctx) or 0)
+                ex = fn(ctx) or 0
+                lo, hi = (int(ex[0]), int(ex[1])) if isinstance(ex, tuple) else (int(ex), int(ex))
             except Exception:
                 self._failed(it["w"])
                 continue
-            if 0 < ex <= spare:
-                it["forms"] = [it["forms"][0] + ex] + it["forms"][1:]
-                spare -= ex
+            if 0 < lo <= spare:                  # (least worth having, all of it): as much as there is
+                give = min(max(lo, hi), spare)
+                it["forms"] = [it["forms"][0] + give] + it["forms"][1:]
+                spare -= give
         return items, slot, filler, need()
 
     @staticmethod
