@@ -1,6 +1,7 @@
 """A feed still catching up (its first run started START_BACK_SEC behind live) sends faster than it's filmed after the
 Pi has started playing. The Pi's start counts the video still to come (the hub's lag_of in each frame's header), so
-the catch-up never fills the buffer past PLAY_MAX_SEC, where frames used to drop mid-play (a jump ahead)."""
+the catch-up never fills the buffer past PLAY_MAX_SEC, where frames used to drop mid-play (a jump ahead). And when it
+does fill (a catch-up the start couldn't foresee), the reader waits for room instead: the hub holds the frames."""
 
 import collections
 
@@ -16,27 +17,31 @@ def _stream(fps=30):
     st._q = collections.deque(maxlen=int(fps * wm.PLAY_MAX_SEC) + 4)
     st._play_t0, st._play_k, st._play_pos, st._play_last, st._shown = None, 0, 0.0, 0.0, None
     st._played, st._buffer_since = False, 0.0
-    st.overflowed, st.lag = 0, 0.0
+    st.held_sec, st.lag, st.alive = 0.0, 0.0, True
     st.__dict__.pop("_lag_hist", None)
     return st
 
 
 def _receive(st, n):
-    """The reader's side (Stream._read), for frame number n."""
-    if st._play_t0 is not None and len(st._q) == st._q.maxlen:
-        st.overflowed += 1
+    """The reader's side (Stream._read), for frame number n: False when it can't take it yet (playing and full: the
+    reader waits, _wait_for_room, and the hub keeps the frame)."""
+    if st._play_t0 is not None and len(st._q) >= st._q.maxlen:
+        st.held_sec += 1.0 / st.fps
+        return False
     st._q.append(np.full((1, 1, 3), n % 256, np.uint8))
     if st._play_t0 is None:
         keep = int(st.fps * (wm.PLAY_BUFFER_SEC + wm.PREROLL_KEEP_SEC))
         while len(st._q) > keep:
             st._q.popleft()
+    return True
 
 
-def _catch_up(st, behind, seconds=150, fps=30, seg=5.0, speed=2.0, use_lag=True, phase=0.0):
+def _catch_up(st, behind, seconds=150, fps=30, seg=5.0, speed=2.0, use_lag=True, phase=0.0, stall=None):
     """Live video is listed a segment at a time; the hub starts ``behind`` seconds back and sends ``speed`` times
     faster than it's filmed until it reaches the newest it knows of. As the hub does: it reads the playlist every
     PLAYLIST_EVERY while it has a segment to go on with, about every second once it hasn't, and its lag_of moves the
-    edge on by the time since it last moved. Returns the frame numbers shown and the deepest buffer."""
+    edge on by the time since it last moved. ``stall`` (from, to) s: the hub only sends in real time meanwhile (a run
+    restarting). Returns the frame numbers shown and the deepest buffer."""
     t0 = 1000.0 + phase
     sent = (t0 - behind) * fps                          # frames sent so far (frame n is n / fps on the timeline)
     edge = edge_t = polled = None
@@ -52,10 +57,12 @@ def _catch_up(st, behind, seconds=150, fps=30, seg=5.0, speed=2.0, use_lag=True,
             if edge is None or abs(listed - edge) > 0.5:
                 edge, edge_t = listed, now
             polled, known = now, listed * fps
-        carry += speed if n < known - fps * seg else 2.0   # (the newest segment: decoded as soon as it's fed)
+        stalled = stall is not None and stall[0] <= i / fps < stall[1]
+        carry += 1.0 if stalled else speed if n < known - fps * seg else 2.0   # (the newest: decoded once it's fed)
         while carry >= 1.0 and n < known:
+            if not _receive(st, n):
+                break                                   # (the hub keeps it: the same frame next time)
             carry -= 1.0
-            _receive(st, n)
             n += 1
             lag = edge + min(wc.EDGE_AHEAD_SEC, now - edge_t) - n / fps
             st.note_lag(max(0.0, lag) if use_lag else 0.0, now)
@@ -74,7 +81,7 @@ def test_a_feed_catching_up_never_overfills_the_buffer():
             steps = [(b - a) % 256 for a, b in zip(shown, shown[1:])]
             first = steps.index(1)                      # far behind: it waits for the hub to catch up some first
             assert first < 30 * 31 and st._played       # (as for any buffer still filling; 1.5x: ~30 s), then plays
-            assert st.overflowed == 0 and deepest < st._q.maxlen, (speed, phase, st.overflowed)
+            assert st.held_sec == 0 and deepest < st._q.maxlen, (speed, phase, st.held_sec)
             assert st.dry_runs == 0 and set(steps[first:]) == {1}   # every frame once: no jump ahead, no freeze
 
 
@@ -84,20 +91,63 @@ def test_a_feed_that_cannot_catch_up_still_plays():
     steps = [(b - a) % 256 for a, b in zip(shown, shown[1:])]
     first = steps.index(1)
     assert first < 30 * (wm.LAG_TREND_SEC + 3)          # it stops waiting once the lag isn't falling
-    assert st.overflowed == 0 and st.dry_runs == 0 and set(steps[first:]) == {1}
+    assert st.held_sec == 0 and st.dry_runs == 0 and set(steps[first:]) == {1}
 
 
 def test_a_feed_a_little_behind_starts_at_once_and_never_overfills():
     st = _stream()
     shown, deepest = _catch_up(st, behind=12)
     steps = [(b - a) % 256 for a, b in zip(shown, shown[1:])]
-    assert steps[0] == 1 and set(steps) == {1} and st.overflowed == 0 and st.dry_runs == 0
+    assert steps[0] == 1 and set(steps) == {1} and st.held_sec == 0 and st.dry_runs == 0
 
 
-def test_without_the_lag_the_catch_up_overflows():
-    st = _stream()                                      # (an old hub: no lag in the header) the buffer fills up and
-    _catch_up(st, behind=wc.START_BACK_SEC + 5, use_lag=False)   # frames drop, which is what the wall showed
-    assert st.overflowed > 0
+def test_a_full_buffer_waits_for_room_and_never_drops_a_frame():
+    st = _stream()                                      # (an old hub: no lag in the header) the buffer fills up: that
+    shown, deepest = _catch_up(st, behind=wc.START_BACK_SEC + 5, use_lag=False)   # dropped frames on the wall; now
+    steps = [(b - a) % 256 for a, b in zip(shown, shown[1:])]                    # the hub holds them meanwhile
+    assert st.held_sec > 0 and deepest <= st._q.maxlen
+    assert st.dry_runs == 0 and set(steps) == {1}       # every frame once
+
+
+def test_a_catch_up_that_stalls_then_speeds_up_never_jumps():
+    for speed in (2.0, 3.0):                            # seen on the wall: the hub restarted its run while the Pi waited
+        st = _stream()                                  # (the lag stopped falling), so the Pi started at once; then the
+        shown, deepest = _catch_up(st, behind=wc.START_BACK_SEC + 5, speed=speed,   # catch-up went on
+                                   stall=(0.0, 12.0))
+        steps = [(b - a) % 256 for a, b in zip(shown, shown[1:])]
+        first = steps.index(1)
+        assert st.dry_runs == 0 and set(steps[first:]) == {1}, (speed, st.held_sec)
+
+
+def test_the_reader_waits_for_room_only_while_playing():
+    st = _stream()
+    for n in range(st._q.maxlen):
+        st._q.append(n)
+    slept = []
+
+    def sleep(dt):                                      # playback takes a frame while the reader waits
+        slept.append(dt)
+        if len(slept) == 3:
+            st._q.popleft()
+    st._wait_for_room(sleep=sleep)                      # not playing: a prerolled stream trims itself instead
+    assert slept == []
+    st._play_t0 = 1.0
+    st._wait_for_room(sleep=sleep)
+    assert len(slept) == 3 and len(st._q) == st._q.maxlen - 1 and abs(st.held_sec - 3 / 30) < 1e-9
+
+
+def test_a_backlog_is_read_at_most_intake_speed():
+    st = _stream()
+    st._intake_next = 0.0
+    slept, now = [], 100.0
+    for _ in range(90):                                 # 3 s of backlog, all there at once
+        st._pace_intake(now, sleep=slept.append)
+        now += slept[-1]
+    assert abs(now - 100.0 - 90 / (wm.INTAKE_SPEED * 30)) < 1e-6
+    st._intake_next, slept = 0.0, []
+    for i in range(30):                                 # real time: never held back past its next frame
+        st._pace_intake(200.0 + i / 30, sleep=slept.append)
+    assert max(slept) <= 1 / (wm.INTAKE_SPEED * 30) + 1e-9
 
 
 def test_the_start_counts_the_video_still_to_come():
@@ -126,3 +176,36 @@ def test_lag_of_is_how_far_a_frame_is_behind_the_newest_listed():
     assert f.lag_of(101) == 28.0
     f._last_run = {"base": 0, "fps": 30, "skip": 0, "edge": 10_000.0}
     assert f.lag_of(1) == wc.LAG_MAX_SEC
+
+
+def test_a_feed_started_for_a_zone_knows_it_before_its_first_run(monkeypatch):
+    started = []
+
+    class NoThread:                                     # (the run would look the stream up: here only its order)
+        def __init__(self, target=None, **kw):
+            self.target = target
+
+        def start(self):
+            started.append(f.live_wants() if (f := holder.get("f")) is not None else None)
+
+    holder = {}
+    monkeypatch.setattr(wc.threading, "Thread", NoThread)
+    orig = wc.Feed.expect
+
+    def expect(self, *a, **kw):
+        holder["f"] = self
+        return orig(self, *a, **kw)
+    monkeypatch.setattr(wc.Feed, "expect", expect)
+    wc.Feed("youtube", "https://www.youtube.com/watch?v=abcdefghijk", 30, zone=(224, 134, None, None))
+    assert started and started[0] == [(224, 134, None)]  # the zone was there when its run thread started
+
+
+def test_feed_passes_the_zone_to_a_new_feed_only(monkeypatch):
+    made = []
+    monkeypatch.setattr(wc, "Feed", lambda kind, url, fps, refresh, **kw: made.append(kw) or
+                        type("F", (), {"state": "live", "kind": kind, "last_view": 0, "raise_fps": lambda s, f: None})())
+    monkeypatch.setattr(wc, "_feeds", {})
+    zone = (224, 134, None, None)
+    wc.feed({"type": "youtube", "url": "https://www.youtube.com/watch?v=abcdefghijk"}, 30, zone=zone)
+    wc.feed({"type": "youtube", "url": "https://www.youtube.com/watch?v=abcdefghijk"}, 30, zone=zone)
+    assert made == [{"zone": zone}]
