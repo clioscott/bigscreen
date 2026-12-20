@@ -146,6 +146,8 @@ class NextMeetingWidget:
         self.titles = self.rules["title"] != "off"
         self._clean = {}                    # raw title -> the title in the fonts' characters
         self._turn_anim = False             # the name's turn is sliding or scrolling (or about to)
+        self._cycle = None                  # (px the name is wider than its box, slot turn) while taking turns
+        self.slot_turn = None
 
     def _counted(self):
         ev = self.bar.feed.events
@@ -278,6 +280,7 @@ class NextMeetingWidget:
 
     def forms(self, ctx):
         self._pick(ctx.now)
+        self._turn_anim = self._cycle_anim(ctx.now)     # before the bar asks is_animating (draw comes after)
         st = self._base                     # during the alert: what it shows underneath, so nothing moves
         if st is None:
             return []
@@ -397,6 +400,7 @@ class NextMeetingWidget:
         self._draw_label(canvas, x, y, var)
         cx = x + var[3] + self.sp["label_gap"]
         self._turn_anim = False
+        self._cycle = None
         if mode == "now":
             graphics.DrawText(canvas, f, cx, y + self.fs.base + self.sp["time_y"], bar.c(self.col["now"]), "NOW")
             return
@@ -408,21 +412,16 @@ class NextMeetingWidget:
             self._draw_when(canvas, cx, y, x + w, start, ctx)
             return
         # no room for the name beside: it takes turns with the weekday and time, rolling up, in the widget's own box
-        dwell, slide = bar.dwell, bar.slide
         room = x + w - cx
         tw = text_w(f, title)
-        title_turn = dwell if tw <= room else max(dwell, 2 * self.SCROLL_HOLD_S + (tw - room) / self.SCROLL_PX_S + slide)
-        period = dwell + title_turn
-        ph = ctx.now % period
-        on_title = ph >= dwell
-        t_in = ph - dwell if on_title else ph
-        turn = title_turn if on_title else dwell
-        scroll = on_title and tw > room
-        self._turn_anim = scroll or t_in > turn - slide - 0.6
+        self._cycle = (tw - room, self.slot_turn)
+        on_title, t_in, turn, scroll, speed = self._cycle_at(ctx.now)
+        self._turn_anim = self._cycle_anim(ctx.now)
+        slide = bar.slide if self.slot_turn is None else 0      # in the shared slot, the slot's own slide moves it
         off = round(BAR_H * (t_in - (turn - slide)) / slide) if slide > 0 and t_in > turn - slide else 0
         name_dx = 0
         if scroll:                          # hold, scroll through to its end, hold
-            name_dx = -min(tw - room, max(0.0, (t_in - self.SCROLL_HOLD_S) * self.SCROLL_PX_S))
+            name_dx = -min(tw - room, max(0.0, (t_in - self.SCROLL_HOLD_S) * speed))
         parts = (("name", 0), ("when", BAR_H)) if on_title else (("when", 0), ("name", BAR_H))
         for part, dy in parts:
             if dy - off >= BAR_H:
@@ -435,12 +434,41 @@ class NextMeetingWidget:
                                   bar.c(self.col["title"]), title if scroll else self._fit(f, title, room))
             top = dy - off
             a, b = max(0, top), min(BAR_H, top + BAR_H)
-            if b > a:
-                src = strip.buf[a - top:b - top, cx - x:w]
+            c0, c1 = max(0, cx), min(canvas.width, x + w)        # the tail, inside the canvas (a slot slides past 0)
+            if b > a and c1 > c0:
+                src = strip.buf[a - top:b - top, c0 - x:c1 - x]
                 lit = src.any(axis=2)
-                dst = canvas.buf[y + a:y + b, cx:x + w]
-                n = min(dst.shape[1], src.shape[1])
-                dst[:, :n][lit[:, :n]] = src[:, :n][lit[:, :n]]
+                canvas.buf[y + a:y + b, c0:c1][lit] = src[lit]
+
+    def _cycle_at(self, now):
+        """Where the name's turns are at ``now``: (on the name's turn, seconds into the turn, turn length, scrolling,
+        scroll px/s). On its own: the weekday and time for the bar's dwell, then the name (longer when it scrolls).
+        In the bar's shared slot: the name on every other turn of the slot, each the slot's dwell."""
+        over, slot_turn = self._cycle
+        dwell, slide = self.bar.dwell, self.bar.slide
+        hold = 2 * self.SCROLL_HOLD_S
+        if slot_turn is not None:
+            on_title = slot_turn % 2 == 1
+            t_in, turn = now % dwell, dwell
+            speed = max(self.SCROLL_PX_S, over / max(0.5, dwell - slide - hold))   # through it in one turn
+        else:
+            title_turn = dwell if over <= 0 else max(dwell, hold + over / self.SCROLL_PX_S + slide)
+            ph = now % (dwell + title_turn)
+            on_title = ph >= dwell
+            t_in = ph - dwell if on_title else ph
+            turn = title_turn if on_title else dwell
+            speed = self.SCROLL_PX_S
+        scroll = on_title and over > 0
+        return on_title, t_in, turn, scroll, speed
+
+    def _cycle_anim(self, now):
+        """Whether the bar should draw at full rate now: the roll is coming up, or the name is scrolling."""
+        if self._cycle is None:
+            return False
+        on_title, t_in, turn, scroll, speed = self._cycle_at(now)
+        if scroll and self.SCROLL_HOLD_S - 0.6 < t_in < self.SCROLL_HOLD_S + self._cycle[0] / speed:
+            return True
+        return self._cycle[1] is None and t_in > turn - self.bar.slide - 0.6
 
     def _title_fits(self, cx, right, start, ctx, title):
         """Whether the box has room after the weekday and time for the name's column (the bar gave it the spare)."""

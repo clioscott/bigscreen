@@ -1511,3 +1511,47 @@ def test_name_takes_turns_with_the_time_when_the_bar_has_no_room(make):
 def test_name_is_left_out_with_the_option_off(make):
     s = draw(make(nm({"countdown": "beside"}), [ev("Team standup", at(14))]))
     assert not has(s, NAME_GREY)
+
+
+def test_name_takes_turns_in_the_shared_slot_too(make):
+    from display.gfx import Canvas as Cv
+    r = make(nm({"day_place": "beside", "title": "under"}), [ev("Team standup", at(14))], now=at(13, 19))
+    w = nm_widget(r)
+    c = ctx(at(13, 19))
+    r.feed.refresh(c.now)
+    seen = []
+    for turn in range(4):                                     # the slot gives it alternate turns: 0, 2, 4, 6
+        fw = w.forms(c)[0]                                    # its own width: no spare room in the slot
+        w.slot_turn = turn
+        s = Cv(160, 14)
+        w.draw(s, 0, 0, fw, 14, c, 0)
+        seen.append(has(s.buf, NAME_GREY))
+    assert seen == [False, True, False, True]
+
+
+def test_roll_is_announced_before_it_starts(make):
+    rules = {"day_place": "beside", "countdown": "beside", "title": "under"}
+    base = draw(make(nm({"day_place": "beside"}), [EXPORT]))
+    edge = lit(base)[1] + 1
+    r = make(nm(rules), [EXPORT], now=at(13, 19))
+    draw(r, edge + 3)                                         # taking turns now
+    w = nm_widget(r)
+    dwell, slide = r.dwell, r.slide
+    t0 = at(13, 19).timestamp()
+    start = t0 - (t0 % (2 * dwell))                           # a name that fits: turns of dwell each
+    w.forms(ctx(datetime.datetime.fromtimestamp(start + dwell - slide - 0.5, TZ)))
+    assert w.is_animating                                     # ahead of the roll: full rate already
+    w.forms(ctx(datetime.datetime.fromtimestamp(start + 2.0, TZ)))
+    assert not w.is_animating                                 # mid-turn: no need
+
+
+def test_tail_slides_off_the_left_edge_without_vanishing(make):
+    from display.gfx import Canvas as Cv
+    r = make(nm({"day_place": "beside", "title": "under"}), [ev("Team standup", at(14))], now=at(13, 19))
+    w = nm_widget(r)
+    c = ctx(at(13, 19))
+    r.feed.refresh(c.now)
+    fw = w.forms(c)[0]
+    s = Cv(fw, 14)
+    w.draw(s, -20, 0, fw, 14, c, 0)                           # part of the box left of the strip (a slot sliding)
+    assert s.buf[:, fw - 30:].any()                           # its tail still drawn
