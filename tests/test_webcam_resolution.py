@@ -389,6 +389,16 @@ def test_a_feed_starts_a_buffer_back_and_sends_every_segment_at_once(monkeypatch
     assert f._fed and f._next_seq == 112
 
 
+def test_a_run_knows_where_the_live_edge_is_on_its_timeline(monkeypatch):
+    now = 1_000_000.0
+    f, run, clock = _feeder(monkeypatch, _playlist(100, now - 60, 12), now)
+    p = _FakeProc(1)
+    f._feed_segments(p, run)
+    assert p.written == [b"109.ts|"] and run["edge"] == 15.0            # 109 fed (0-5 s), 110 and 111 listed: 15 s
+    f._last_run = {**run, "base": 0, "fps": 30, "skip": 0}
+    assert f.lag_of(1) == 15.0 and f.lag_of(30 * 5) == 10.0 + 1 / 30   # its first frame, its last frame of 109
+
+
 def test_a_new_segment_goes_in_as_soon_as_it_is_listed(monkeypatch):
     now = 1_000_000.0
     segs = _playlist(100, now - 60, 12)
