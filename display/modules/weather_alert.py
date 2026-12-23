@@ -45,6 +45,9 @@ W, H = 448, 192
 FORECAST_BG = (200, 80, 0)       # the FORECAST chip, as on the radar maps (weather_maps.MapPanel.forecast_bg)
 SCRAMBLE = "#%&@$*+=?ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"
 PUNCT = ",.;:!?)%"
+# what the screens draw from an alert: a change to any of these lays it out again
+PLAN_FIELDS = ("name", "type", "text", "expires", "regions", "colour", "impact", "confidence", "published", "valid",
+               "event_end", "home", "home_km", "home_dir", "mini")
 
 SAMPLE = {
     "type": "warning", "name": "rainfall warning", "code": "TEST", "test": True, "status": "issued",
@@ -627,7 +630,7 @@ class AlertScreen:
     # -- plan ------------------------------------------------------------------
     def _plan_for(self, alerts, th, fam):
         st = self.settings
-        key = hashlib.sha1(json.dumps([[a.get("name"), a.get("text"), a.get("expires"), a.get("regions")] for a in alerts]
+        key = hashlib.sha1(json.dumps([[a.get(f) for f in PLAN_FIELDS] for a in alerts]
                                       + [th, st], sort_keys=True, default=str).encode()).hexdigest()
         if key == self._plan_key:
             return self._plan
@@ -815,12 +818,12 @@ class AlertScreen:
             "level": (f"{a['colour'].upper()} {kind.upper()}" if col else kind.upper(), col or ctx.level),
             "km": max(1, round(km)) if km else None, "dir": way or "", "start": start, "end": end,
             "amount": b["amount"] or "", "icons": icons[:3], "text": rb.body(a.get("text")),
-            "map": rb.load_map(self._data_dir(), mini), "home_ll": data.get("home_ll")}, now)
+            "map": rb.load_map(self._data_dir(), mini), "has_map": bool(mini), "home_ll": data.get("home_ll")}, now)
 
     def _draw_ribbon(self, c, seg, ctx, local, now):
         key = (self._plan_key, seg["alert"])
         hit = getattr(self, "_ribbon", None)
-        if hit is None or hit[0] != key or abs(now - hit[1].now) > 60:       # rebuilt each minute: NOW moves on
+        if hit is None or hit[0] != key or hit[1].old(now):
             hit = self._ribbon = (key, self._ribbon_page(ctx, seg["source"], now))
         hit[1].draw(c, local)
 

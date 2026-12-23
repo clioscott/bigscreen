@@ -59,6 +59,11 @@ def _in_regions(lat, lon, regions):
     return any(common.in_box(lat, lon, REGIONS[r]["box"]) for r in regions if r in REGIONS)
 
 
+def _covers(feature, home):
+    """Is home inside this area? On its full outline, before it's simplified for the wall."""
+    return bool(minimap.covers(minimap.geometry((feature.get("geometry") or {}).get("rings")), home))
+
+
 def _carto(cfg):
     return ((((cfg.get("modules") or {}).get("weather_maps") or {}).get("areas") or {}).get("metro") or {}).get("carto")
 
@@ -76,12 +81,12 @@ def place(cfg, items, evacs, perims, home, now, errors):
                 area = minimap.geometry(i["rings"]) or minimap.disc(i["lon"], i["lat"], 10)
             else:
                 area = minimap.geometry(rings.get(i["number"])) or minimap.disc(i["lon"], i["lat"], i.get("ha"))
-            i["here"] = bool(minimap.covers(area, home))
-            if i["kind"] == "fire":
-                i["here"] = i["here"] or any(minimap.covers(minimap.geometry(e["rings"]), home)
-                                             for e in evacs if e["id"] in i.get("evacs", []))
+            i["here"] = (bool(i.get("home")) if i["kind"] == "evac" else
+                         any(p["home"] for p in perims if p["number"] == i["number"])
+                         or any(e["home"] for e in evacs if e["id"] in i.get("evacs", [])))
             km = geo_cover.home_km(area, *home)
-            i["edge_km"], i["dir"] = (round(km) if km is not None else i.get("km")), minimap.direction(area, home)
+            i["edge_km"] = 0 if i["here"] else max(1, round(km)) if km is not None else i.get("km")
+            i["dir"] = "" if i["here"] else minimap.direction(area, home)
             i["mini"] = minimap.render("fire", area, home, _carto(cfg), clip_to_land=False)
         except Exception as e:
             errors.append(f"small map {i.get('id')}: {e}")
@@ -136,7 +141,8 @@ def run(cfg):
             a = f["attributes"]
             rings = _rings(f.get("geometry"), 0.003)
             if rings:
-                perims.append({"number": a.get("FIRE_NUMBER"), "ha": a.get("FIRE_SIZE_HECTARES"), "rings": rings})
+                perims.append({"number": a.get("FIRE_NUMBER"), "ha": a.get("FIRE_SIZE_HECTARES"), "rings": rings,
+                               "home": _covers(f, home)})
     except Exception as e:
         errors.append(f"perimeters: {e}")
     evacs = []
@@ -158,7 +164,8 @@ def run(cfg):
                           "event": a.get("EVENT_NAME") or "", "name": a.get("ORDER_ALERT_NAME") or "",
                           "agency": a.get("ISSUING_AGENCY") or "", "homes": a.get("MULTI_SOURCED_HOMES") or 0,
                           "people": a.get("MULTI_SOURCED_POPULATION") or 0, "updated": (a.get("DATE_MODIFIED") or 0) / 1000.0,
-                          "lat": la, "lon": lo, "rings": rings, "km": round(common.km(home[1], home[0], la, lo))})
+                          "lat": la, "lon": lo, "rings": rings, "km": round(common.km(home[1], home[0], la, lo)),
+                          "home": _covers(f, home)})
     except Exception as e:
         errors.append(f"evacuations: {e}")
     danger = []
@@ -232,7 +239,7 @@ def run(cfg):
     for i in items:
         print(f"{i['kind']}: {i.get('name')} — {i.get('status_text') or i.get('status')} {i.get('ha', '')}", flush=True)
     if st.get("takeover"):
-        hot = [i["id"] for i in items if i["kind"] == "evac" and i["status"] == "Order"]
+        hot = [i["id"] for i in items if i["kind"] == "evac" and i["status"] == "Order" and not i.get("stale")]
         if hot:
             common.takeover("fire_alert", hot, "wildfire_takeover", log=lambda m: print(m, flush=True))
     return {"ok": True, "message": f"{len(items)} on the wall · {len(fires)} active fires in the regions"

@@ -357,12 +357,12 @@ def _ribbon_page(s, item, now):
         "here": here, "hazard": "fire", "icon": "flame", "colour": (255, 70, 45) if here and order else (255, 120, 30),
         "title": title, "place": name, "kind": kind, "level": (level, lcol), "km": item.get("edge_km", item.get("km")),
         "dir": item.get("dir") or (mini or {}).get("dir") or "", "start": start, "past": True, "amount": amount, "icons": icons[:3], "text": paras,
-        "map": rb.load_map(s.data_dir, mini), "home_ll": ctx.get("home")}, now)
+        "map": rb.load_map(s.data_dir, mini), "has_map": bool(mini), "home_ll": ctx.get("home")}, now)
 
 
 def _ribbon(s, c, item, now, el):
     page = s.state.get("ribbon")
-    if page is None or abs(now - page.now) > 60:
+    if page is None or page.old(now):
         page = s.state["ribbon"] = _ribbon_page(s, item, now)
     page.draw(c, el)
 
@@ -445,6 +445,11 @@ class Screen(k.BCScreen):
             half = {i.get("id") for i in super().live_items(phase)}
             return [i for i in items if i.get("stale") or i.get("id") in half]
         return items
+
+    def _queue(self, entry):
+        """A pass (a takeover's too) leaves stale notices out, unless they're all there is to play."""
+        q = super()._queue(entry)
+        return [p for p in q if not p[0].get("stale")] or q
 
     def new_token(self):
         return tuple(i for i in super().new_token() if i not in {x.get("id") for x in self.all_items() if x.get("stale")})

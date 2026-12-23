@@ -259,6 +259,16 @@ def text_w(dense):
     return W - (DW if dense else MW) - 9
 
 
+def _pieces(f, word, w):
+    """The word, in pieces that fit the column when it's wider than that (a web address)."""
+    out = []
+    while tw(f, word) > w:
+        n = next(n for n in range(len(word) - 1, 0, -1) if n == 1 or tw(f, word[:n]) <= w)
+        out.append(word[:n])
+        word = word[n:]
+    return out + [word]
+
+
 def lay_text(paras, w, size):
     """[(y, [(font, x, role, word)])] at one ladder size; amounts stay in one piece. Roles: "", lead, label, amount."""
     reg, bold, lh, gap = LADDER[size]
@@ -277,12 +287,13 @@ def lay_text(paras, w, size):
                 a = m.start()
                 role = "label" if a < end else "amount" if any(q <= a < r for q, r in hot) else "lead" if i == 0 else ""
                 f = bold if role else reg
-                ww = tw(f, m.group())
-                if line and x + ww > w:
-                    out.append((y, line))
-                    line, x, y = [], 0, y + lh
-                line.append((f, x, role, m.group()))
-                x += ww + sp
+                for word in _pieces(f, m.group(), w):
+                    ww = tw(f, word)
+                    if line and x + ww > w:
+                        out.append((y, line))
+                        line, x, y = [], 0, y + lh
+                    line.append((f, x, role, word))
+                    x += ww + sp
             out.append((y, line))
             y += lh
         follows = i + 1 < len(paras) and _LABEL.match(p) and _LABEL.match(paras[i + 1]) and len(p) < 130
@@ -506,16 +517,20 @@ class Page:
         lev, lc = d["level"]
         lw = tw("sb", lev) + 7
         place, kind = d.get("place") or d["title"].title(), d.get("kind") or ""
-        for kf in ("bb", "sb", "xb"):
-            kw = tw(kf, kind) + 6 if kind else 0
-            f = next((f for f in ("t24", "t20", "bb") if 32 + tw(f, place) + 6 + kw + lw + 5 <= x1), None)
-            if f:
-                break
-        else:                                                      # a very long name: smaller, then without the kind
-            f = "sb" if 32 + tw("sb", place) + 6 + kw + lw + 5 <= x1 else "xb"
-            while tw(f, place) > x1 - lw - 44 and " " in place:
-                place = place.rsplit(" ", 1)[0].rstrip(" ,&+-")
-            kind = kind if 32 + tw(f, place) + 6 + kw + lw + 5 <= x1 else ""
+        # the largest that fits, giving up in turn: size, the kind's first words ("Severe thunderstorm"), then the
+        # end of a very long place name; what kind of alert it is always stays
+        room = x1 - 32 - lw - 5
+        kinds = [kind] + ([kind.split()[-1].capitalize()] if " " in kind else [])
+        sizes = [(pf, kf) for kf in ("bb", "sb", "xb") for pf in ("t24", "t20", "bb")] + [("sb", "xb"), ("xb", "xb")]
+
+        def fits(p, kd, pf, kf):
+            return tw(pf, p) + 6 + (tw(kf, kd) + 6 if kd else 0) <= room
+
+        hit = next(((kd, *s) for kd in kinds for s in sizes if fits(place, kd, *s)), None)
+        while hit is None and " " in place:
+            place = place.rsplit(" ", 1)[0].rstrip(" ,&+-")
+            hit = next(((kinds[-1], *s) for s in sizes[-2:] if fits(place, kinds[-1], *s)), None)
+        kind, f, kf = hit or ("", "xb", "xb")
         x = 32 + text(c, f, 32, 13 - font(f).cap // 2, (176, 181, 190), place) + 6
         if kind:
             x += text(c, kf, x, 13 - font(kf).cap // 2, self.c, kind) + 5
@@ -636,6 +651,10 @@ class Page:
             text(c, "x", tx + 5, ty - 3, WHITE, name)
         if not self.here:
             c.buf[y0:y0 + mh, :mw] = (c.buf[y0:y0 + mh, :mw] * .8).astype(np.uint8)
+
+    def old(self, now):
+        """Time to build it again: each minute (NOW moves on), sooner while its map's files are still on their way."""
+        return abs(now - self.now) > (10 if self.d.get("has_map") and not self.d.get("map") else 60)
 
     def draw(self, c, el):
         """The screen ``el`` seconds in."""

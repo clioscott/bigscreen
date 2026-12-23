@@ -54,7 +54,7 @@ def test_every_word_is_shown_at_any_length():
         assert _words(parts) == " ".join(paras).split()
         for lines in parts:
             assert lines[-1][0] + 8 <= rb.TEXT_H
-            assert all(x + rb.tw(f, w) <= rb.text_w(dense) + 40 for _, ln in lines for f, x, _, w in ln[:1])
+            assert all(x + rb.tw(f, w) <= rb.text_w(dense) for _, ln in lines for f, x, _, w in ln)
 
 
 def test_closing_lines_go_but_the_warning_stays():
@@ -93,10 +93,52 @@ def test_wildfire_samples_draw():
 
 def test_a_stale_evacuation_never_takes_the_full_wall(tmp_path):
     item = {"id": "e1", "kind": "evac", "status": "Alert", "name": "X", "stale": True}
-    scr = bc_fire.Screen(str(tmp_path), {})
+    from display.modules import bc_kit as k
+    scr = bc_fire.Screen({}, k.StaticLoader({}, str(tmp_path)), str(tmp_path))
     scr.all_items = lambda: [item]
     assert scr.live_items("full") == [] and scr.live_items("new") == [] and scr.live_items("half") == [item]
     assert not scr.new_token()
+    fresh = {"id": "e2", "kind": "evac", "status": "Order", "name": "Y"}
+    scr.all_items = lambda: [item, fresh]
+    assert {i["id"] for i, _ in scr._queue({})} == {"e2"}         # a takeover (no phase) leaves it out too
+
+
+def test_a_long_web_address_is_broken_not_cut():
+    url = "https://www2.gov.bc.ca/gov/content/safety/emergency-management/preparedbc/evacuation-recovery/evacuee-resources"
+    dense, parts = rb.fit_text(["See " + url + " for help."])
+    words = [(f, x, w) for lines in parts for _, ln in lines for f, x, _, w in ln]
+    assert "".join(w for _, _, w in words) == "See" + url + "forhelp."
+    assert all(x + rb.tw(f, w) <= rb.text_w(dense) for f, x, w in words)
+
+
+def test_a_changed_level_or_end_is_laid_out_again():
+    a = _alert(home=True)
+    data = {"updated_utc": time.time(), "alerts": [a]}
+    from display.modules import bc_kit as k
+    scr = weather_alert.AlertScreen({"theme": "t14", "theme_mode": "fixed"}, k.StaticLoader({"alerts": data}, None))
+    c, now = Canvas(rb.W, rb.H), time.time()
+    scr.draw(c, (0, 0, rb.W, rb.H), {}, True, now=now)
+    before = scr._plan_key
+    for kw in ({"colour": "red"}, {"home": False}, {"event_end": now + 99999}, {"mini": {"file": "x"}}):
+        th = scr.theme()
+        scr._plan_for([dict(a, **kw)], th, scr.family(th))
+        assert scr._plan_key != before
+
+
+def test_holes_in_an_area_are_outside_it():
+    minimap = pytest.importorskip("hub.weather.minimap")
+    pytest.importorskip("shapely")
+    big = [[-123.3, 49.0], [-123.3, 49.3], [-122.9, 49.3], [-122.9, 49.0], [-123.3, 49.0]]
+    hole = [[-123.2, 49.1], [-123.0, 49.1], [-123.0, 49.2], [-123.2, 49.2], [-123.2, 49.1]]
+    assert minimap.covers(minimap.geometry([big]), HOME)
+    assert not minimap.covers(minimap.geometry([big, hole]), HOME)
+
+
+def test_small_maps_reach_the_pi():
+    import inspect
+    from hub import sync
+    src = inspect.getsource(sync._push_once)
+    assert "--include=minimaps/*.bin" in src and "--include=minimaps/*.mask" in src
 
 
 def test_the_loop_is_cached():

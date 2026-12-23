@@ -250,6 +250,8 @@ def render_alerts(man):
     settings = {"_data_dir": data_dir}
     live = REAL_STATE / "data" / "alerts.json"
     data = {"alerts": [], "sample_minis": (json.loads(live.read_text()) if live.exists() else {}).get("sample_minis") or {}}
+    if ((json.loads((REAL_STATE / "config.json").read_text()).get("modules") or {}).get("weather_alerts") or {}).get("home_lonlat"):
+        data["sample_minis"] = {}                         # the maps are framed on home: only the public default city point
     seen = set()
     for i, (tid, th) in enumerate(alert_themes.THEMES.items()):
         f = render_preview(tid, data, 7.0, settings)

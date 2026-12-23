@@ -105,7 +105,9 @@ def run(cfg):
         except Exception as e:
             print(f"area of {a['name']}: {e}", flush=True)
             inside = None
-        a["home"] = mentions(a, home) if inside is None else inside
+        # (zones ECCC sent without a shape aren't in the area, so their names still count)
+        unplaced = len(a.get("geometries") or []) < len(a.get("regions") or [])
+        a["home"] = bool(inside) or ((inside is None or unplaced) and mentions(a, home))
     # the default area's bbox reaches across the Strait: drop alerts that cover none of the wall's regions (e.g.
     # Duncan). The region names are the Lower Mainland's in English, so a custom area or French names skip this.
     if (not acfg.get("bbox") and acfg.get("area_id") in (None, "", "metro", "core_metro")

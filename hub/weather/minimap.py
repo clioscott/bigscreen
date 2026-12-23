@@ -34,11 +34,19 @@ TOWNS = {"Vancouver": (-123.12, 49.262), "Surrey": (-122.849, 49.19), "N Van": (
          "Merritt": (-120.79, 50.112), "Lillooet": (-121.94, 50.686)}
 
 
+def _signed(ring):
+    """Twice a ring's area, its sign saying which way round it runs."""
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, list(ring[1:]) + [ring[0]]))
+
+
 def geometry(geoms):
-    """One shapely geometry from GeoJSON-style dicts, shapely shapes, or lists of rings [[lon, lat], …]."""
+    """One shapely geometry from GeoJSON-style dicts, shapely shapes, or a polygon's ArcGIS rings [[lon, lat], …],
+    whose holes run the other way round from the outline they're in."""
     from shapely.geometry import Polygon, shape
     from shapely.ops import unary_union
-    out = []
+    out, holes = [], []
+    rings = [g for g in geoms or [] if isinstance(g, (list, tuple))]
+    outer = max(rings, key=lambda r: abs(_signed(r)), default=None)
     for g in geoms or []:
         try:
             p = shape(g) if isinstance(g, dict) else Polygon(g) if isinstance(g, (list, tuple)) else g
@@ -46,8 +54,13 @@ def geometry(geoms):
         except (ValueError, TypeError, AttributeError):
             continue
         if not p.is_empty:
-            out.append(p)
-    return unary_union(out) if out else None
+            (holes if isinstance(g, (list, tuple)) and _signed(g) * _signed(outer) < 0 else out).append(p)
+    if not out:
+        return None
+    area = unary_union(out)
+    for h in holes:                                        # (one that is in no outline is an outline drawn backwards)
+        area = area.difference(h) if area.covers(h.representative_point()) else area.union(h)
+    return area
 
 
 def disc(lon, lat, ha):
