@@ -337,6 +337,13 @@
  },
  {
   "group": "half",
+  "file": "half-weather-t14.png",
+  "title": "Weather alert · Here & Nearby",
+  "caption": "",
+  "order": 13
+ },
+ {
+  "group": "half",
   "file": "half-naad.gif",
   "title": "Alert Ready, half width",
   "caption": "",
