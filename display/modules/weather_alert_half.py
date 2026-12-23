@@ -165,7 +165,7 @@ class WeatherAlerts:
             px.draw(c, px.hazard(hz), x, y, pal["icon"] if th.get("palette") != "blackout" else hcol, size=24)
             return 24, 24
 
-        home = bool(a["home"]) if "home" in a else alert_brief.mentions(a, (self.scr.settings or {}).get("home_city") or HOME)
+        home = alert_brief.covers_home(a, (self.scr.settings or {}).get("home_city") or HOME)
         zone = _zone(self.data_dir, a.get("map"))
         where = b.get("where") or ""
         if not home:                                                # how far and which way, never which city home is

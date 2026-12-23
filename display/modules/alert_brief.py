@@ -306,6 +306,12 @@ def mentions(alert, place):
     return any(p == c.lower() or p in c.lower() for c in cities(alert.get("regions") or []))
 
 
+def covers_home(alert, place):
+    """Is this alert in effect at home? The hub's answer (home inside the alert's own map area); the zone names only
+    for alerts it hasn't placed, such as samples."""
+    return bool(alert["home"]) if alert.get("home") is not None else mentions(alert, place)
+
+
 # Hazard groups for the control panel's toggles, with the ECCC alerts each one covers.
 # The ECCC data pages (hub/weather/alert_pages.py) shown after an alert's text and area map, by weather type.
 HAZARD_PAGES = {

@@ -39,12 +39,12 @@ const STYLE_KEYS = ["header", "palette", "family", "structure", "border", "revea
 
 export const Alerts = {
   setup() {
-    seed(["modules", "weather_alerts"], { enabled: true, theme: "t01", types: ["warning", "watch", "advisory", "statement"],
+    seed(["modules", "weather_alerts"], { enabled: true, theme: "t14", types: ["warning", "watch", "advisory", "statement"],
       reading_wpm: 200, min_hold_sec: 12, reveal_speed: 1, detail: "all", refresh_interval_sec: 120 });
     const a = computed(() => store.draft.modules.weather_alerts);
     for (const root of [store.saved, store.draft]) {          // ids from older theme sets → the first theme
       const wa = root.modules.weather_alerts;
-      if (wa && !/^t\d\d$/.test(wa.theme || "")) wa.theme = "t01";
+      if (wa && !/^t\d\d$/.test(wa.theme || "")) wa.theme = "t14";
     }
     seed(["modules", "weather_alerts", "theme_status"], {});     // in saved and draft alike: not an unsaved change
     const verdicts = computed(() => a.value.theme_status || {});
@@ -77,15 +77,15 @@ export const Alerts = {
     const half = ref(false);                        // preview the half-width version (right zone, after the full-wall showings)
     const halfTl = ref({ pages: [], total: 0 });    // its pages (summary, text, map…) and how long each holds
     const loadHalf = async () => {
-      try { halfTl.value = await api(`/api/bc/weather/half_pages?theme=${a.value.theme || "t01"}&sample=${a.value.sample || "rain"}`); } catch (e) { /* ignore */ }
+      try { halfTl.value = await api(`/api/bc/weather/half_pages?theme=${a.value.theme || "t14"}&sample=${a.value.sample || "rain"}`); } catch (e) { /* ignore */ }
     };
     watch(() => [half.value, a.value.theme, a.value.sample], () => { if (half.value) loadHalf(); });
     const halfStarts = computed(() => { let x = 0; return halfTl.value.pages.map((p) => { const s0 = x; x += p.hold; return s0; }); });
     const halfPage = computed(() => { let i = 0; halfStarts.value.forEach((s0, j) => { if (t.value >= s0) i = j; }); return i; });
     const jumpHalf = (i) => { t.value = (halfStarts.value[i] || 0) + 0.05; };
     const live = computed(() => half.value
-      ? `/api/bc/weather/half.png?theme=${a.value.theme || "t01"}&sample=${a.value.sample || "rain"}&page=${halfPage.value}&at=${Math.max(0.5, t.value - (halfStarts.value[halfPage.value] || 0) + 0.5).toFixed(1)}&scale=2`
-      : `/api/alerts/preview/${a.value.theme || "t01"}.png?at=${t.value.toFixed(2)}&scale=2&${qs.value}`);
+      ? `/api/bc/weather/half.png?theme=${a.value.theme || "t14"}&sample=${a.value.sample || "rain"}&page=${halfPage.value}&at=${Math.max(0.5, t.value - (halfStarts.value[halfPage.value] || 0) + 0.5).toFixed(1)}&scale=2`
+      : `/api/alerts/preview/${a.value.theme || "t14"}.png?at=${t.value.toFixed(2)}&scale=2&${qs.value}`);
     const showTheme = (id, h) => { a.value.theme = id; half.value = h; t.value = 0; };
     const page = computed(() => [...(tl.value.pages || [])].reverse().find((p) => t.value >= p.start) || tl.value.pages?.[0]);
     const jump = (p) => { t.value = p.start + 0.05; };
@@ -113,7 +113,7 @@ export const Alerts = {
     const resetStyle = () => { for (const k of STYLE_KEYS) delete a.value[k]; };
     const fineTab = ref("look");
     const tileT = ref(0);
-    const optImg = (over, at) => `/api/alerts/preview/${a.value.theme || "t01"}.png?at=${at.toFixed(2)}&scale=1&s=${encodeURIComponent(JSON.stringify({ ...look.value, ...over }))}`;
+    const optImg = (over, at) => `/api/alerts/preview/${a.value.theme || "t14"}.png?at=${at.toFixed(2)}&scale=1&s=${encodeURIComponent(JSON.stringify({ ...look.value, ...over }))}`;
     const borderAt = computed(() => 20 + (tileT.value % 8) * 0.5);
     const revealAt = computed(() => (tileT.value % 12) * 0.3);
     const opts = (dict) => [{ value: "", label: "Theme's own" }, ...Object.entries(dict || {}).map(([value, label]) => ({ value, label }))];

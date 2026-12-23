@@ -15,7 +15,7 @@ SW = MV + "southwest including Richmond and Delta"
 BOILER = "\n\nPlease continue to monitor alerts and forecasts issued by Environment Canada."
 
 SAMPLES = {
-    "rain": {"type": "warning", "name": "rainfall warning", "regions": [CENTRAL, NSHORE, NE, SE, SW],
+    "rain": {"type": "warning", "colour": "orange", "impact": "High", "confidence": "High", "name": "rainfall warning", "regions": [CENTRAL, NSHORE, NE, SE, SW],
              "map_cities": ["Vancouver", "Burnaby", "New Westminster", "West Vancouver", "North Vancouver", "Coquitlam",
                             "Port Coquitlam", "Port Moody", "Maple Ridge", "Pitt Meadows", "Surrey", "White Rock",
                             "Langley", "Richmond", "Delta"],
@@ -25,53 +25,53 @@ SAMPLES = {
                      "Water will likely pool on roads and in low-lying areas. Localized flooding and washouts near rivers, "
                      "creeks and culverts are possible.\n\nDon't drive through flooded roadways. Allow extra time for travel."
                      + BOILER},
-    "snow": {"type": "warning", "name": "snowfall warning", "regions": [CENTRAL, SW, SE],
+    "snow": {"type": "warning", "colour": "yellow", "impact": "Moderate", "confidence": "High", "name": "snowfall warning", "regions": [CENTRAL, SW, SE],
              "map_cities": ["Vancouver", "Burnaby", "New Westminster", "Richmond", "Delta", "Surrey", "White Rock", "Langley"],
              "text": "Snowfall with total amounts of 10 to 15 cm is expected beginning this evening and continuing through "
                      "Saturday morning.\n\nA low pressure system will spread snow across the region tonight. Snowfall rates "
                      "of 2 to 3 cm per hour are possible near midnight. Snow will change to rain Saturday afternoon.\n\n"
                      "Travel will likely be challenging. Visibility will likely be reduced at times.\n\n"
                      "Allow extra time for travel. Prepare for quickly changing and deteriorating road conditions." + BOILER},
-    "freezing": {"type": "warning", "name": "freezing rain warning", "regions": [NE, SE],
+    "freezing": {"type": "warning", "colour": "orange", "impact": "High", "confidence": "Moderate", "name": "freezing rain warning", "regions": [NE, SE],
                  "map_cities": ["Coquitlam", "Port Coquitlam", "Port Moody", "Maple Ridge", "Pitt Meadows", "Surrey", "Langley"],
                  "text": "Periods of freezing rain are expected this morning.\n\nCold air trapped in the Fraser Valley will "
                          "cause rain to freeze on contact with the ground until temperatures rise above zero early this "
                          "afternoon.\n\nSurfaces such as highways, roads, walkways and parking lots may become icy and "
                          "slippery. Local utility outages are possible.\n\nTake extra care when walking or driving in "
                          "affected areas." + BOILER},
-    "wind": {"type": "warning", "name": "wind warning", "regions": [SW, CENTRAL, NSHORE],
+    "wind": {"type": "warning", "colour": "yellow", "impact": "Moderate", "confidence": "High", "name": "wind warning", "regions": [SW, CENTRAL, NSHORE],
              "map_cities": ["Richmond", "Delta", "Vancouver", "Burnaby", "New Westminster", "West Vancouver", "North Vancouver"],
              "text": "Strong winds that may cause damage are expected.\n\nSoutheast winds of 70 km/h gusting to 90 km/h will "
                      "develop near the water this evening ahead of an intense Pacific frontal system. Winds will ease "
                      "overnight.\n\nLocal utility outages are possible. Damage to roofs, fences and trees is possible.\n\n"
                      "Secure loose objects such as patio furniture. If outside, protect yourself from flying debris." + BOILER},
-    "thunder": {"type": "watch", "name": "severe thunderstorm watch", "regions": [NE, SE],
+    "thunder": {"type": "watch", "colour": "yellow", "impact": "Moderate", "confidence": "Moderate", "name": "severe thunderstorm watch", "regions": [NE, SE],
                 "map_cities": ["Coquitlam", "Port Coquitlam", "Port Moody", "Maple Ridge", "Pitt Meadows", "Surrey", "Langley"],
                 "text": "Conditions are favourable for the development of severe thunderstorms that may be capable of "
                         "producing strong wind gusts, large hail and heavy rain.\n\nThunderstorms are expected to develop "
                         "over the eastern Fraser Valley this afternoon and drift westward this evening.\n\nLarge hail can "
                         "damage property and cause injury. Lightning kills and injures people every year.\n\nWhen thunder "
                         "roars, go indoors." + BOILER},
-    "tornado": {"type": "warning", "name": "tornado warning", "regions": [SE],
+    "tornado": {"type": "warning", "colour": "red", "impact": "Extreme", "confidence": "High", "name": "tornado warning", "regions": [SE],
                 "map_cities": ["Surrey", "White Rock", "Langley"],
                 "text": "A tornado is possible. Meteorologists are tracking a severe thunderstorm that is capable of "
                         "producing a tornado. This storm is located near Langley, moving east at 30 km/h.\n\nDamage to "
                         "buildings, such as to roofs and windows, may occur.\n\nGo indoors to a room on the lowest floor such "
                         "as a basement, away from windows. If outdoors and you can't reach a safe place, lie down in a ditch."
                         + BOILER},
-    "flood": {"type": "warning", "name": "coastal flooding warning", "regions": [SW, CENTRAL],
+    "flood": {"type": "warning", "colour": "orange", "impact": "High", "confidence": "Moderate", "name": "coastal flooding warning", "regions": [SW, CENTRAL],
               "map_cities": ["Richmond", "Delta", "Vancouver"],
               "text": "High water levels combined with strong winds and waves may cause coastal flooding.\n\nA storm surge of "
                       "40 to 60 cm will coincide with the morning high tide near 8:00 a.m. Saturday.\n\nLow-lying coastal "
                       "areas, including dikes, seawalls and beaches, may flood. Waves may wash over seawalls.\n\nStay away "
                       "from the shoreline and dikes during high tide." + BOILER},
-    "heat": {"type": "warning", "name": "heat warning", "regions": [CENTRAL, SW, SE, NE, NSHORE],
+    "heat": {"type": "warning", "colour": "yellow", "impact": "Moderate", "confidence": "Very high", "name": "heat warning", "regions": [CENTRAL, SW, SE, NE, NSHORE],
              "map_cities": ["Vancouver", "Burnaby", "Richmond", "Delta", "Surrey", "Langley", "Coquitlam", "North Vancouver"],
              "text": "A period of very hot temperatures is expected.\n\nDaytime highs of 29 to 33 degrees with overnight "
                      "lows near 17 degrees are expected Saturday through Monday. Inland areas will be hotter.\n\nHigh "
                      "temperatures increase the risk of heat illnesses for everyone.\n\nDrink plenty of water. Check on "
                      "older family, friends and neighbours. Never leave people or pets inside a parked vehicle." + BOILER},
-    "cold": {"type": "warning", "name": "arctic outflow warning", "regions": [NSHORE, "Howe Sound"],
+    "cold": {"type": "warning", "colour": "yellow", "impact": "Moderate", "confidence": "High", "name": "arctic outflow warning", "regions": [NSHORE, "Howe Sound"],
              "map_cities": ["West Vancouver", "North Vancouver", "Lions Bay", "Bowen Island Municipality"],
              "text": "Strong arctic outflow winds will give wind chill values near minus 20.\n\nOutflow winds of 50 km/h "
                      "gusting to 70 km/h will develop tonight through Howe Sound and the North Shore and continue through "
