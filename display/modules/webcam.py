@@ -110,6 +110,8 @@ GRID_ROWS = 2                # the camera grid's rows by default; its columns fi
 GRID_MAX_ROWS, GRID_MAX_COLS = 4, 10
 GRID_VIEW_MS = 1000          # an intersection's tile shows each of its views this long, round and round
 GRID_ASPECT = 1.1           # auto columns keep each tile about this much wider than tall (6 across full width)
+_jumped: dict = {}           # zone -> (play, webcam): where a jumped turn is, so a config reload (a new panel) carries on
+                             # there; webcam None: that play's jump is over (another pass starts as usual)
 _list_pos = {"i": -1}        # where the Webcams list is (survives config reloads, which rebuild the panel)
 CLOCK = {"tick": None}       # when the frame being drawn is due (display/main.py's fixed grid): video goes by this, so
                              # each frame shows for the same number of draws whatever the drawing costs. "video_at":
@@ -902,6 +904,8 @@ class WebcamPanel:
             return r if r == "skip" else None
         if transition or t is None or t["play"] != entry.get("_play") or t.get("ended"):
             start = entry.get("_start_cam") if t is None or t["play"] != entry.get("_play") else None
+            if start and _jumped.get(where, (None,))[0] == entry.get("_play"):
+                start = _jumped[where][1]
             t = self._turns[where] = {"play": entry.get("_play"), "cam": None, "t0": now, "shown": 0, "failed": 0,
                                       "next": None, "shape": shape}
             if self.from_top and not self._other_turns(t):    # a new turn starts at the top (unless the other half
@@ -911,8 +915,11 @@ class WebcamPanel:
             if start in self.cams and fits(self.cams[start], shape) and any(k == start for k, _ in self.playlist):
                 if self.per_turn is None:                     # the whole list: from here to its end
                     t["limit"] = len(self.rest_of_list(start, shape, now))
+                    t["to_end"] = True                        # never round to the top, even when some won't come up
                 self._switch(t, start, now)
-                t["loading"] = True
+                t["loading"] = t["jumped"] = True
+            elif entry.get("_start_cam"):
+                _jumped[where] = (entry.get("_play"), None)
         n = len(self.playlist)
         if t["cam"] is None:                                  # the turn's first webcam (prerolled by warm)
             if all(self._passed(cid, shape, now) for cid, _ in self.playlist):
@@ -934,6 +941,9 @@ class WebcamPanel:
             return "done"                                     # the rotation holds this one: see above)
         if not last and now >= due - PREROLL_SEC:
             nxt = self._lookahead(t, shape, zone, now, due)
+            if nxt is None and now >= due and t.get("to_end"):
+                t["ended"] = True                             # nothing left below it
+                return "done"
             if nxt is None and now >= due:                    # nothing else is up: this one carries on (a slot all
                 t["shown"] += 1                               # the same, so the turn still ends)
                 t["t0"], t["wait0"] = now, None
@@ -956,6 +966,8 @@ class WebcamPanel:
                                                                        else "too slow to buffer")
                         self._mark_bad(nxt, why)
                         t["next"], t["wait0"] = None, now
+        if t.get("jumped"):
+            _jumped[where] = (t["play"], t["cam"])
         new, t["new"] = t.get("new", False), False
         r = self._draw_cam(c, zone, {**entry, "cam": t["cam"]}, new, black_skips=True)
         if r == "skip":                                       # this one won't come up: on to the next, uncounted
@@ -964,6 +976,13 @@ class WebcamPanel:
                 self._turns.pop(where, None)
                 return "skip"
             t["loading"] = False
+            if t.get("to_end"):                               # jumped to: the next one below it, or the turn is over
+                ahead = self._ahead(t, now, now)
+                if not ahead:
+                    self._turns.pop(where, None)
+                    return "skip"
+                self._switch(t, ahead[0][0], now)
+                return None
             self._switch(t, self._next_up(_list_pos["i"], self._taken(t), shape), now)
         return None
 
@@ -985,8 +1004,12 @@ class WebcamPanel:
         n = len(self.playlist)
         skip = self._taken(t) | {t["cam"]}
         out, start = [], due
-        for step in range(1, n + 1):
-            cid = self.playlist[(_list_pos["i"] + step) % n][0]
+        pos, steps = _list_pos["i"], n
+        if t.get("to_end"):                                   # a jumped turn: from its own place to the end
+            pos = next((i for i, (k, _) in enumerate(self.playlist) if k == t["cam"]), pos)
+            steps = n - 1 - pos
+        for step in range(1, steps + 1):
+            cid = self.playlist[(pos + step) % n][0]
             if cid in skip or self._passed(cid, t.get("shape"), now) or any(cid == c for c, _ in out):
                 continue
             out.append((cid, start))

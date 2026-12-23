@@ -330,7 +330,9 @@ export async function rotationGoto(side, index, entry) {
 export async function webcamJump(cam) {
   try {
     const r = await api("/api/display/webcams/jump", { json: { cam } });
-    toast(`On the ${r.side} side now: ` + (r.list ? "the list carries on from it" : "it plays once, then back to the rotation"));
+    const then = !r.list ? "it plays once, then back to the rotation" : r.per_turn === 1 ? "then the rotation moves on"
+      : r.per_turn > 1 ? `the list plays ${r.per_turn} from it, then the rotation moves on` : "the list carries on from it";
+    toast((r.waiting ? `Next on the ${r.side} side, once the screen covering it ends: ` : `On the ${r.side} side now: `) + then);
     setTimeout(refreshDisplay, 300);
   } catch (err) { fail(err); }
 }

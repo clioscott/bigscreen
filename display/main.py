@@ -606,7 +606,7 @@ class Screen:
         """Show a webcam now. In the Webcams list: the rotation jumps to its Webcams entry, which starts at this webcam
         and carries on down the list (the side showing the list now, else the right one first). A webcam that isn't on
         in the list, or is full width only while the entry plays on one side: on its own once, then the rotation
-        resumes."""
+        resumes. A side the other one's bigger screen covers comes last; it waits for that screen ("waiting")."""
         from display.modules.webcam import LOAD_SEC, fits as webcam_fits
         w = self.webcam
         cam = w.cams.get(cid)
@@ -614,6 +614,13 @@ class Screen:
             return {"error": "the wall doesn't have that webcam yet (save first?)"}
         is_list = lambda e: str(e.get("panel", "")).startswith("webcam") and not e["panel"].startswith("webcam_grid") \
             and not e.get("cam")
+        size = lambda panel: 3 if panel in self.takeover_panels else 2 if panel in self.tall_panels else \
+            1 if panel in self.full_panels else 0
+
+        def covered(panel, s):                       # as draw() picks: the bigger screen shows, the right one on a tie
+            cur = self.engines["left" if s == "right" else "right"].cur
+            mine, other = size(panel), size(cur["entry"]["panel"]) if cur else 0
+            return other > mine or (other == mine > 0 and s == "left")
         found = []                                   # (rank, side, index, entry, the panel it plays as now)
         for rank, s in enumerate(("right", "left")):
             if side and s != side:
@@ -623,7 +630,8 @@ class Screen:
             for i, e in enumerate(list(eng.entries)):
                 if is_list(e):
                     on_wall = bool(cur) and cur["idx"] == i and cur["source"] != "preview"
-                    found.append(((not on_wall, e.get("enabled", True) is False, rank, i), s, i, e, eng.shaped(i)["panel"]))
+                    panel = eng.shaped(i)["panel"]
+                    found.append(((covered(panel, s), not on_wall, e.get("enabled", True) is False, rank, i), s, i, e, panel))
         found.sort(key=lambda f: f[0])
         fits = lambda panel, s: webcam_fits(cam, w.shape_for({"panel": panel}, self._zone_of(panel, s)))
         if any(k == cid for k, _ in w.playlist):
@@ -633,12 +641,14 @@ class Screen:
                     if w.per_turn is None:
                         rest = w.rest_of_list(cid, w.shape_for({"panel": panel}, self._zone_of(panel, s)))
                         sec = sum(w._sec(k) for k in rest)
+                    waiting = covered(panel, s)
                     self.engines[s].goto(i, e, start_cam=cid, pass_sec=sec)
-                    return {"ok": True, "side": s, "list": True}
+                    return {"ok": True, "side": s, "list": True, "per_turn": w.per_turn or "all", "waiting": waiting}
         s, panel = next(((s, p) for _, s, _, e, shaped in found for p in (shaped, e["panel"]) if fits(p, s)),
                         (side or "right", "webcam_full"))
+        waiting = covered(panel, s)
         self.engines[s].play({"panel": panel, "cam": cid, "dwell_sec": w.sec_alone(cid) + LOAD_SEC})
-        return {"ok": True, "side": s, "list": False}
+        return {"ok": True, "side": s, "list": False, "waiting": waiting}
 
     def describe(self):
         return {side: {"panel": self.prev[side], **self.engines[side].describe()} for side in ("left", "right")}

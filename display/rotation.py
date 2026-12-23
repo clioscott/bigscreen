@@ -252,7 +252,7 @@ class Rotation:
             if e.get("advance") == "cycles" and c["passes"] >= 1:     # passes so far tell how long the rest takes
                 done_at = c.get("pass_at", c["visible"])
                 left = min(left, done_at / c["passes"] * (self.need(e) - c["passes"]) - (c["visible"] - done_at))
-            elif e.get("advance") == "cycles" and c.get("pass_sec"):   # part of a pass (a jump into the Webcams list)
+            elif e.get("advance") == "cycles" and c.get("pass_sec") and self.need(e) == 1:   # part of a pass (a jump into the Webcams list)
                 left = min(left, c["pass_sec"] - c["visible"])
             elif e.get("advance") == "cycles" and _shape_key(e) in self._pass_len:  # first pass: as long as last time
                 left = min(left, self._pass_len[_shape_key(e)] * self.need(e) - c["visible"])
@@ -366,6 +366,8 @@ class Rotation:
         r = pv and pv["resume"]
         if r is not None:                    # restart the screen the preview cut into
             self._start(r["entry"], r["idx"], r["source"], now)
+            if r.get("start_cam"):           # a jump into the Webcams list: it starts there again, not at the top
+                self.cur.update(start_cam=r["start_cam"], pass_sec=r.get("pass_sec"))
 
     def stop(self):
         with self._lock:
