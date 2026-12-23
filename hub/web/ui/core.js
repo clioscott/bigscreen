@@ -326,6 +326,14 @@ export async function rotationGoto(side, index, entry) {
     setTimeout(refreshDisplay, 300);
   } catch (err) { fail(err); }
 }
+// jump to one webcam: the Webcams list plays it now and carries on after it (one that's off in the list plays once)
+export async function webcamJump(cam) {
+  try {
+    const r = await api("/api/display/webcams/jump", { json: { cam } });
+    toast(`On the ${r.side} side now: ` + (r.list ? "the list carries on from it" : "it plays once, then back to the rotation"));
+    setTimeout(refreshDisplay, 300);
+  } catch (err) { fail(err); }
+}
 export function entryTitle(e) {
   if (!e) return "";
   const t = PANEL_TYPES[e.panel];

@@ -602,6 +602,44 @@ class Screen:
         return {"ok": True, "side": side, "category": h.subreddits[target], "index": target,
                 "pinned_sec": hold_sec if started and hold_sec else None, "once": started and not hold_sec}
 
+    def webcam_jump(self, cid, side=None):
+        """Show a webcam now. In the Webcams list: the rotation jumps to its Webcams entry, which starts at this webcam
+        and carries on down the list (the side showing the list now, else the right one first). A webcam that isn't on
+        in the list, or is full width only while the entry plays on one side: on its own once, then the rotation
+        resumes."""
+        from display.modules.webcam import LOAD_SEC, fits as webcam_fits
+        w = self.webcam
+        cam = w.cams.get(cid)
+        if cam is None:
+            return {"error": "the wall doesn't have that webcam yet (save first?)"}
+        is_list = lambda e: str(e.get("panel", "")).startswith("webcam") and not e["panel"].startswith("webcam_grid") \
+            and not e.get("cam")
+        found = []                                   # (rank, side, index, entry, the panel it plays as now)
+        for rank, s in enumerate(("right", "left")):
+            if side and s != side:
+                continue
+            eng = self.engines[s]
+            cur = eng.cur
+            for i, e in enumerate(list(eng.entries)):
+                if is_list(e):
+                    on_wall = bool(cur) and cur["idx"] == i and cur["source"] != "preview"
+                    found.append(((not on_wall, e.get("enabled", True) is False, rank, i), s, i, e, eng.shaped(i)["panel"]))
+        found.sort(key=lambda f: f[0])
+        fits = lambda panel, s: webcam_fits(cam, w.shape_for({"panel": panel}, self._zone_of(panel, s)))
+        if any(k == cid for k, _ in w.playlist):
+            for _, s, i, e, panel in found:
+                if fits(panel, s):
+                    sec = None
+                    if w.per_turn is None:
+                        rest = w.rest_of_list(cid, w.shape_for({"panel": panel}, self._zone_of(panel, s)))
+                        sec = sum(w._sec(k) for k in rest)
+                    self.engines[s].goto(i, e, start_cam=cid, pass_sec=sec)
+                    return {"ok": True, "side": s, "list": True}
+        s, panel = next(((s, p) for _, s, _, e, shaped in found for p in (shaped, e["panel"]) if fits(p, s)),
+                        (side or "right", "webcam_full"))
+        self.engines[s].play({"panel": panel, "cam": cid, "dwell_sec": w.sec_alone(cid) + LOAD_SEC})
+        return {"ok": True, "side": s, "list": False}
+
     def describe(self):
         return {side: {"panel": self.prev[side], **self.engines[side].describe()} for side in ("left", "right")}
 

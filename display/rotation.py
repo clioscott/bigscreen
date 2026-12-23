@@ -233,6 +233,8 @@ class Rotation:
             if self.cur is None:
                 return None
             out = {**self.cur["entry"], "_play": self.cur["id"]}
+            if self.cur.get("start_cam"):
+                out["_start_cam"] = self.cur["start_cam"]    # the Webcams list starts there (goto)
             if self.cur.get("held"):
                 out["_held"] = True                  # done, kept up while the next screen gets ready
             return out
@@ -250,6 +252,8 @@ class Rotation:
             if e.get("advance") == "cycles" and c["passes"] >= 1:     # passes so far tell how long the rest takes
                 done_at = c.get("pass_at", c["visible"])
                 left = min(left, done_at / c["passes"] * (self.need(e) - c["passes"]) - (c["visible"] - done_at))
+            elif e.get("advance") == "cycles" and c.get("pass_sec"):   # part of a pass (a jump into the Webcams list)
+                left = min(left, c["pass_sec"] - c["visible"])
             elif e.get("advance") == "cycles" and _shape_key(e) in self._pass_len:  # first pass: as long as last time
                 left = min(left, self._pass_len[_shape_key(e)] * self.need(e) - c["visible"])
             if left > ahead:
@@ -328,7 +332,8 @@ class Rotation:
                     took = c["visible"] - c.get("pass_at", 0.0)
                     c["passes"] += 1
                     c["pass_at"] = c["visible"]      # screen time when that pass ended (upcoming estimates from it)
-                    if took >= 1.0:                  # remembered for next time ("nothing to show" passes aren't)
+                    if took >= 1.0 and not c.get("start_cam"):   # remembered for next time (not "nothing to show"
+                                                                 # passes, nor ones a jump started part-way)
                         self._pass_len[_shape_key(c["entry"])] = took
                         _save_pass_len(self.side, self._pass_len)
             if visible and result == "skip":
@@ -403,10 +408,11 @@ class Rotation:
                     return
             self.cur = None
 
-    def goto(self, index, entry=None, now=None) -> int:
+    def goto(self, index, entry=None, now=None, start_cam=None, pass_sec=None) -> int:
         """Jump the rotation to an entry: it plays now (once, even if its rules don't hold or it's switched off) and
         the rotation carries on after it. ``entry`` (as the panel last saw it) guards against a list edited since:
-        the entry at ``index`` must match it, else the nearest one that does is used. Returns the index played."""
+        the entry at ``index`` must match it, else the nearest one that does is used. ``start_cam``: the Webcams
+        list starts at this webcam, its pass taking about ``pass_sec``. Returns the index played."""
         now = now or time.time()
         with self._lock:
             n = len(self.entries)
@@ -429,7 +435,14 @@ class Rotation:
             self.pos = i
             self._idle_t = 0.0
             self._start(self.entries[i], i, "rotation", now)
+            if start_cam:
+                self.cur.update(start_cam=start_cam, pass_sec=pass_sec)
             return i
+
+    def shaped(self, index):
+        """Entry ``index`` as it would play now (its variant's panel)."""
+        with self._lock:
+            return self._shaped(self.entries[index])
 
     def skip_unavailable(self):
         """The panel can't be drawn here (not built yet): move on without counting it as shown."""
