@@ -82,6 +82,14 @@ def pick_area(cfg, zone_rings, home_hit=None, keep=0.5, some=0.2, max_jump=3.0):
 HOME_DEFAULT = (-123.0918, 49.1442)          # home (approximate), when the config has none
 
 
+def home_point(home_city="Richmond", home_ll=None):
+    """Home's (lon, lat): the configured point, else the city's; None for a city we don't know."""
+    if home_ll:
+        return tuple(home_ll)
+    city = (home_city or "").lower()
+    return HOME_DEFAULT if city == "richmond" else HOME_LONLAT.get(city)
+
+
 def render(alert, cfg, home_city="Richmond", home_ll=None):
     """Write the alert's map layers; returns meta for alerts.json (or None if it can't be drawn)."""
     rings = [r for g in alert.get("geometries") or [] for r in _rings(g)]
@@ -97,8 +105,7 @@ def render(alert, cfg, home_city="Richmond", home_ll=None):
     view = View(area, W, H, fit_width=W)
     meta = {"file": f"alertmaps/{key}.bin", "mask": f"alertmaps/{key}.mask", "w": W, "h": H,
             "area": area.get("label") or aid}
-    home = tuple(home_ll) if home_ll else (HOME_DEFAULT if (home_city or "").lower() == "richmond"
-                                           else HOME_LONLAT.get((home_city or "").lower()))
+    home = home_point(home_city, home_ll)
     if home:
         hx, hy = view.project(*home)
         if 0 <= hx < W and 0 <= hy < H:

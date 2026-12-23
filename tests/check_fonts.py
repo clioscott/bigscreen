@@ -42,7 +42,7 @@ for tid, th in quake.THEMES.items():
     for role, (p, scale) in (th.get("fonts") or {}).items():
         add(p, f"EEW theme {tid}.{role}")
         assert scale == 1, f"EEW theme {tid}.{role} is scaled ×{scale}"
-for mod in ("weather_alert.py", "alert_designs.py", "quake.py", "alert_themes.py"):
+for mod in ("weather_alert.py", "alert_designs.py", "alert_ribbon.py", "quake.py", "alert_themes.py"):
     src = open(os.path.join(ROOT, "display", "modules", mod), encoding="utf-8").read()
     for p in re.findall(r'"((?:alert|candidates)/[\w.+-]+\.bdf)"', src):
         add(p, mod)
