@@ -295,6 +295,13 @@ def _evac(s, c, item, now, el):
 
 
 # ------------------------------------------------------------------------------------------------ here & nearby
+def _advice(order, here):
+    """What an evacuation notice asks: of you when it's here, of the people there when it's nearby."""
+    if here:
+        return "Leave the area now." if order else "Be ready to leave at short notice."
+    return "People in this area have been told to leave." if order else "People in this area should be ready to leave."
+
+
 def _ribbon_page(s, item, now):
     """alert_ribbon.Page for a fire or an evacuation notice."""
     from display.modules import alert_ribbon as rb
@@ -309,10 +316,7 @@ def _ribbon_page(s, item, now):
         mini = (s.data().get("sample_minis") or {}).get(key)
     name = item.get("name") or item.get("number") or "Wildfire"
     if evac:
-        lead = (("Leave the area now." if order else "Be ready to leave at short notice.") if here else
-                "People in this area have been told to leave." if order else
-                "People in this area should be ready to leave.")
-        paras = [lead, f"Area: {name}."]
+        paras = [_advice(order, here), f"Area: {name}."]
         if item.get("event"):
             paras.append(f"Event: {item['event']}.")
         if item.get("homes") or item.get("people"):
@@ -594,7 +598,7 @@ def _half_evac(s, item, spec, col):
 
     def summary(c, x, y, w, h, now, el):
         ty = y + k.fit_text(c, ev.get("name") or "", x, y, w, 36, ("h16", "lutb14", "lutb12", "hvb10"), WHITE) + 3
-        msg = "Leave the area now." if ev["status"] == "Order" else "Be ready to leave on short notice."
+        msg = _advice(ev["status"] == "Order", bool(item.get("here")))
         ty += k.fit_text(c, msg, x, ty, w, 28, ("lutb14", "lutb12", "hvb10"), ecol) + 4
         for lab, val in _facts(ev):
             if ty > y + h - 12:
@@ -610,7 +614,16 @@ def _half_evac(s, item, spec, col):
 
 
 def _half_ribbon(s, item, spec, col):
-    return (_half_evac if item.get("kind") == "evac" else _half_situation)(s, item, spec, col)
+    """The evacuation notice or the situation map, under the header that says here or nearby."""
+    evac, here = item.get("kind") == "evac", bool(item.get("here"))
+    spec = (_half_evac if evac else _half_situation)(s, item, spec, col)
+    order = evac and item.get("status") == "Order"
+    ground = (255, 70, 45) if here and order else (255, 120, 30)
+    spec.update(label="EVACUATION" if evac else "WILDFIRE", chip=(item["status"].upper(), col) if evac else spec.get("chip"))
+    spec["look"].update(head="scope", head_h=18, label_font="candidates/u8-win-crox1hb.bdf", bg=k.dim(ground, .10 if here else .05),
+                        pulse=False, scope={"here": here, "col": ground, "km": item.get("edge_km", item.get("km")),
+                                            "dir": item.get("dir") or ""})
+    return spec
 
 
 HALF = {"ribbon": _half_ribbon, "situation": _half_situation, "incident": _half_incident, "danger": _half_danger, "evac": _half_evac}

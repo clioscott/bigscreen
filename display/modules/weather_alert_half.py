@@ -19,6 +19,7 @@ import numpy as np
 from display.modules import alert_brief, alert_life
 from display.modules import bc_kit as k
 from display.modules import pixel_icons as px
+from display.modules.alert_ribbon import LEVEL_COLOUR
 from display.modules.alert_themes import FAMILIES, HAZARD_PALETTE, PALETTES, SEVERITY, THEMES, resolve
 from display.modules.bc_kit import BLACK, Para
 
@@ -155,7 +156,7 @@ class WeatherAlerts:
     def half_spec(self, a, theme=None):
         b = alert_brief.brief(a)
         lvl = (a.get("type") or "statement").lower()
-        lcol = SEVERITY.get(lvl, SEVERITY["statement"])
+        lcol = LEVEL_COLOUR.get((a.get("colour") or "").lower()) or SEVERITY.get(lvl, SEVERITY["statement"])
         hz = alert_brief.hazard_of(a)
         hcol, hcol2 = HAZARD_PALETTE.get(hz) or HAZARD_PALETTE["general"]
         th = self.scr.theme() if theme in (None, self.scr.theme_id()) else dict(resolve(theme))
@@ -168,7 +169,7 @@ class WeatherAlerts:
         home = alert_brief.covers_home(a, (self.scr.settings or {}).get("home_city") or HOME)
         zone = _zone(self.data_dir, a.get("map"))
         where = b.get("where") or ""
-        if not home:                                                # how far and which way, never which city home is
+        if not home and lk["head"] != "scope":                      # how far and which way, never which city home is
             km = a.get("home_km")
             away = " ".join(s for s in (f"{km:.0f} km" if km else "", zone["dir"] if zone else "") if s)
             where = f"{where} · {away}" if where and away else where or away
@@ -202,7 +203,7 @@ class WeatherAlerts:
             ty += 4
             small = k.font(lk["ladder"]["small"])
             rows = [("WHERE", where, pal["text"]),
-                    ("UNTIL", " · ".join(s for s in (b.get("until"), k.until(a.get("expires"), now)) if s), pal["text"]),
+                    ("UNTIL", " · ".join(s for s in (b.get("until"), k.until(a.get("event_end") or a.get("expires"), now)) if s), pal["text"]),
                     ("EXPECT", b.get("amount") or "", pal["amount"]),
                     ("ISSUED", k.ago(a.get("published"), now), pal["dim"])]
             rows = [(lb, v.upper() if lk["upper"] else v, col) for lb, v, col in rows if v]
@@ -230,14 +231,21 @@ class WeatherAlerts:
         role = {"lead": "strong", "impact": "impact", "advice": "advice"}
         body = [Para(p["text"], "head" if p["style"] in ("lead", "advice") else "body", pal[role.get(p["style"], "text")])
                 for p in essentials(b)]
-        return {"summary": summary, "label": th.get("header") or self.LABEL, "col": lcol, "chip": (lvl.upper(), lcol),
+        label, chip = th.get("header") or self.LABEL, lvl.upper()
+        if lk["head"] == "scope":                                   # Here & nearby: the header says which
+            label = "WEATHER"
+            lk.update(bg=k.dim(hcol, 0.10 if home else 0.05), head_h=18, label_font="candidates/u8-win-crox1hb.bdf",
+                      scope={"here": home, "col": hcol, "km": round(a["home_km"]) if a.get("home_km") else None,
+                             "dir": a.get("home_dir") or ""})
+        return {"summary": summary, "label": label, "col": lcol, "chip": (chip, lcol),
                 "hero": hero_, "title": title, "lines": [], "body": body,
                 "map": map_ if zone and zone["in_view"] else None, "look": lk}
 
 
 # the header style each weather layout's half-width version uses (see bc_kit.HalfPanel)
 HEADS = {"console": "bar", "headline": "slab", "ticket": "tab", "checklist": "line", "infographic": "bar", "sign": "sign",
-         "wire": "term", "poster": "slab", "kanban": "line", "strip": "bar", "rail": "bar", "deck": "line", "dossier": "tab"}
+         "wire": "term", "poster": "slab", "kanban": "line", "strip": "bar", "rail": "bar", "deck": "line", "dossier": "tab",
+         "ribbon": "scope"}
 
 
 def half_look(th, hcol, lcol):

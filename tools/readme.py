@@ -206,7 +206,7 @@ def build_sandbox():
     for d in ("cache", "secrets", "config-backups"):
         (SANDBOX / d).mkdir()
     public = ["weather.json", "headlines.json", "alertdata.json", "alertextra.json", "panel_offsets.json",
-              "anim", "alertmaps", "alertpages", "bcmaps", "drivebc", "quake", "icons"]
+              "anim", "alertmaps", "alertpages", "minimaps", "bcmaps", "drivebc", "quake", "icons"]
     for name in public:
         src = real_data / name
         if src.is_dir():
@@ -248,14 +248,16 @@ def render_alerts(man):
     from display.modules.weather_alert import render_preview, timeline
     data_dir = str(SANDBOX / "data")
     settings = {"_data_dir": data_dir}
+    live = REAL_STATE / "data" / "alerts.json"
+    data = {"alerts": [], "sample_minis": (json.loads(live.read_text()) if live.exists() else {}).get("sample_minis") or {}}
     seen = set()
     for i, (tid, th) in enumerate(alert_themes.THEMES.items()):
-        f = render_preview(tid, {"alerts": []}, 7.0, settings)
+        f = render_preview(tid, data, 7.0, settings)
         save_png(man, "alerts", f"alert-{tid}.png", f, th["name"], th["description"], i)
         if th["structure"] not in seen:                   # one animation per layout structure
             seen.add(th["structure"])
-            total = timeline(dict(settings, theme=tid, theme_mode="fixed"), {"alerts": []})["total"]
-            frames = _frames(lambda t: render_preview(tid, {"alerts": []}, t, settings), 0.0, min(total, 10.0), 6)
+            total = timeline(dict(settings, theme=tid, theme_mode="fixed"), data)["total"]
+            frames = _frames(lambda t: render_preview(tid, data, t, settings), 0.0, min(total, 10.0), 6)
             save_gif(man, "alerts", f"alert-{tid}.gif", frames, 6, th["name"], th["description"], i)
     log(f"alerts: {len(alert_themes.THEMES)} themes")
 
