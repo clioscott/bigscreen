@@ -38,6 +38,7 @@ from display.modules import pixel_icons as px
 
 GLYPH_ICON = {"warn": "warning", "eye": "eye", "arrow": "arrow", "pin": "pin", "clock": "clock", "check": "check"}
 from display.modules import alert_brief
+from display.modules.alert_ribbon import LEVEL_COLOUR
 from display.modules.alert_themes import (BORDERS, DEFAULT_THEME, FAMILIES, HAZARD_PALETTE, PALETTES, REVEALS, SEVERITY, STRUCTURES,
                                           THEMES, resolve)
 
@@ -647,7 +648,9 @@ class AlertScreen:
             sev, sev2 = HAZARD_PALETTE.get(b["hazard"], HAZARD_PALETTE["general"])
             ctx = St()
             ctx.th, ctx.b, ctx.sev, ctx.upper, ctx.fam = th, b, sev, th["upper"], fam
-            ctx.sev2, ctx.level = sev2, SEVERITY.get(b["kind"], SEVERITY["statement"])
+            ctx.sev2 = sev2
+            ctx.level = (LEVEL_COLOUR.get((a.get("colour") or "").lower())      # ECCC's own: yellow, orange or red
+                         or SEVERITY.get(b["kind"], SEVERITY["statement"]))
             ctx.home_name = self.home
             ctx.home = alert_brief.covers_home(a, self.home)
             codes = [code for _, code in alert_brief.region_labels(a.get("regions") or [], self.home)]

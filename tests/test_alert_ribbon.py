@@ -173,3 +173,11 @@ def test_half_width_header_says_here_or_nearby():
         hp._header(c, (224, 0, 224, 192), spec, hp.pages[0], time.time())
         seen[home] = c.buf[:18, 224:].mean()
     assert seen[True] > 2 * seen[False]
+
+
+def test_every_design_uses_the_level_colour_eccc_gave():
+    from display.modules import bc_kit as k
+    for colour, want in (("yellow", rb.YELLOW), ("red", rb.RED)):
+        scr = weather_alert.AlertScreen({"theme": "t01", "theme_mode": "fixed"}, k.StaticLoader({"alerts": {"alerts": []}}, None))
+        th = scr.theme()
+        assert scr._plan_for([_alert(colour=colour)], th, scr.family(th))["segs"][0]["ctx"].level == want
