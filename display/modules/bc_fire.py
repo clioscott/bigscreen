@@ -11,6 +11,7 @@ Themes from the fire world:
   incident   a BCWS incident card: name, size, stage of control, cause, discovery, linked evacuations
   danger     the roadside fire-danger sign (LOW · MODERATE · HIGH · EXTREME) with its needle, and the bans
   evac       the evacuation order / alert notice: who issued it, homes and people, the area on the map
+  ribbon     Here & nearby (alert_ribbon.py): solid colour when home is in the area, dark when it's only nearby
 """
 
 from __future__ import annotations
@@ -293,6 +294,79 @@ def _evac(s, c, item, now, el):
         k.box(c, 0, 30, W, 2, WHITE)
 
 
+# ------------------------------------------------------------------------------------------------ here & nearby
+def _advice(order, here):
+    """What an evacuation notice asks: of you when it's here, of the people there when it's nearby."""
+    if here:
+        return "Leave the area now." if order else "Be ready to leave at short notice."
+    return "People in this area have been told to leave." if order else "People in this area should be ready to leave."
+
+
+def _ribbon_page(s, item, now):
+    """alert_ribbon.Page for a fire or an evacuation notice."""
+    from display.modules import alert_ribbon as rb
+    ctx, evac, here = _ctx(s, item), item.get("kind") == "evac", bool(item.get("here"))
+    links = [e for e in ctx.get("evacs") or [] if e["id"] in (item.get("evacs") or [])]
+    status = item.get("status")
+    order = status == "Order" if evac else any(e["status"] == "Order" for e in links)
+    updated = item.get("updated") if evac else (s.data().get("updated_utc") or now)
+    mini = item.get("mini")
+    if not mini:                                            # a sample: the hub draws those maps too
+        key = next((n for n, smp in SAMPLES.items() if smp["item"]["name"] == item.get("name")), "")
+        mini = (s.data().get("sample_minis") or {}).get(key)
+    name = item.get("name") or item.get("number") or "Wildfire"
+    if evac:
+        paras = [_advice(order, here), f"Area: {name}."]
+        if item.get("event"):
+            paras.append(f"Event: {item['event']}.")
+        if item.get("homes") or item.get("people"):
+            paras.append("Affected: " + ", ".join(v for v in (f"{item['homes']:,} homes" if item.get("homes") else "",
+                                                             f"about {item['people']:,} people" if item.get("people") else "") if v) + ".")
+        if item.get("agency"):
+            paras.append(f"Issued by: {item['agency']}.")
+        if updated:
+            paras.append(f"Updated: {rb.clock(updated, now, True)}.")
+        icons = [{"icon": "leave", "value": status or "Alert", "label": "Evacuation", "col": EVAC_COL.get(status, EVAC_COL["Alert"])}]
+        if item.get("homes"):
+            icons.append({"icon": "home", "value": f"{item['homes']:,}", "label": "Homes"})
+        amount, start = f"{item['homes']:,} homes" if item.get("homes") else "", updated
+        level = ("LEAVE NOW" if order else "BE READY TO LEAVE") if here else (status or "Alert").upper()
+        lcol = EVAC_COL.get(status, EVAC_COL["Alert"])
+        title, kind = f"EVACUATION {(status or 'alert').upper()}", "Evacuation"
+    else:
+        size = _ha(item.get("ha"))
+        paras = [name if "fire" in name.lower() else f"{name} wildfire",
+                 f"Status: {(item.get('status_text') or ST_WORD.get(status, 'Active')).capitalize()}.", f"Size: {size.replace(' ha', ' hectares')}.",
+                 f"Cause: {item.get('cause') or 'Under investigation'}."]
+        if item.get("discovered"):
+            paras.append(f"Discovered: {rb.clock(item['discovered'], now, True)}.")
+        if item.get("where"):
+            paras.append(f"Location: {item['where']}.")
+        if links:
+            paras.append("Evacuations: " + "; ".join(f"{e['status']} for {e['name']}" for e in links[:3])
+                         + (f"; and {len(links) - 3} more" if len(links) > 3 else "") + ".")
+        icons = [{"icon": "flame", "value": size, "label": "Size", "col": ST_COL.get(status, ST_COL["ooc"])}]
+        if links:
+            icons.append({"icon": "leave", "value": "Order" if order else "Alert", "label": "Evacuation"})
+        amount, start = size, item.get("discovered")
+        level, lcol = ST_WORD.get(status, "ACTIVE"), ST_COL.get(status, ST_COL["ooc"])
+        title, kind = "WILDFIRE OF NOTE" if item.get("of_note") else "WILDFIRE", "Wildfire"
+    if updated:
+        icons.append({"icon": "clock", "ts": updated, "value": rb.clock(updated, now), "label": "Updated"})
+    return rb.Page({
+        "here": here, "hazard": "fire", "icon": "flame", "colour": (255, 70, 45) if here and order else (255, 120, 30),
+        "title": title, "place": name, "kind": kind, "level": (level, lcol), "km": item.get("edge_km", item.get("km")),
+        "dir": item.get("dir") or (mini or {}).get("dir") or "", "start": start, "past": True, "amount": amount, "icons": icons[:3], "text": paras,
+        "map": rb.load_map(s.data_dir, mini), "has_map": bool(mini), "home_ll": ctx.get("home")}, now)
+
+
+def _ribbon(s, c, item, now, el):
+    page = s.state.get("ribbon")
+    if page is None or page.old(now):
+        page = s.state["ribbon"] = _ribbon_page(s, item, now)
+    page.draw(c, el)
+
+
 # ------------------------------------------------------------------------------------------------ samples
 def _ring(lat, lon, rkm, n=14, wobble=0.25):
     out = []
@@ -336,9 +410,15 @@ SAMPLES = {
         "kind": "fire", "name": "Burke Mountain", "number": "V10461", "status": "ooc", "status_text": "Out of Control",
         "ha": 3.5, "cause": "Under investigation", "where": "Burke Mountain, north of Coquitlam", "of_note": False,
         "discovered_rel": -5400, "km": 21, "why": ["New fire nearby"], "evacs": [], "lat": 49.31, "lon": -122.74, "ctx": _CTX}},
+    "evac_here": {"label": "Evacuation alert at home (Burns Bog)", "item": {
+        "kind": "evac", "status": "Alert", "name": "Burns Bog and area", "event": "Burns Bog Wildfire", "agency": "Emergency program",
+        "homes": 1240, "people": 3100, "updated_rel": -5400, "rings": [_ring(49.135, -123.03, 6.5)], "lat": 49.135, "lon": -123.03,
+        "km": 5, "here": True, "ctx": _CTX}},
 }
 
 THEMES = {
+    "ribbon": {"label": "Here & nearby", "hint": "Solid colour when it covers home, dark when it's only nearby: a day ribbon, "
+                                                 "the area on a map, the facts", "draw": _ribbon, "badge": (3, 129)},
     "situation": {"label": "Situation map", "hint": "Perimeters, evacuation areas and every fire by stage of control; the item's details",
                   "draw": _situation, "badge": (W - 164 - 48, 2)},
     "incident": {"label": "Incident card", "hint": "BCWS-style card: name, size, stage of control, cause, discovery, evacuations",
@@ -352,10 +432,31 @@ THEMES = {
 
 class Screen(k.BCScreen):
     PANEL, DATA, SETTINGS = "fire_alert", "wildfire", "wildfire"
-    THEMES, SAMPLES, DEFAULT_THEME = THEMES, SAMPLES, "situation"
+    THEMES, SAMPLES, DEFAULT_THEME = THEMES, SAMPLES, "ribbon"
     LABEL = "WILDFIRE"
 
+    def live_items(self, phase=None):
+        """As the other screens, but a nearby evacuation notice long unchanged (the hub's ``stale``) never takes the
+        full wall: it's shown half-width only."""
+        items = self.all_items()
+        if phase in ("full", "new"):
+            return [i for i in super().live_items(phase) if not i.get("stale")]
+        if phase == "half":
+            half = {i.get("id") for i in super().live_items(phase)}
+            return [i for i in items if i.get("stale") or i.get("id") in half]
+        return items
+
+    def _queue(self, entry):
+        """A pass (a takeover's too) leaves stale notices out, unless they're all there is to play."""
+        q = super()._queue(entry)
+        return [p for p in q if not p[0].get("stale")] or q
+
+    def new_token(self):
+        return tuple(i for i in super().new_token() if i not in {x.get("id") for x in self.all_items() if x.get("stale")})
+
     def extra_pages(self, item):
+        if (self.settings.get("theme") or self.DEFAULT_THEME) == "ribbon":
+            return []                                      # its one screen has the facts, the map and the evacuations
         if item.get("kind") == "evac":
             return ["evac"]
         return ["incident"] + (["evac"] if item.get("evacs") else [])
@@ -502,7 +603,7 @@ def _half_evac(s, item, spec, col):
 
     def summary(c, x, y, w, h, now, el):
         ty = y + k.fit_text(c, ev.get("name") or "", x, y, w, 36, ("h16", "lutb14", "lutb12", "hvb10"), WHITE) + 3
-        msg = "Leave the area now." if ev["status"] == "Order" else "Be ready to leave on short notice."
+        msg = _advice(ev["status"] == "Order", bool(item.get("here")))
         ty += k.fit_text(c, msg, x, ty, w, 28, ("lutb14", "lutb12", "hvb10"), ecol) + 4
         for lab, val in _facts(ev):
             if ty > y + h - 12:
@@ -517,7 +618,20 @@ def _half_evac(s, item, spec, col):
     return spec
 
 
-HALF = {"situation": _half_situation, "incident": _half_incident, "danger": _half_danger, "evac": _half_evac}
+def _half_ribbon(s, item, spec, col):
+    """The evacuation notice or the situation map, under the header that says here or nearby."""
+    evac, here = item.get("kind") == "evac", bool(item.get("here"))
+    spec = (_half_evac if evac else _half_situation)(s, item, spec, col)
+    order = evac and item.get("status") == "Order"
+    ground = (255, 70, 45) if here and order else (255, 120, 30)
+    spec.update(label="EVACUATION" if evac else "WILDFIRE", chip=(item["status"].upper(), col) if evac else spec.get("chip"))
+    spec["look"].update(head="scope", head_h=18, label_font="candidates/u8-win-crox1hb.bdf", bg=k.dim(ground, .10 if here else .05),
+                        pulse=False, scope={"here": here, "col": ground, "km": item.get("edge_km", item.get("km")),
+                                            "dir": item.get("dir") or ""})
+    return spec
+
+
+HALF = {"ribbon": _half_ribbon, "situation": _half_situation, "incident": _half_incident, "danger": _half_danger, "evac": _half_evac}
 
 
 def render_preview(theme, sample=None, at=4.0, settings=None, data=None, data_dir=None):

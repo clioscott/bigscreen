@@ -82,7 +82,10 @@ def simplify(ring, tol):
         if d[i] > tol:
             keep[a + 1 + i] = True
             stack += [(a, a + 1 + i), (a + 1 + i, b)]
-    return [[round(x, 4), round(y, 4)] for x, y in pts[keep]]
+    out = pts[keep]
+    if len(out) < 4 and ring[0] == ring[-1]:                 # an area smaller than the tolerance is still an area
+        out = pts
+    return [[round(x, 4), round(y, 4)] for x, y in out]
 
 
 def takeover(panel, ids, state_name, log=print, entry_extra=None):

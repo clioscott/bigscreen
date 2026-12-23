@@ -107,7 +107,7 @@ class Env:
             from display.modules.weather_alert_half import SOURCE, alert_id
             for a in self.s.alert_screen.alerts():
                 out.append({"level": a.get("type") or "statement", "hazard": alert_brief.hazard_of(a),
-                            "home": alert_brief.mentions(a, self.s.alert_screen.home),
+                            "home": alert_brief.covers_home(a, self.s.alert_screen.home),
                             "phase": alert_life.phase(SOURCE, alert_id(a))})
             return out
         return self._get("alerts", build, 5.0)

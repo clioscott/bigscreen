@@ -589,6 +589,8 @@ def until(ts, now=None):
         return "now"
     if s < 3600:
         return f"in {int(s // 60)} min"
+    if s > 48 * 3600:
+        return f"in {s / 86400:.0f} days"
     return f"in {s / 3600:.1f} h"
 
 
@@ -988,7 +990,10 @@ class HalfPanel:
         lf = font(lk["label_font"])
         ly = y + max(0, (hh - lf.h) // 2)
         lx = x + 3
-        if style == "slab":
+        if style == "scope":                                        # solid when it's here, dark when it's only nearby
+            fg = self._scope(c, x, y, w, hh, lk["scope"], now)
+            w -= self._scope_badge(c, x + w, y, hh, lk["scope"])
+        elif style == "slab":
             bg = lk["head_bg"] or col
             box(c, x, y, w, hh, dim(bg, pulse(now, 1.6, 0.75, 1.0)) if lk["pulse"] else bg)
         elif style == "line":
@@ -1014,8 +1019,8 @@ class HalfPanel:
         text(c, lf, lx, ly, fg, label)
         lx += tw(lf, label) + 3
         # page dots, the chip, SAMPLE
-        dot_on = lk.get("dot_on") or (fg if style in ("slab", "tab") else WHITE)
-        dot_off = lk.get("dot_off") or (dim(fg, 0.45) if style in ("slab", "tab") else dim(col, 0.6))
+        dot_on = lk.get("dot_on") or (fg if style in ("slab", "tab", "scope") else WHITE)
+        dot_off = lk.get("dot_off") or (dim(fg, 0.45) if style in ("slab", "tab", "scope") else dim(col, 0.6))
         if page[0] == "lead":
             n, k_ = 1, 0
         else:
@@ -1034,9 +1039,40 @@ class HalfPanel:
             if dx - cw - 2 > lx + (tw(f, "SAMPLE") + 8 if smp else 0):
                 box(c, dx - cw - 2, y + (hh - 9) // 2, cw, 9, cc)
                 text(c, f, dx - cw + 1, y + (hh - 9) // 2, BLACK, t)
+        if smp and lx + tw(f, "SAMPLE") + 8 > x + w:                # (a wide NEARBY badge: over the label instead)
+            lx = x + 2
         if smp:                                                     # in the header, never over the text
             box(c, lx + 1, y + (hh - 9) // 2, tw(f, "SAMPLE") + 6, 9, (90, 0, 110))
             text(c, f, lx + 4, y + (hh - 9) // 2, (255, 210, 255), "SAMPLE")
+
+    @staticmethod
+    def _scope(c, x, y, w, h, sc, now):
+        """The header's ground for an alert that is here (solid, moving stripes) or nearby (dark); its text colour."""
+        col = sc["col"]
+        if not sc["here"]:
+            box(c, x, y, w, h, dim(col, 0.10))
+            box(c, x, y + h - 1, w, 1, dim(col, 0.45))
+            return dim(mix(col, (130, 135, 145), 0.3), 0.8)
+        box(c, x, y, w, h, col)
+        xs, ys = np.arange(w), np.arange(h)[:, None]
+        c.BlitMask((xs + ys - int(now * 12) % 32) % 32 < 16, x, y, Color(*dim(col, 0.78)))
+        return BLACK
+
+    @staticmethod
+    def _scope_badge(c, right, y, h, sc):
+        """HERE with the house, or NEARBY with how far and which way; returns the room it takes."""
+        f = font("candidates/u8-win-crox1hb.bdf")
+        s = "HERE" if sc["here"] else " ".join(["NEARBY"] + ([f"{sc['km']} km {sc.get('dir') or ''}".strip()] if sc.get("km") else []))
+        bw = tw(f, s) + (25 if sc["here"] else 8)
+        bx = right - bw - 1
+        if sc["here"]:
+            box(c, bx, y + 1, bw, h - 2, WHITE)
+            icon(c, "house", bx + 3, y + (h - 14) // 2, WHITE)
+        else:
+            box(c, bx, y + 1, bw, h - 3, BLACK)
+            frame(c, bx, y + 1, bw, h - 3, (150, 150, 160))
+        text(c, f, bx + (22 if sc["here"] else 4), y + max(0, (h - f.h) // 2), BLACK if sc["here"] else (215, 215, 222), s)
+        return bw + 3
 
     def _summary(self, c, box_, spec):
         lk = spec["look"]

@@ -148,10 +148,10 @@ FAMILIES = {
 STRUCTURES = {"console": "Fact column", "headline": "Where-first headline", "ticket": "Ticket stub", "checklist": "Checklist",
               "infographic": "Big numbers", "sign": "Overhead sign", "wire": "Wire bulletin", "poster": "Colour block",
               "kanban": "Now / Expect / Do", "strip": "Grid header + number bar", "rail": "Level rail", "deck": "Instrument deck",
-              "dossier": "Case file"}
+              "dossier": "Case file", "ribbon": "Here & nearby"}
 BORDERS = {"chase": "Marching dashes", "pulse": "Slow pulse", "hazard": "Hazard tape", "double": "Double rule",
            "lights": "Chasing lights", "comet": "Comet", "corners": "Corner brackets", "glow": "Glow", "rails": "Chevron rails",
-           "bevel": "Bevel", "notch": "Notched tech frame", "textloop": "Text loop", "scanbars": "Scan bars"}
+           "bevel": "Bevel", "notch": "Notched tech frame", "textloop": "Text loop", "scanbars": "Scan bars", "none": "No border"}
 REVEALS = {"type": "Typewriter", "lines": "Line by line", "wipe": "Wipe", "scan": "Scan bar", "decode": "Decode",
            "sections": "Sections slide in", "blinds": "Blinds", "fade": "Fade in", "cascade": "Cascade",
            "sweep": "Highlight sweep"}
@@ -174,6 +174,8 @@ _T = [
     ("Level Rail", "rail", "gohu", "violet", "double", "lines", "WEATHER ALERT", False, True, {}),
     ("Instrument Deck", "deck", "envy", "midnight", "notch", "scan", "INSTRUMENTS", True, True, {}),
     ("Case File", "dossier", "typewriter", "sodium", "double", "type", "CASE FILE", False, False, {}),
+    # the whole wall says whether it matters: solid colour here, dark nearby (alert_ribbon.py)
+    ("Here & Nearby", "ribbon", "crox", "blackout", "none", "fade", "WEATHER ALERT", False, False, {}),
 ]
 THEMES = {}
 for i, (name, design, fam, pal, border, rev, header, upper, pulse, opts) in enumerate(_T):
@@ -183,7 +185,7 @@ for i, (name, design, fam, pal, border, rev, header, upper, pulse, opts) in enum
                    "description": f"{STRUCTURES[design]} · {FAMILIES[fam]['name']} · {PALETTES[pal]['name']} · "
                                   f"{BORDERS[border]} · {REVEALS[rev]}"}
 
-DEFAULT_THEME = "t01"
+DEFAULT_THEME = "t14"
 
 
 def resolve(theme_id):

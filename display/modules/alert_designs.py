@@ -1114,6 +1114,14 @@ class Dossier(Design):
             facts_col(c, ctx, x1 - 3 - self.MW, y, self.MW, h, m["kf"])
 
 
-STRUCT_IMPL = {"console": Console(), "headline": Headline(), "ticket": Ticket(), "checklist": Checklist(),
+# ============================================================================================ 14 here & nearby
+class Ribbon(Console):
+    """Drawn whole by alert_ribbon.Page; as a Design it only gives the data pages after it their margins."""
+
+    def inner(self, ctx):
+        return 4, 4, W - 4, H - 4
+
+
+STRUCT_IMPL = {"ribbon": Ribbon(), "console": Console(), "headline": Headline(), "ticket": Ticket(), "checklist": Checklist(),
                "infographic": Infographic(), "sign": Sign(), "wire": Wire(), "poster": Poster(), "kanban": Kanban(),
                "strip": Strip(), "rail": Rail(), "deck": Deck(), "dossier": Dossier()}

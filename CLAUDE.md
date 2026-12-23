@@ -410,6 +410,12 @@ tsunami (`tsunami.py`, NTWC + DFO gauges), wildfire (`wildfire.py`, BCWS/EMCR, S
 - Takeovers: `hub/bc/common.takeover` plays a panel once per new item id; set `BIGSCREEN_NO_PI=1` for dev runs.
 - DriveBC history: every event in the area, whatever the filters, is logged by `hub/bc/road_history.py` to
   `~/bigscreen-state/history/drivebc.json` (a year, not synced to the Pi); `/api/bc/roads/history`, the panel's History tab.
+- "Here & nearby" design (`display/modules/alert_ribbon.py`): the default for the ECCC alert (theme `t14`) and the
+  wildfire screen (theme `ribbon`). Solid colour = in effect at home, dark = only nearby. "Here" is home inside the
+  alert's own map area (`home`/`here`, set by the jobs; `alert_brief.covers_home` on the display), never the zone's
+  name. Its small maps come from `hub/weather/minimap.py` (`data/minimaps/`, bump `VERSION` after changes). The text is
+  always word for word: long ones get a narrower map, then parts. Nearby evacuation notices unchanged for 14 days
+  (`stale`) stay off the full wall.
 - Alert lifecycle (`display/modules/alert_life.py`, all six alert screens incl. the ECCC one): *new* → the full-wall
   entry jumps the queue (rotation priority token) and plays every page (`extra_pages`); *full* → full-wall in the
   rotation; after `modules.alert_lifecycle.full_showings` / `full_minutes` → *half*: the `<panel>_half` entries on

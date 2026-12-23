@@ -27,6 +27,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 
 import numpy as np
@@ -37,13 +38,16 @@ from display.modules import pixel_icons as px
 
 GLYPH_ICON = {"warn": "warning", "eye": "eye", "arrow": "arrow", "pin": "pin", "clock": "clock", "check": "check"}
 from display.modules import alert_brief
-from display.modules.alert_themes import (BORDERS, FAMILIES, HAZARD_PALETTE, PALETTES, REVEALS, SEVERITY, STRUCTURES,
+from display.modules.alert_themes import (BORDERS, DEFAULT_THEME, FAMILIES, HAZARD_PALETTE, PALETTES, REVEALS, SEVERITY, STRUCTURES,
                                           THEMES, resolve)
 
 W, H = 448, 192
 FORECAST_BG = (200, 80, 0)       # the FORECAST chip, as on the radar maps (weather_maps.MapPanel.forecast_bg)
 SCRAMBLE = "#%&@$*+=?ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"
 PUNCT = ",.;:!?)%"
+# what the screens draw from an alert: a change to any of these lays it out again
+PLAN_FIELDS = ("name", "type", "text", "expires", "regions", "colour", "impact", "confidence", "published", "valid",
+               "event_end", "home", "home_km", "home_dir", "mini")
 
 SAMPLE = {
     "type": "warning", "name": "rainfall warning", "code": "TEST", "test": True, "status": "issued",
@@ -554,7 +558,7 @@ class AlertScreen:
                 out = []
             else:
                 out = [a for a in data.get("alerts") or [] if not a.get("expires") or a["expires"] > now]
-                out.sort(key=lambda a: not alert_brief.mentions(a, self.home))     # stable: the wall's own city first
+                out.sort(key=lambda a: not alert_brief.covers_home(a, self.home))     # stable: the wall's own city first
             self._alerts_cache = (key, out)
         phase = (entry or {}).get("phase")
         if phase in ("full", "new"):                     # the full-wall entry: alerts not yet down to half-width
@@ -588,7 +592,7 @@ class AlertScreen:
             pool = [t for t, v in sorted((st.get("theme_status") or {}).items()) if v == "approved" and t in THEMES]
             if pool:
                 return pool[_SHOWINGS[0] % len(pool)]
-        return st.get("theme") or "t01"
+        return st.get("theme") or DEFAULT_THEME
 
     def theme(self):
         st = self.settings
@@ -626,7 +630,7 @@ class AlertScreen:
     # -- plan ------------------------------------------------------------------
     def _plan_for(self, alerts, th, fam):
         st = self.settings
-        key = hashlib.sha1(json.dumps([[a.get("name"), a.get("text"), a.get("expires"), a.get("regions")] for a in alerts]
+        key = hashlib.sha1(json.dumps([[a.get(f) for f in PLAN_FIELDS] for a in alerts]
                                       + [th, st], sort_keys=True, default=str).encode()).hexdigest()
         if key == self._plan_key:
             return self._plan
@@ -645,7 +649,7 @@ class AlertScreen:
             ctx.th, ctx.b, ctx.sev, ctx.upper, ctx.fam = th, b, sev, th["upper"], fam
             ctx.sev2, ctx.level = sev2, SEVERITY.get(b["kind"], SEVERITY["statement"])
             ctx.home_name = self.home
-            ctx.home = alert_brief.mentions(a, self.home)
+            ctx.home = alert_brief.covers_home(a, self.home)
             codes = [code for _, code in alert_brief.region_labels(a.get("regions") or [], self.home)]
             ctx.header = " · ".join(codes) if codes else th["header"]          # e.g. "RICHMOND · VAN · SURREY"
             ctx.pal = {k: (sev if v == "sev" else v) for k, v in pal.items() if k not in ("name", "tint")}
@@ -734,14 +738,23 @@ class AlertScreen:
             hold = self._hold_cap or max(min_hold, 2.0 + words / wps)
             segs.append({"alert": ai, "ctx": ctx, "lines": lines, "paras": use, "fonts": fonts, "start": t,
                          "reveal": reveal_t, "hold": hold})
+            ribbon = th["structure"] == "ribbon"
+            if ribbon:                                      # one screen with the exact text, map and times
+                page = self._ribbon_page(ctx, a, time.time())
+                n = sum(len(p.split()) for p in page.d["text"]) + 8
+                hold = self._hold_cap or max(min_hold, 2.0 + n / wps, page.seconds)
+                segs[-1].update(kind="ribbon", source=a, reveal=0.0, hold=hold)
+                reveal_t = 0.0
             t += reveal_t + hold
+            if ribbon and not ctx.home:
+                continue                                    # nearby: that one screen says it all
             # the pages after the message: chosen for this alert's source, weather and data (alert_story.page_plan)
             from display.modules import alert_story
             isec = max(6.0, float(st.get("info_sec") or 12))
             msec = max(4.0, float(st.get("map_sec") or 9))
             psec = max(5.0, float(st.get("page_sec") or 9))
             amap = a.get("map") or (self._sample_map() if b["test"] else None)
-            has_map = bool(amap) and st.get("show_map", True) is not False
+            has_map = bool(amap) and st.get("show_map", True) is not False and not ribbon
             pages = [pid for pid in alert_brief.HAZARD_PAGES.get(b["hazard"], [])
                      if st.get("show_pages", True) is not False
                      and _page_pack(self._data_dir(), pid, check_only=True) and _page_has_data(self._data_dir(), pid)]
@@ -767,6 +780,52 @@ class AlertScreen:
         self._plan_key, self._plan = key, {"segs": segs, "total": t}
         self._static = None
         return self._plan
+
+    # -- the Here & nearby design ----------------------------------------------
+    def _ribbon_page(self, ctx, a, now):
+        """alert_ribbon.Page for an alert: what ECCC sent, laid out for home or for nearby."""
+        from display.modules import alert_ribbon as rb
+        b, here, kind = ctx.b, ctx.home, (a.get("type") or "statement").lower()
+        data = (self.loader.get_data("alerts") if self.loader else None) or {}
+        name = (a.get("name") or "weather alert").strip()
+        col = rb.LEVEL_COLOUR.get((a.get("colour") or "").lower())
+        km, way, mini = a.get("home_km"), a.get("home_dir"), a.get("mini")
+        if a.get("test"):
+            smp = self._tour_sample or self.settings.get("sample") or "rain"
+            cov = (data.get("sample_coverage") or {}).get(smp) or {}
+            km, way, mini = cov.get("home_km"), cov.get("home_dir"), (data.get("sample_minis") or {}).get(smp)
+        names = [n for n, _ in alert_brief.region_labels(a.get("regions") or [], self.home)]
+        place = names[0].split(" including ")[0] if names else ctx.area
+        issued = a.get("published")
+        start, end = a.get("valid") or issued, a.get("event_end")
+        icons = []
+        if a.get("impact") and a.get("confidence"):
+            icons = [{"icon": "impact", "level": rb.IMPACT.get(a["impact"].lower(), 1), "value": a["impact"], "label": "Impact",
+                      "col": col or ctx.level},
+                     {"icon": "target", "level": rb.CONFIDENCE.get(a["confidence"].lower(), 2), "value": a["confidence"],
+                      "label": "Confidence"}]
+        else:                                                # statements and most advisories carry neither
+            icons = [{"icon": px.hazard("general"), "value": kind.capitalize(), "label": "Type", "col": col or ctx.level}]
+            when, what = (start, "Starts") if start and start > now else (end, "Ends") if end else (start, "Since")
+            if when:
+                icons.append({"icon": "clock", "ts": when, "value": rb.clock(when, now), "label": what})
+        if issued:
+            icons.append({"icon": "clock", "ts": issued, "value": rb.clock(issued, now), "label": "Issued"})
+        return rb.Page({
+            "here": here, "hazard": b["hazard"], "icon": px.hazard(b["hazard"]), "colour": ctx.sev, "title": name.upper(),
+            "place": place + (f" +{len(names) - 1}" if len(names) > 1 else ""),
+            "kind": re.sub(r"\s+(warning|watch|advisory|statement)$", "", name, flags=re.I).capitalize(),
+            "level": (f"{a['colour'].upper()} {kind.upper()}" if col else kind.upper(), col or ctx.level),
+            "km": max(1, round(km)) if km else None, "dir": way or "", "start": start, "end": end,
+            "amount": b["amount"] or "", "icons": icons[:3], "text": rb.body(a.get("text")),
+            "map": rb.load_map(self._data_dir(), mini), "has_map": bool(mini), "home_ll": data.get("home_ll")}, now)
+
+    def _draw_ribbon(self, c, seg, ctx, local, now):
+        key = (self._plan_key, seg["alert"])
+        hit = getattr(self, "_ribbon", None)
+        if hit is None or hit[0] != key or hit[1].old(now):
+            hit = self._ribbon = (key, self._ribbon_page(ctx, seg["source"], now))
+        hit[1].draw(c, local)
 
     # -- drawing ---------------------------------------------------------------
     def draw(self, c, zone, entry, transition, now=None):
@@ -1048,6 +1107,13 @@ class AlertScreen:
             draw_border(c, th["border"], ctx.sev, t)
             if self.settings.get("review_label") and not self._tour:
                 self._label(c, f" {self.settings['review_label']} ")
+            if t >= plan["total"]:
+                self._t0 = now
+                self._static = None
+                return "done"
+            return None
+        if seg.get("kind") == "ribbon":
+            self._draw_ribbon(c, seg, ctx, local, now)
             if t >= plan["total"]:
                 self._t0 = now
                 self._static = None

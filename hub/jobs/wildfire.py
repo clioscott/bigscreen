@@ -19,6 +19,7 @@ import time
 from common import places
 from hub.bc import common
 from hub.jobs import _harness
+from hub.weather import minimap
 
 BASE = "https://services6.arcgis.com/ubm4tcTYICKBpist/arcgis/rest/services"
 REGIONS = {
@@ -31,8 +32,9 @@ REGIONS = {
     "okanagan": {"label": "Okanagan", "box": [-120.00, 49.00, -118.70, 50.80]},
 }
 DEFAULTS = {"enabled": True, "regions": list(REGIONS), "fires_of_note": True, "evacuations": True,
-            "near_km": 100, "near_min_ha": 10, "close_km": 25, "theme": "situation", "dwell_sec": 25,
+            "near_km": 100, "near_min_ha": 10, "close_km": 25, "theme": "ribbon", "dwell_sec": 25,
             "refresh_interval_sec": 600, "takeover": True}
+STALE_DAYS = 14          # a nearby evacuation notice nobody has touched for this long stays off the full wall
 STATUS = {"Out of Control": "ooc", "Being Held": "held", "Under Control": "uc", "Out": "out"}
 
 
@@ -55,6 +57,55 @@ def _rings(geom, tol):
 
 def _in_regions(lat, lon, regions):
     return any(common.in_box(lat, lon, REGIONS[r]["box"]) for r in regions if r in REGIONS)
+
+
+def _covers(feature, home):
+    """Is home inside this area? On its full outline, before it's simplified for the wall."""
+    return bool(minimap.covers(minimap.geometry((feature.get("geometry") or {}).get("rings")), home))
+
+
+def _carto(cfg):
+    return ((((cfg.get("modules") or {}).get("weather_maps") or {}).get("areas") or {}).get("metro") or {}).get("carto")
+
+
+def place(cfg, items, evacs, perims, home, now, errors):
+    """For every item: whether home is inside it, how far and which way, a map of it with home, and whether it's an
+    old notice. A fire counts as here when home is inside its mapped perimeter or an evacuation area linked to it."""
+    from hub import geo_cover
+    rings = {}
+    for p in perims:
+        rings.setdefault(p["number"], []).extend(p["rings"])
+    for i in items:
+        try:
+            if i["kind"] == "evac":
+                area = minimap.geometry(i["rings"]) or minimap.disc(i["lon"], i["lat"], 10)
+            else:
+                area = minimap.geometry(rings.get(i["number"])) or minimap.disc(i["lon"], i["lat"], i.get("ha"))
+            i["here"] = (bool(i.get("home")) if i["kind"] == "evac" else
+                         any(p["home"] for p in perims if p["number"] == i["number"])
+                         or any(e["home"] for e in evacs if e["id"] in i.get("evacs", [])))
+            km = geo_cover.home_km(area, *home)
+            i["edge_km"] = 0 if i["here"] else max(1, round(km)) if km is not None else i.get("km")
+            i["dir"] = "" if i["here"] else minimap.direction(area, home)
+            i["mini"] = minimap.render("fire", area, home, _carto(cfg), clip_to_land=False)
+        except Exception as e:
+            errors.append(f"small map {i.get('id')}: {e}")
+        i["stale"] = bool(i["kind"] == "evac" and not i.get("here") and i.get("updated")
+                          and now - i["updated"] > STALE_DAYS * 86400)
+
+
+def samples(cfg, home, errors):
+    """The same small maps for the control panel's sample items."""
+    from display.modules.bc_fire import SAMPLES
+    out = {}
+    for key, smp in SAMPLES.items():
+        i = smp["item"]
+        try:
+            area = minimap.geometry(i.get("rings")) if i.get("rings") else minimap.disc(i["lon"], i["lat"], i.get("ha"))
+            out[key] = minimap.render("fire", area, home, _carto(cfg), clip_to_land=False)
+        except Exception as e:
+            errors.append(f"sample map {key}: {e}")
+    return out
 
 
 def run(cfg):
@@ -90,7 +141,8 @@ def run(cfg):
             a = f["attributes"]
             rings = _rings(f.get("geometry"), 0.003)
             if rings:
-                perims.append({"number": a.get("FIRE_NUMBER"), "ha": a.get("FIRE_SIZE_HECTARES"), "rings": rings})
+                perims.append({"number": a.get("FIRE_NUMBER"), "ha": a.get("FIRE_SIZE_HECTARES"), "rings": rings,
+                               "home": _covers(f, home)})
     except Exception as e:
         errors.append(f"perimeters: {e}")
     evacs = []
@@ -112,7 +164,8 @@ def run(cfg):
                           "event": a.get("EVENT_NAME") or "", "name": a.get("ORDER_ALERT_NAME") or "",
                           "agency": a.get("ISSUING_AGENCY") or "", "homes": a.get("MULTI_SOURCED_HOMES") or 0,
                           "people": a.get("MULTI_SOURCED_POPULATION") or 0, "updated": (a.get("DATE_MODIFIED") or 0) / 1000.0,
-                          "lat": la, "lon": lo, "rings": rings, "km": round(common.km(home[1], home[0], la, lo))})
+                          "lat": la, "lon": lo, "rings": rings, "km": round(common.km(home[1], home[0], la, lo)),
+                          "home": _covers(f, home)})
     except Exception as e:
         errors.append(f"evacuations: {e}")
     danger = []
@@ -176,18 +229,21 @@ def run(cfg):
         except Exception as ex:
             errors.append(f"evac map {e['id']}: {ex}")
     maps.prune("evac_", keep)
+    place(cfg, items, evacs, perims, home, now, errors)
+    sample_minis = samples(cfg, home, errors)
     counts = {s: sum(f["status"] == s for f in fires) for s in ("ooc", "held", "uc")}
-    common.write("wildfire", {"items": items, "fires": fires, "perimeters": perims, "evacs": evacs, "danger": top_danger, "danger_home": danger_home,
+    minimap.prune("fire", [i.get("mini") for i in items] + list(sample_minis.values()))
+    common.write("wildfire", {"items": items, "sample_minis": sample_minis, "fires": fires, "perimeters": perims, "evacs": evacs, "danger": top_danger, "danger_home": danger_home,
                               "danger_all": sorted(set(danger)), "bans": bans[:8], "counts": counts, "home": list(home),
                               "regions": [REGIONS[r]["label"] for r in regions], "errors": errors})
     for i in items:
         print(f"{i['kind']}: {i.get('name')} — {i.get('status_text') or i.get('status')} {i.get('ha', '')}", flush=True)
     if st.get("takeover"):
-        hot = [i["id"] for i in items if i["kind"] == "evac" and i["status"] == "Order"]
+        hot = [i["id"] for i in items if i["kind"] == "evac" and i["status"] == "Order" and not i.get("stale")]
         if hot:
             common.takeover("fire_alert", hot, "wildfire_takeover", log=lambda m: print(m, flush=True))
     return {"ok": True, "message": f"{len(items)} on the wall · {len(fires)} active fires in the regions"
-            + (f" · danger {top_danger}" if top_danger else ""), "errors": errors, "files": ["wildfire.json"]}
+            + (f" · danger {top_danger}" if top_danger else ""), "errors": errors, "files": ["wildfire.json", "minimaps/"]}
 
 
 if __name__ == "__main__":

@@ -80,6 +80,7 @@ def _push_once():
                "--include=alertmaps/", "--include=alertmaps/*.bin", "--include=alertmaps/*.mask", "--include=alertmaps/*.zones",
                "--include=quake/", "--include=quake/*.bin", "--include=alertpages/", "--include=alertpages/*.bin",
                "--include=bcmaps/", "--include=bcmaps/*.bin", "--include=drivebc/", "--include=drivebc/*.bin",
+               "--include=minimaps/", "--include=minimaps/*.bin", "--include=minimaps/*.mask",   # alert maps (hub/weather/minimap.py)
                "--include=shields/", "--include=shields/*.png",          # real highway signs (hub/shield_signs.py)
                "--include=tzmap/", "--include=tzmap/*.bin",              # time zone map rasters (hub/jobs/timezones.py)
                "--include=issmap/", "--include=issmap/*.bin", "--include=issmap/*.trk",   # ISS map: aurora, lights, orbit tracks
@@ -105,6 +106,15 @@ def _push_once():
             q = subprocess.run(["rsync", "-a", "--delete", "--timeout=30", "--include=ov_*", "--exclude=*",
                                 "--rsync-path", f"mkdir -p {remote_dir}/issmap && rsync",
                                 "-e", SSH, f"{issmap}/", f"{target}:{remote_dir}/issmap/"],
+                               capture_output=True, text=True, timeout=120)
+            ok = ok and q.returncode == 0
+            err = (err + " " + q.stderr.strip()[-300:]).strip()
+        minimaps = paths.DATA_DIR / "minimaps"
+        if minimaps.is_dir():
+            # named by content too: sent above with the JSON that uses them, then the unused ones are deleted
+            q = subprocess.run(["rsync", "-a", "--delete", "--timeout=30", "--include=*.bin", "--include=*.mask",
+                                "--exclude=*", "--rsync-path", f"mkdir -p {remote_dir}/minimaps && rsync",
+                                "-e", SSH, f"{minimaps}/", f"{target}:{remote_dir}/minimaps/"],
                                capture_output=True, text=True, timeout=120)
             ok = ok and q.returncode == 0
             err = (err + " " + q.stderr.strip()[-300:]).strip()

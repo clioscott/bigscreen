@@ -92,13 +92,29 @@ def run(cfg):
     alerts = fetch(bbox, types, acfg.get("language", "en"))
     home = (acfg.get("home_city") or "Richmond").strip()
     from display.modules.alert_brief import HAZARD_INFO, hazard_of, mentions, on_wall
+    from hub import geo_cover
+    from hub.weather import alertmap, minimap
+    home_ll = alertmap.home_point(home, acfg.get("home_lonlat"))
+    # "here" is the alert's own map area covering home, not the zone's name: a shoreline zone can cover the wall's
+    # city without naming it. The names decide only when the area or home's position is unknown.
+    areas_ = {}
+    for a in alerts:
+        try:
+            areas_[id(a)] = geo_cover.alert_area(a)
+            inside = minimap.covers(areas_[id(a)], home_ll)
+        except Exception as e:
+            print(f"area of {a['name']}: {e}", flush=True)
+            inside = None
+        # (zones ECCC sent without a shape aren't in the area, so their names still count)
+        unplaced = len(a.get("geometries") or []) < len(a.get("regions") or [])
+        a["home"] = bool(inside) or ((inside is None or unplaced) and mentions(a, home))
     # the default area's bbox reaches across the Strait: drop alerts that cover none of the wall's regions (e.g.
     # Duncan). The region names are the Lower Mainland's in English, so a custom area or French names skip this.
     if (not acfg.get("bbox") and acfg.get("area_id") in (None, "", "metro", "core_metro")
             and (acfg.get("language") or "en") == "en"):
-        for a in [a for a in alerts if not on_wall(a["regions"]) and not mentions(a, home)]:
+        for a in [a for a in alerts if not on_wall(a["regions"]) and not a["home"]]:
             print(f"skipped (off the wall's regions): {a['name']} — {', '.join(a['regions'])[:120]}", flush=True)
-        alerts = [a for a in alerts if on_wall(a["regions"]) or mentions(a, home)]
+        alerts = [a for a in alerts if on_wall(a["regions"]) or a["home"]]
     allowed = set(acfg.get("hazards") or [h for h, _, _ in HAZARD_INFO])
     for a in alerts:
         a["hazard"] = hazard_of(a)
@@ -110,12 +126,11 @@ def run(cfg):
     alerts = [a for a in alerts if a["hazard"] in allowed]
     for a in skipped:
         print(f"skipped ({a['hazard']} off): {a['name']}", flush=True)
-    for a in alerts:
-        a["home"] = mentions(a, home)
     alerts.sort(key=lambda a: not a["home"])                  # the wall's own city first (stable: severity order kept)
     # maps: each alert's zones over Core Metro / Lower Mainland, plus one for the built-in test alert
-    from hub.weather import alertmap
-    metas = []
+    metas, minis = [], []
+    carto_cfg = next((v.get("carto") for k, v in (cfg["modules"].get("weather_maps", {}).get("areas") or {}).items()
+                      if k == "metro"), None)
     for a in alerts:
         try:
             meta = alertmap.render(a, cfg, home, acfg.get("home_lonlat"))
@@ -123,25 +138,32 @@ def run(cfg):
             print(f"map for {a['name']}: {e}", flush=True)
             meta = None
         try:                                                   # which tile-grid units it covers, every level
-            from hub import geo_cover
-            area_ = geo_cover.alert_area(a)
+            area_ = areas_.get(id(a))
             a["coverage"] = geo_cover.coverage(area_)
-            hl = acfg.get("home_lonlat") or (-123.0918, 49.1442)
-            a["home_km"] = geo_cover.home_km(area_, hl[0], hl[1])
+            if home_ll:
+                a["home_km"] = geo_cover.home_km(area_, *home_ll)
+                a["home_dir"] = "" if a["home"] else minimap.direction(area_, home_ll)
         except Exception as e:
             print(f"coverage for {a['name']}: {e}", flush=True)
+        try:                                                   # the area and home framed for the Here & nearby design
+            a["mini"] = minimap.render("wx", areas_.get(id(a)), home_ll, carto_cfg)
+            minis.append(a["mini"])
+        except Exception as e:
+            print(f"small map for {a['name']}: {e}", flush=True)
         a.pop("geometries", None)
         if meta:
             a["map"] = meta
             metas.append(meta)
-    sample_maps = {}
+    sample_maps, sample_minis = {}, {}
     if acfg.get("show_map", True) is not False:
         from display.modules.alert_samples import SAMPLES
         for kind, smp in SAMPLES.items():
             try:
                 from shapely.geometry import mapping
-                from hub import geo_cover
                 za = geo_cover.zones_area(smp.get("regions"))
+                if za is not None:
+                    sample_minis[kind] = minimap.render("wx", za, home_ll, carto_cfg)
+                    minis.append(sample_minis[kind])
                 m = (alertmap.render({"geometries": [mapping(za)], "home": mentions(smp, home)}, cfg, home,
                                      acfg.get("home_lonlat")) if za is not None else
                      alertmap.render_sample(cfg, smp["map_cities"], home, home_hit=mentions(smp, home),
@@ -154,24 +176,26 @@ def run(cfg):
     sample_map = sample_maps.get("rain")
     sample_coverage, home_units = {}, {}
     try:
-        from hub import geo_cover
         from display.modules.alert_samples import SAMPLES
         for kind, smp in SAMPLES.items():
             za = geo_cover.zones_area(smp.get("regions"))
             hl = acfg.get("home_lonlat") or (-123.0918, 49.1442)
-            sample_coverage[kind] = dict(geo_cover.coverage(za), home_km=geo_cover.home_km(za, hl[0], hl[1]))
+            sample_coverage[kind] = dict(geo_cover.coverage(za), home_km=geo_cover.home_km(za, hl[0], hl[1]),
+                                         home_dir=minimap.direction(za, hl))
         hl = acfg.get("home_lonlat") or (-123.0918, 49.1442)
         home_units = geo_cover.home_units(hl[0], hl[1])
     except Exception as e:
         print(f"sample coverage: {e}", flush=True)
     alertmap.prune(metas)
+    minimap.prune("wx", minis)
     atomic_write_json(paths.DATA_DIR / "alerts.json", {
         "updated_utc": time.time(), "area": label, "bbox": bbox, "alerts": alerts, "sample_map": sample_map,
-        "sample_maps": sample_maps, "sample_coverage": sample_coverage, "home_units": home_units})
+        "sample_maps": sample_maps, "sample_minis": sample_minis, "sample_coverage": sample_coverage, "home_units": home_units,
+        "home_ll": list(home_ll) if home_ll else None})
     for a in alerts:
         print(f"{'HOME' if a['home'] else 'nearby'} {a['type'].upper()}: {a['name']} — {', '.join(a['regions'])[:120]}", flush=True)
     return {"ok": True, "message": f"{len(alerts)} alert(s) in effect" if alerts else "no alerts in effect",
-            "alerts": [f"{a['name']} ({a['type']})" for a in alerts], "files": ["alerts.json", "alertmaps/"]}
+            "alerts": [f"{a['name']} ({a['type']})" for a in alerts], "files": ["alerts.json", "alertmaps/", "minimaps/"]}
 
 
 if __name__ == "__main__":
