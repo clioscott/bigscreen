@@ -1270,6 +1270,13 @@ def display_headlines_jump(payload: dict = Body(default={})):
     return _display_call("/headlines/jump", payload)
 
 
+@app.post("/api/display/webcams/jump")
+def display_webcams_jump(payload: dict = Body(...)):
+    """{"cam": id, "side"?}: show this webcam now; the Webcams list carries on after it (one that isn't on in the list
+    plays once, then the rotation resumes)."""
+    return _display_call("/webcams/jump", payload)
+
+
 # --- webcams (live video; hub/webcams.py decodes, the Pi only blits) ------------
 def _webcam_zones():
     """Pixel size of each place a webcam can play (display/main.py Screen: ticker 44 px + 1, bottom strip 17).

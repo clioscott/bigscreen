@@ -16,6 +16,9 @@ turn plays ``per_turn`` webcams that are on, each for its own seconds, then ends
 webcam that's on and up, once. ``from_top`` (on): each turn starts at the top of the list; off: it carries on from
 where the last turn stopped.
 
+A jump (Screen.webcam_jump, the Webcams page's button) starts a turn at one webcam (``_start_cam``), whatever its
+state, and carries on down the list; its seconds count from when its video plays.
+
 No "loading" between webcams: the hub starts the next one's feed PREROLL_SEC before it's due (the list's next webcam,
 or the rotation's next screen through warm) and the Pi opens its stream STREAM_AHEAD_SEC before, so its frames are
 already arriving when it comes up; if they aren't yet,
@@ -84,6 +87,7 @@ GIVE_UP_SEC = 25.0           # no picture this long after the play started: skip
 FIRST_FILL_SEC = PLAY_BUFFER_SEC + 13.0   # a webcam played by hand (not prerolled) whose first buffer hasn't filled
                              # this long after its stream opened: skip it. A source that only comes in real time (RTSP,
                              # MJPEG) takes the whole PLAY_BUFFER_SEC; YouTube fills at once (the hub starts 25 s back)
+LOAD_SEC = 15.0              # added to the time of a webcam played alone by a jump: about what a cold feed takes to load
 PREROLL_SEC = 30.0           # the hub starts the next webcam's feed this long before it's due (~5-10 s from cold)
 STREAM_AHEAD_SEC = 16.0      # … and the Pi opens its own stream this long before: the hub's backlog fills its buffer at
                              # once, so it's full when it's due (a real-time source: by the time HOLD_MAX_SEC runs out)
@@ -106,6 +110,8 @@ GRID_ROWS = 2                # the camera grid's rows by default; its columns fi
 GRID_MAX_ROWS, GRID_MAX_COLS = 4, 10
 GRID_VIEW_MS = 1000          # an intersection's tile shows each of its views this long, round and round
 GRID_ASPECT = 1.1           # auto columns keep each tile about this much wider than tall (6 across full width)
+_jumped: dict = {}           # zone -> (play, webcam): where a jumped turn is, so a config reload (a new panel) carries on
+                             # there; webcam None: that play's jump is over (another pass starts as usual)
 _list_pos = {"i": -1}        # where the Webcams list is (survives config reloads, which rebuild the panel)
 CLOCK = {"tick": None}       # when the frame being drawn is due (display/main.py's fixed grid): video goes by this, so
                              # each frame shows for the same number of draws whatever the drawing costs. "video_at":
@@ -608,6 +614,7 @@ class WebcamPanel:
         self.cams = webcam_globals.cams_of(s)             # each with the settings made for every webcam laid over it
         self.hub = s.get("hub_url") or DEFAULT_HUB
         self.playlist = playlist_of(s)
+        self._settings = s
         if s.get("per_turn") == "all":
             self.per_turn = None                              # the whole list
         else:
@@ -896,12 +903,23 @@ class WebcamPanel:
             r = self._draw_cam(c, zone, {**entry, "cam": t["cam"]}, False, black_skips=True)
             return r if r == "skip" else None
         if transition or t is None or t["play"] != entry.get("_play") or t.get("ended"):
+            start = entry.get("_start_cam") if t is None or t["play"] != entry.get("_play") else None
+            if start and _jumped.get(where, (None,))[0] == entry.get("_play"):
+                start = _jumped[where][1]
             t = self._turns[where] = {"play": entry.get("_play"), "cam": None, "t0": now, "shown": 0, "failed": 0,
                                       "next": None, "shape": shape}
             if self.from_top and not self._other_turns(t):    # a new turn starts at the top (unless the other half
                 _list_pos["i"] = -1                           # of the wall is part-way through the list)
             up = sum(1 for cid, _ in self.playlist if not self._passed(cid, shape, now))
             t["limit"] = max(1, up) if self.per_turn is None else self.per_turn
+            if start in self.cams and fits(self.cams[start], shape) and any(k == start for k, _ in self.playlist):
+                if self.per_turn is None:                     # the whole list: from here to its end
+                    t["limit"] = len(self.rest_of_list(start, shape, now))
+                    t["to_end"] = True                        # never round to the top, even when some won't come up
+                self._switch(t, start, now)
+                t["loading"] = t["jumped"] = True
+            elif entry.get("_start_cam"):
+                _jumped[where] = (entry.get("_play"), None)
         n = len(self.playlist)
         if t["cam"] is None:                                  # the turn's first webcam (prerolled by warm)
             if all(self._passed(cid, shape, now) for cid, _ in self.playlist):
@@ -910,6 +928,11 @@ class WebcamPanel:
             first = self._list_first(self._taken(t), shape)[:self.preroll_streams(zone)]   # the first one buffered (warm
             ready = [k for k in first if (st := self._open(k, shape, zone)) is not None and st.ready()]  # opened them)
             self._switch(t, ready[0] if ready else self._next_up(_list_pos["i"], self._taken(t), shape), now)
+        if t.get("loading"):                                  # jumped to, so not prerolled: its seconds start once it
+            st = self._open(t["cam"], shape, zone)            # plays (_draw_cam gives up on one that never does)
+            if self._mapped(t["cam"]) or (st is not None and st.frame is not None and not st.buffering()):
+                t["loading"] = False
+            t["t0"] = now
         due = t["t0"] + self._sec(t["cam"])
         last = t["shown"] + 1 >= min(t.get("limit") or 1, n_fit)   # nothing after this one in this turn (never
                                                                     # more than the webcams that fit this shape)
@@ -918,6 +941,9 @@ class WebcamPanel:
             return "done"                                     # the rotation holds this one: see above)
         if not last and now >= due - PREROLL_SEC:
             nxt = self._lookahead(t, shape, zone, now, due)
+            if nxt is None and now >= due and t.get("to_end"):
+                t["ended"] = True                             # nothing left below it
+                return "done"
             if nxt is None and now >= due:                    # nothing else is up: this one carries on (a slot all
                 t["shown"] += 1                               # the same, so the turn still ends)
                 t["t0"], t["wait0"] = now, None
@@ -940,6 +966,8 @@ class WebcamPanel:
                                                                        else "too slow to buffer")
                         self._mark_bad(nxt, why)
                         t["next"], t["wait0"] = None, now
+        if t.get("jumped"):
+            _jumped[where] = (t["play"], t["cam"])
         new, t["new"] = t.get("new", False), False
         r = self._draw_cam(c, zone, {**entry, "cam": t["cam"]}, new, black_skips=True)
         if r == "skip":                                       # this one won't come up: on to the next, uncounted
@@ -947,8 +975,28 @@ class WebcamPanel:
             if t["failed"] >= n:
                 self._turns.pop(where, None)
                 return "skip"
+            t["loading"] = False
+            if t.get("to_end"):                               # jumped to: the next one below it, or the turn is over
+                ahead = self._ahead(t, now, now)
+                if not ahead:
+                    self._turns.pop(where, None)
+                    return "skip"
+                self._switch(t, ahead[0][0], now)
+                return None
             self._switch(t, self._next_up(_list_pos["i"], self._taken(t), shape), now)
         return None
+
+    def rest_of_list(self, cid, shape, now=None):
+        """The webcams a turn started at ``cid`` plays down to the end of the list: it, then the ones that are up."""
+        ids = [k for k, _ in self.playlist]
+        i = ids.index(cid)
+        return [cid] + [k for k in ids[i + 1:] if not self._passed(k, shape, now)]
+
+    def sec_alone(self, cid):
+        """How long the list gives this webcam, also when it's switched off there."""
+        raw = self._settings.get("playlist")
+        items = [{**it, "on": True} for it in raw if isinstance(it, dict)] if isinstance(raw, list) else raw
+        return next((sec for k, sec in playlist_of({**self._settings, "playlist": items}) if k == cid), WEBCAM_SEC)
 
     def _ahead(self, t, now, due):
         """The next LOOKAHEAD webcams of the list after the one on screen, with when each comes up: [(cam, start)]. The
@@ -956,8 +1004,12 @@ class WebcamPanel:
         n = len(self.playlist)
         skip = self._taken(t) | {t["cam"]}
         out, start = [], due
-        for step in range(1, n + 1):
-            cid = self.playlist[(_list_pos["i"] + step) % n][0]
+        pos, steps = _list_pos["i"], n
+        if t.get("to_end"):                                   # a jumped turn: from its own place to the end
+            pos = next((i for i, (k, _) in enumerate(self.playlist) if k == t["cam"]), pos)
+            steps = n - 1 - pos
+        for step in range(1, steps + 1):
+            cid = self.playlist[(pos + step) % n][0]
             if cid in skip or self._passed(cid, t.get("shape"), now) or any(cid == c for c, _ in out):
                 continue
             out.append((cid, start))
