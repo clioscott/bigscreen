@@ -203,7 +203,7 @@ class WeatherAlerts:
             ty += 4
             small = k.font(lk["ladder"]["small"])
             rows = [("WHERE", where, pal["text"]),
-                    ("UNTIL", " · ".join(s for s in (b.get("until"), k.until(a.get("event_end") or a.get("expires"), now)) if s), pal["text"]),
+                    ("UNTIL", " · ".join(s for s in (b.get("ends") or b.get("until"), k.until(a.get("event_end") or a.get("expires"), now)) if s), pal["text"]),
                     ("EXPECT", b.get("amount") or "", pal["amount"]),
                     ("ISSUED", k.ago(a.get("published"), now), pal["dim"])]
             rows = [(lb, v.upper() if lk["upper"] else v, col) for lb, v, col in rows if v]

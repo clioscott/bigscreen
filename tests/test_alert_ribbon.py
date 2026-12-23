@@ -114,3 +114,20 @@ def test_the_loop_is_cached():
 def test_a_tiny_area_keeps_its_outline():
     ring = [[-121.4, 49.55], [-121.399, 49.55], [-121.399, 49.551], [-121.4, 49.551], [-121.4, 49.55]]
     assert len(simplify(ring, 0.002)) == 5
+
+
+def test_half_width_header_says_here_or_nearby():
+    from display.modules import bc_kit as k
+    from display.modules.weather_alert_half import WeatherAlerts
+    seen = {}
+    for home in (True, False):
+        a = _alert(home=home, home_km=20, home_dir="N", id="a1")
+        scr = WeatherAlerts(weather_alert.AlertScreen({"theme": "t14"}, k.StaticLoader({"alerts": {"alerts": [a]}}, None)), None)
+        spec = scr.half_spec(a, "t14")
+        assert spec["look"]["scope"]["here"] is home
+        spec["look"] = {**k.HALF_LOOK, **spec["look"]}
+        hp, c = k.HalfPanel(scr), Canvas(448, 192)
+        hp.pages = [("summary", a, spec, None)]
+        hp._header(c, (224, 0, 224, 192), spec, hp.pages[0], time.time())
+        seen[home] = c.buf[:18, 224:].mean()
+    assert seen[True] > 2 * seen[False]

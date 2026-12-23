@@ -589,6 +589,8 @@ def until(ts, now=None):
         return "now"
     if s < 3600:
         return f"in {int(s // 60)} min"
+    if s > 48 * 3600:
+        return f"in {s / 86400:.0f} days"
     return f"in {s / 3600:.1f} h"
 
 
