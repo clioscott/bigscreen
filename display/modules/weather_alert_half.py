@@ -5,7 +5,7 @@ rules expect (ids, lifecycle phases, samples, half-width content). Pages: the fa
 far and which way from home when home is outside it, a house when inside, never home's name — until when, how
 much, when issued); the essentials of the text (alert_brief: the summary, two sentences each of what to expect and
 what to do; the full text stays on the full-wall screen); the zone map (data/alertmaps) cropped to the alert's
-area, with home when both fit, the zones pulsing in the level colour and captioned.
+area (and home's spot, when both fit; no icon), the zones pulsing in the level colour and captioned.
 """
 
 from __future__ import annotations
@@ -183,9 +183,6 @@ class WeatherAlerts:
             m = mask[sy:sy + h, sx:sx + w]
             k.tint(c, m, lcol, 0.45 * k.pulse(now, 1.6, 0.6, 1.0), x, y)
             k.paint(c, k.edge(m), lcol, x, y)
-            hx, hy = zone["home"]
-            if 0 <= hx - sx < w and 0 <= hy - sy < h:
-                k.icon_outlined(c, "house", int(x + hx - sx) - 8, int(y + hy - sy) - 7, (240, 240, 245))
             cap = where.upper() if lk["upper"] else where
             if cap:                                                 # what the tinted area is
                 f = k.font(lk["ladder"]["small"])

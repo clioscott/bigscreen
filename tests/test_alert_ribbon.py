@@ -195,3 +195,16 @@ def test_the_level_ladder_lights_in_the_alerts_own_colour():
     got = Boxes()
     alert_parts.severity_ladder(got, SimpleNamespace(b={"kind": "warning"}, level=rb.YELLOW), 0, 0, 80, 80, font, t=math.pi / 8)
     assert max(abs(a - b) for a, b in zip(got[0], rb.YELLOW)) <= 1 and len(got) == 4
+
+
+def test_no_home_icon_on_the_map(tmp_path):
+    w, h = 162, 82
+    np.zeros((h, w, 3), np.uint8).tofile(tmp_path / "m.bin")
+    np.zeros((h, w), np.uint8).tofile(tmp_path / "m.mask")
+    size = {"file": "m.bin", "mask": "m.mask", "w": w, "h": h, "towns": [], "home": [80, 40]}
+    mini = dict(size, small=dict(size))
+    for home in (True, False):
+        f = _wall([_alert(home=home, mini=mini, text="Wind.")], _data_dir=str(tmp_path))
+        area = f[rb.BODY + 1:rb.BODY + 1 + h, :w].astype(int)
+        assert (area.max(axis=2) - area.min(axis=2)).max() == 0      # nothing coloured: at most the grey rings
+        assert area.any() == home
