@@ -6,7 +6,7 @@ Each map is two files in data/minimaps/, named after what they show (rendered on
     <prefix>_<key>.bin    the finished ground: grey land, dark water, roads, coastlines, (h, w, 3) uint8
     <prefix>_<key>.mask   the affected area, (h, w) uint8 (255 inside)
 
-The display only tints the area, animates the weather inside it and marks home.
+The display only tints the area, animates the weather inside it and, when home is in it, draws rings from there.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ OUT = paths.DATA_DIR / "minimaps"
 W, H = 162, 82
 SMALL = (88, 60)                             # beside a long text
 VERSION = 1                                  # bump when the look changes
-PAD = 12                                     # room round the area and home (the home icon is 16 px wide)
+PAD = 12                                     # room round the area and home (no icon there, just the rings)
 MIN_KPP, MAX_KPP = 0.12, 1.1                 # km per pixel, closest and widest (the small map goes 1.4 times wider)
 TOWNS = {"Vancouver": (-123.12, 49.262), "Surrey": (-122.849, 49.19), "N Van": (-123.07, 49.325), "Langley": (-122.66, 49.10),
          "Coquitlam": (-122.80, 49.285), "Delta": (-123.06, 49.085), "Abbotsford": (-122.30, 49.05), "Mission": (-122.31, 49.135),
