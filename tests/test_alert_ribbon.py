@@ -195,3 +195,53 @@ def test_the_level_ladder_lights_in_the_alerts_own_colour():
     got = Boxes()
     alert_parts.severity_ladder(got, SimpleNamespace(b={"kind": "warning"}, level=rb.YELLOW), 0, 0, 80, 80, font, t=math.pi / 8)
     assert max(abs(a - b) for a, b in zip(got[0], rb.YELLOW)) <= 1 and len(got) == 4
+
+
+def test_no_home_icon_on_the_map(tmp_path):
+    w, h = 162, 82
+    np.zeros((h, w, 3), np.uint8).tofile(tmp_path / "m.bin")
+    np.zeros((h, w), np.uint8).tofile(tmp_path / "m.mask")
+    size = {"file": "m.bin", "mask": "m.mask", "w": w, "h": h, "towns": [], "home": [80, 40]}
+    mini = dict(size, small=dict(size))
+    for home in (True, False):
+        f = _wall([_alert(home=home, mini=mini, text="Wind.")], _data_dir=str(tmp_path))
+        area = f[rb.BODY + 1:rb.BODY + 1 + h, :w].astype(int)
+        assert (area.max(axis=2) - area.min(axis=2)).max() == 0      # nothing coloured: at most the grey rings
+        assert area.any() == home
+
+
+def test_no_home_icon_on_the_area_maps(tmp_path, monkeypatch):
+    """The full-wall area map and the half-width map page: drawn, without the townhouse."""
+    from display.modules import bc_kit as k, pixel_icons
+    from display.modules.weather_alert_half import WeatherAlerts
+    np.zeros((192, 448, 3), np.uint8).tofile(tmp_path / "a.bin")
+    np.full((192, 448), 255, np.uint8).tofile(tmp_path / "a.mask")
+    meta = {"file": "a.bin", "mask": "a.mask", "w": 448, "h": 192, "home_px": [200, 100], "area": "Test"}
+    data = {"updated_utc": time.time(), "alerts": [], "sample_map": meta, "sample_maps": {}}
+    d, now = str(tmp_path), time.time()
+    icons, areas = [], []
+    monkeypatch.setattr(pixel_icons, "draw_home", lambda c, x, y, outline=(0, 0, 0): icons.append(y) or 16)
+    draw_map = weather_alert.AlertScreen._draw_map
+
+    def spy(self, *a):
+        n = len(icons)
+        if draw_map(self, *a):
+            areas.append(len(icons) - n)
+        return True
+    monkeypatch.setattr(weather_alert.AlertScreen, "_draw_map", spy)
+    c = Canvas(448, 192)
+    scr = weather_alert.AlertScreen({"theme": "t01", "theme_mode": "fixed"}, k.StaticLoader({"alerts": data}, d))
+    for i in range(120):
+        scr.draw(c, (0, 0, 448, 192), {"test": True}, i == 0, now=now + i * .5)
+    assert areas and not any(areas)
+
+    half = WeatherAlerts(weather_alert.AlertScreen({}, k.StaticLoader({"alerts": data}, d)), d)
+    hp, zone, entry = k.HalfPanel(half), (225, 41, 223, 134), {"sample": "rain", "page_sec": 10 ** 6, "theme": "t14"}
+    hp.draw(c, zone, entry, True, now=now)
+    assert len(hp.pages) > 1
+    hp.idx, hp.t0 = len(hp.pages) - 1, now                          # the map is the last page
+    icons.clear()
+    c.buf[:] = 0
+    hp.draw(c, zone, entry, False, now=now + 1)
+    assert c.buf[80:150, 240:430].any(axis=2).mean() > .9           # the tinted area fills it
+    assert all(y < 41 + 18 for y in icons)                          # only the HERE badge's house, in the header

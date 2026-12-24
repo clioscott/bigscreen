@@ -977,7 +977,7 @@ class AlertScreen:
         return True
 
     def _draw_map(self, c, seg, ctx, local, p):
-        """The affected zones pulsing in the severity colour over the map; the home city marked."""
+        """The affected zones pulsing in the severity colour over the map."""
         if not hasattr(self, "_maps"):
             self._maps = _MapCache()
         data_dir = getattr(self.loader, "data_dir", None) or self.settings.get("_data_dir")
@@ -1016,10 +1016,6 @@ class AlertScreen:
         c.FillRect(8, yb - 1, 14, sf.h + 2, Color(*ctx.sev))
         c.FillRect(9, yb, 12, sf.h, Color(*fill.astype(int).tolist()))
         sf.draw(c, 26, yb, (255, 255, 255), lg)
-        # home: a small house where the wall is
-        hp = meta.get("home_px")
-        if hp:
-            draw_home(c, hp[0], hp[1], 0.75 + 0.25 * math.sin(ctx.t * 4))
         return True
 
     def _draw_tour(self, c, entry, transition, now):
@@ -1145,13 +1141,6 @@ class AlertScreen:
 
 # zone fill on alert maps: the alert level's colour; the strength and outline say how severe
 FILL_STRENGTH = {"warning": 0.58, "watch": 0.46, "advisory": 0.36, "statement": 0.28}
-
-
-def draw_home(c, x, y, glow):
-    """Home on the map: the status bar's townhouse centred on (x, y), dark-outlined so it reads on any fill;
-    ``glow`` (0-1) pulses its brightness."""
-    w, h = px.home_size()
-    px.draw_home(c, x - w // 2, y - h // 2, bright=glow)
 
 
 class _MapCache:

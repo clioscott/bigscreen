@@ -7,8 +7,8 @@ The wall's colour says whether an alert matters before a word is read:
   nearby   the same layout dark and muted, an outlined level label, no rings; the headline is where, with how far
            and which way
 
-Layout: header (24 px) · day ribbon (when it applies, day and night shaded, NOW marked) · map of the affected area
-with home, the weather moving inside the area · three icons that show their own level · the whole warning text.
+Layout: header (24 px) · day ribbon (when it applies, day and night shaded, NOW marked) · map of the affected area,
+the weather moving inside the area · three icons that show their own level · the whole warning text.
 
 A page is described by a plain dict (see ``Page``) and drawn from three cached layers: everything that stands still
 once, and the header, ribbon and map as a 4-second loop whose frames are built as they are first needed.
@@ -624,18 +624,12 @@ class Page:
         c.Blit(rgb.clip(0, 255).astype(np.uint8), 0, y0)
         home = mp.get("home")
         taken = []
-        if home:
-            hx, hy = home[0], home[1] + y0
-            if self.here:                                          # rings spreading from home
-                yy, xx = np.mgrid[0:mh, 0:mw]
-                r = np.hypot(xx - home[0], yy - home[1])
-                for k in (0, .5):
-                    f = (t * 2 + k) % 1
-                    c.BlitMask(np.abs(r - (10 + f * 26)) < .6, 0, y0, Color(*dim(WHITE, 1 - f * .75)))
-            hx = max(9, min(mw - 9, hx))
-            hy = max(y0 + 8, min(y0 + mh - 8, hy))
-            px.draw_home(c, hx - 8, hy - 7, outline=WHITE if self.here else BLACK)
-            taken.append((hx - 10, hy - 9, hx + 10, hy + 9))
+        if home and self.here:                                     # rings spreading from home (no icon on the map)
+            yy, xx = np.mgrid[0:mh, 0:mw]
+            r = np.hypot(xx - home[0], yy - home[1])
+            for k in (0, .5):
+                f = (t * 2 + k) % 1
+                c.BlitMask(np.abs(r - f * 36) < .6, 0, y0, Color(*dim(WHITE, 1 - f * .75)))
         for name, tx, ty in mp["towns"]:
             ty += y0
             w = tw("x", name)

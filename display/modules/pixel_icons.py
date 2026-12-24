@@ -88,9 +88,9 @@ def home_size():
     return m.shape[1], m.shape[0]
 
 
-def draw_home(c, x, y, outline=(0, 0, 0), bright=1.0):
+def draw_home(c, x, y, outline=(0, 0, 0)):
     """The townhouse with its top-left at (x, y), a 1-px ``outline`` (None: none) so it reads on maps; returns its
-    width. ``bright`` scales its colours (a pulse)."""
+    width."""
     layers, m = _home_layers()
     if outline is not None:
         p = np.pad(m, 1)                                      # the icon in a 1-px border; ring = its 4-neighbours
@@ -98,5 +98,5 @@ def draw_home(c, x, y, outline=(0, 0, 0), bright=1.0):
                 | np.pad(m, ((1, 1), (2, 0)))) & ~p
         c.BlitMask(ring, x - 1, y - 1, Color(*outline))
     for lm, rgb in layers:
-        c.BlitMask(lm, x, y, Color(*(min(255, int(v * bright)) for v in rgb)))
+        c.BlitMask(lm, x, y, Color(*rgb))
     return m.shape[1]
