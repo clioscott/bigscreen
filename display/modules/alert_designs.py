@@ -126,8 +126,8 @@ def badge_w(ctx, f):
 
 
 def level_badge(c, ctx, x, y, f, h=None):
-    """The alert level as a label box in its own colour (WARNING red, WATCH orange, ADVISORY yellow,
-    STATEMENT blue). Returns its width."""
+    """The alert level as a label box in the colour ECCC gave the alert (or its type's own, when
+    ECCC gave none). Returns its width."""
     s = kind_word(ctx)
     w, h = f.width(s) + 8, h or f.h + 4
     c.FillRect(x, y, w, h, Color(*ctx.level))

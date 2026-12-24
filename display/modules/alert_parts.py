@@ -333,7 +333,7 @@ def severity_ladder(c, ctx, x, y, w, h, font, t=0.0, vertical=True):
     n = len(LEVELS)
     for i, (kind, lab) in enumerate(LEVELS):
         on = kind == ctx.b["kind"]
-        col = SEVERITY[kind]
+        col = ctx.level if on else SEVERITY[kind]        # lit in the colour ECCC gave this alert
         if vertical:
             rh = h // n
             rx, ry, rw, rhh = x, y + i * rh, w, rh - 2

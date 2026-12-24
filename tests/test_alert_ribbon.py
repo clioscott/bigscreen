@@ -1,4 +1,5 @@
 """The Here & nearby alert screen: what counts as here, the whole text always shown, and the small maps' framing."""
+import math
 import time
 
 import numpy as np
@@ -181,3 +182,16 @@ def test_every_design_uses_the_level_colour_eccc_gave():
         scr = weather_alert.AlertScreen({"theme": "t01", "theme_mode": "fixed"}, k.StaticLoader({"alerts": {"alerts": []}}, None))
         th = scr.theme()
         assert scr._plan_for([_alert(colour=colour)], th, scr.family(th))["segs"][0]["ctx"].level == want
+
+
+def test_the_level_ladder_lights_in_the_alerts_own_colour():
+    from types import SimpleNamespace
+    from display.modules import alert_parts
+
+    class Boxes(list):
+        def FillRect(self, x, y, w, h, col):
+            self.append((col.red, col.green, col.blue))
+    font = SimpleNamespace(h=5, width=lambda s: 0, draw=lambda *a: None)
+    got = Boxes()
+    alert_parts.severity_ladder(got, SimpleNamespace(b={"kind": "warning"}, level=rb.YELLOW), 0, 0, 80, 80, font, t=math.pi / 8)
+    assert max(abs(a - b) for a, b in zip(got[0], rb.YELLOW)) <= 1 and len(got) == 4
