@@ -196,7 +196,9 @@ raises is logged once and left off. Panel page: `hub/web/ui/pages/statusbar.js` 
 - YouTube bot checks ("Sign in to confirm you're not a bot"): the hub pauses lookups `BOT_COOL` and the Overview
   says so. Signing it in stops them: `python tools/youtube_signin.py` on Scott's PC opens Firefox in a profile of its
   own, then copies that profile's YouTube cookies over ssh to `~/bigscreen-state/secrets/youtube-cookies.txt`
-  (never git) and calls `POST /api/webcams/youtube/check`. `_yt_dlp` passes a copy of it with `--cookies`.
+  (never git) and calls `POST /api/webcams/youtube/check`. `_yt_dlp` passes a copy of it with `--cookies`. Cookies YouTube
+  renews during a lookup are kept (`_note_session`; the file keeps the sign-in's time). When YouTube ends the sign-in
+  the Overview asks for a new one, even while signed-out lookups still work.
 - Webcams in space (`cams.<id>.space: "iss"`, the panel's Location → Space): `hub/jobs/iss.py` (every 10 min)
   propagates the ISS's elements (Space-Track's catalogue, `hub/spacetrack.py`) with sgp4 for 3 h (track every 10 s with sunlit/shadow, orbital
   sunrises/sunsets), names what's below (Natural Earth countries and seas, downloaded once to the cache), the zone below

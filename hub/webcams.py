@@ -243,10 +243,56 @@ def cookies_path():
     return paths.SECRETS_DIR / "youtube-cookies.txt"
 
 
+_yt_session = {"ended": None}    # the sign-in (its file's time) YouTube no longer accepts
+_session_lock = threading.Lock()
+
+
+def _signed_in_names(text) -> bool:
+    """Does this cookies.txt still hold a YouTube sign-in? (yt-dlp drops those cookies when YouTube ends it.)"""
+    names = {p[5] for p in (line.split("\t") for line in text.splitlines())
+             if len(p) >= 7 and p[0].endswith("youtube.com")}
+    return "LOGIN_INFO" in names and bool(names & {"SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID"})
+
+
+def _note_session(jar, at, sent, used, r):
+    """After a run with the session: note when YouTube has ended it (the panel asks for a new sign-in), else keep the
+    cookies YouTube renewed. The file keeps its time (when Scott signed in), and one replaced meanwhile (a new
+    sign-in, another run) is left alone."""
+    import tempfile
+    from pathlib import Path
+    if "cookies are no longer valid" in (r.stderr or ""):
+        with _session_lock:
+            if jar.read_bytes() != sent:                # renewed or replaced meanwhile: this says nothing about it
+                return
+            first, _yt_session["ended"] = _yt_session["ended"] != at, at
+        if first:
+            print("[webcams] YouTube has ended the hub's sign-in: run tools/youtube_signin.py", flush=True)
+        return
+    if r.returncode:
+        return
+    new = Path(used).read_bytes()
+    if not _signed_in_names(new.decode("utf-8", "replace")):
+        return
+    with _session_lock:
+        if _yt_session["ended"] == at:                  # YouTube took it after all
+            _yt_session["ended"] = None
+        if new == sent:
+            return
+        fd, name = tempfile.mkstemp(prefix=jar.name + ".", dir=jar.parent)      # (0600)
+        tmp = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(new)
+            os.utime(tmp, (at, at))
+            if jar.read_bytes() == sent:
+                os.replace(tmp, jar)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
 def _yt_dlp(*args, timeout=60):
     """yt-dlp, with deno for YouTube's challenges and the signed-in session when there is one (a copy per run:
-    yt-dlp writes the jar back when it ends, and runs overlap)."""
-    import shutil
+    yt-dlp writes the jar back when it ends, and runs overlap; _note_session keeps what YouTube renewed)."""
     import tempfile
     deno = deno_path()
     js = ["--js-runtimes", f"deno:{deno}"] if deno else []
@@ -255,10 +301,20 @@ def _yt_dlp(*args, timeout=60):
         if jar.is_file():
             fd, tmp = tempfile.mkstemp(prefix="yt-cookies-", suffix=".txt")
             os.close(fd)
-            shutil.copyfile(jar, tmp)
+            with open(jar, "rb") as f:                  # (one open file: its time and its cookies belong together)
+                at, sent = os.fstat(f.fileno()).st_mtime, f.read()
+            with open(tmp, "wb") as f:
+                f.write(sent)
             js += ["--cookies", tmp]
-        return subprocess.run([sys.executable, "-m", "yt_dlp", "--no-warnings", "--no-playlist", *js, *args],
-                              capture_output=True, text=True, timeout=timeout)
+        # (warnings stay on: one of them is the only word that the session has ended)
+        r = subprocess.run([sys.executable, "-m", "yt_dlp", "--no-playlist", *js, *args],
+                           capture_output=True, text=True, timeout=timeout)
+        if tmp:
+            try:
+                _note_session(jar, at, sent, tmp, r)
+            except OSError as e:                        # never costs the lookup its answer
+                print(f"[webcams] YouTube session not updated: {e}", flush=True)
+        return r
     finally:
         if tmp:
             try:
@@ -276,6 +332,7 @@ def youtube_state() -> dict:
         at = None
     until = _yt_block["until"]
     return {"signed_in": at is not None, "signed_in_at": at,
+            "session_ended": at is not None and _yt_session["ended"] == at,
             "blocked_until": until if until > time.time() else None, "blocked_why": _yt_block.get("why", ""),
             "blocks": _yt_block.get("count", 0)}
 
@@ -354,7 +411,8 @@ def _lookup(url, timeout):
         except ValueError:
             info = None
     if not isinstance(info, dict):
-        err = (r.stderr.strip().splitlines() or ["yt-dlp failed"])[-1]
+        lines = r.stderr.strip().splitlines() or ["yt-dlp failed"]
+        err = next((s for s in reversed(lines) if s.startswith("ERROR")), lines[-1])     # (not a warning)
         if is_bot_check(err):
             _yt_block["until"] = time.time() + BOT_COOL
             _yt_block["why"] = err.replace("ERROR: ", "")[:200]
