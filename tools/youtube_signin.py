@@ -131,6 +131,9 @@ def main() -> None:
     except Exception as e:                                     # the file is there; the hub uses it from the next try
         print(f"The hub didn't answer ({e}); it will use the session from its next YouTube lookup.")
         return
+    if r.get("session_ended"):
+        print("YouTube doesn't accept this sign-in any more. Run it again without --no-browser and sign in.")
+        sys.exit(1)
     if r.get("ok"):
         print(f"Signed in: OK. YouTube answered the hub (\"{r.get('title', '')[:60]}\").")
     else:

@@ -258,9 +258,12 @@ def _note_session(jar, at, sent, used, r):
     """After a run with the session: note when YouTube has ended it (the panel asks for a new sign-in), else keep the
     cookies YouTube renewed. The file keeps its time (when Scott signed in), and one replaced meanwhile (a new
     sign-in, another run) is left alone."""
+    import tempfile
     from pathlib import Path
     if "cookies are no longer valid" in (r.stderr or ""):
         with _session_lock:
+            if jar.read_bytes() != sent:                # renewed or replaced meanwhile: this says nothing about it
+                return
             first, _yt_session["ended"] = _yt_session["ended"] != at, at
         if first:
             print("[webcams] YouTube has ended the hub's sign-in: run tools/youtube_signin.py", flush=True)
@@ -268,12 +271,16 @@ def _note_session(jar, at, sent, used, r):
     if r.returncode:
         return
     new = Path(used).read_bytes()
-    if new == sent or not _signed_in_names(new.decode("utf-8", "replace")):
+    if not _signed_in_names(new.decode("utf-8", "replace")):
         return
-    tmp = jar.with_name(jar.name + ".renewed")
     with _session_lock:
+        if _yt_session["ended"] == at:                  # YouTube took it after all
+            _yt_session["ended"] = None
+        if new == sent:
+            return
+        fd, name = tempfile.mkstemp(prefix=jar.name + ".", dir=jar.parent)      # (0600)
+        tmp = Path(name)
         try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "wb") as f:
                 f.write(new)
             os.utime(tmp, (at, at))
@@ -294,7 +301,8 @@ def _yt_dlp(*args, timeout=60):
         if jar.is_file():
             fd, tmp = tempfile.mkstemp(prefix="yt-cookies-", suffix=".txt")
             os.close(fd)
-            at, sent = jar.stat().st_mtime, jar.read_bytes()
+            with open(jar, "rb") as f:                  # (one open file: its time and its cookies belong together)
+                at, sent = os.fstat(f.fileno()).st_mtime, f.read()
             with open(tmp, "wb") as f:
                 f.write(sent)
             js += ["--cookies", tmp]

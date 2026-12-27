@@ -133,3 +133,21 @@ def test_the_error_is_found_among_warnings(monkeypatch):
     monkeypatch.setattr(wc, "_yt_block", {"until": 0.0})
     with pytest.raises(wc.BotCheck):
         wc._lookup("https://www.youtube.com/watch?v=abcdefghijk", 5)
+
+
+WARN = "WARNING: [youtube] The provided YouTube account cookies are no longer valid."
+
+
+def test_a_run_on_older_cookies_doesnt_end_the_renewed_sign_in(monkeypatch, tmp_path):
+    _session(monkeypatch, tmp_path, _jar("GPS"), stderr=WARN,
+             meanwhile=_jar("LOGIN_INFO", "SAPISID", value="renewed"))
+    assert wc._yt_session["ended"] is None
+
+
+def test_a_good_run_clears_an_ended_sign_in(monkeypatch, tmp_path):
+    jar = _session(monkeypatch, tmp_path, _jar("LOGIN_INFO", "SAPISID"))        # nothing renewed
+    monkeypatch.setitem(wc._yt_session, "ended", 1000)
+    assert wc.youtube_state()["session_ended"]
+    monkeypatch.setattr(wc.subprocess, "run", lambda cmd, **k: types.SimpleNamespace(returncode=0, stdout="{}", stderr=""))
+    wc._yt_dlp("-J", "u")
+    assert not wc.youtube_state()["session_ended"] and jar.stat().st_mtime == 1000
