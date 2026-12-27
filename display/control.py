@@ -16,6 +16,8 @@
     POST /preview/clear
     POST /headlines/jump         {"delta": 1|-1} or {"index": n}, optional "hold_sec"; if headlines aren't showing,
                                  plays that one category page and then the rotation resumes (or pins them for hold_sec)
+    POST /webcams/jump           {"cam": id, "side"?: "left"|"right"}: show this webcam now; the Webcams list carries on
+                                 after it (one that isn't in the list: once, then the rotation resumes)
     POST /quake                  {"event": {...}, "duration_sec": 150}: earthquake early warning, shown at once
     POST /restart                exit; systemd restarts the service
 """
@@ -174,6 +176,11 @@ def _make_handler(app):
                 r = app.screen.headlines_jump(index=body.get("index"), delta=int(body.get("delta") or 0),
                                               hold_sec=float(body.get("hold_sec") or 0) or None)
                 return self._json(r, 400 if "error" in r else 200)
+            if u.path == "/webcams/jump":
+                if body.get("side") not in (None, "left", "right") or not isinstance(body.get("cam"), str):
+                    return self._json({"error": "need cam, and side left|right or none"}, 400)
+                r = app.screen.webcam_jump(body["cam"], body.get("side"))
+                return self._json(r, 409 if "error" in r else 200)
             if u.path == "/quake":
                 ev = body.get("event")
                 if not isinstance(ev, dict):

@@ -2,7 +2,7 @@
 // its colour and its caption, and adding it to the rotation (panels webcam / webcam_full / webcam_wall).
 import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import Sortable from "sortablejs";
-import { store, api, fail, toast, seed, go, clone, dirty, previewOnDisplay, playOnDisplay, rotationAction } from "../core.js";
+import { store, api, fail, toast, seed, go, clone, dirty, previewOnDisplay, playOnDisplay, rotationAction, webcamJump } from "../core.js";
 import { GALLERY, CITIES, CATS, snap, thumb } from "./webcam_gallery.js";
 import { CameraMap } from "./cameramap.js";
 import { useSlippyMap } from "./slippymap.js";
@@ -744,7 +744,12 @@ const PlaylistTab = {
     const srcHost = (s) => (s?.type === "drivebc" ? `DriveBC camera ${s.id}` : host(s?.url));
     const kindOf = (s) => (STILL.includes(s?.type) ? "Still" : "Live");
     const mins = (s) => (s >= 90 ? `${Math.round(s / 6) / 10} min` : `${s} s`);
-    return { follows, secOf, LIST_SHAPES, WEBCAM_SEC, setFullOnly, wc, cams, list, on, total, found, single, combine, feedFor, feedPill, healthFor, downPill, fetchAll, fetching, fetchState, fetchResult, srcHost, kindOf, hasSource, mins, go, flagsOf, flagNames };
+    // jump: only for webcams the wall has (an unsaved new one isn't there yet)
+    const saved = (cid) => !!store.saved?.modules?.webcams?.cams?.[cid];
+    const wallUp = computed(() => store.display?.reachable !== false);
+    const jumpTitle = (it) => !wallUp.value ? "Jump here (the wall isn't answering)" : !saved(it.cam) ? "Jump here (save first: the wall doesn't have it yet)"
+      : it.on === false ? "Show it on the wall now, once (it's off in the list)" : "Jump here: show it on the wall now, then the list carries on from it";
+    return { webcamJump, saved, wallUp, jumpTitle, follows, secOf, LIST_SHAPES, WEBCAM_SEC, setFullOnly, wc, cams, list, on, total, found, single, combine, feedFor, feedPill, healthFor, downPill, fetchAll, fetching, fetchState, fetchResult, srcHost, kindOf, hasSource, mins, go, flagsOf, flagNames };
   },
   template: `<div class="stack">
     <div class="card"><div class="card-body stack" style="gap:10px">
@@ -768,7 +773,7 @@ const PlaylistTab = {
     </div></div>
     <GlobalSettings/>
     <div class="card">
-      <div class="card-head"><Icon name="ListOrdered" :size="16"/><h3 style="white-space:nowrap">The list</h3><span class="faint ellipsis" style="font-size:12px; min-width:0">drag to reorder · switch off to skip</span>
+      <div class="card-head"><Icon name="ListOrdered" :size="16"/><h3 style="white-space:nowrap">The list</h3><span class="faint ellipsis" style="font-size:12px; min-width:0">drag to reorder · switch off to skip · ⇥ jumps the wall to a webcam</span>
         <span class="spacer"></span>
         <button class="btn sm" :disabled="fetching" @click="fetchAll" title="Look up every webcam now, one at a time, so each starts without waiting">
           <Icon :name="fetching ? 'LoaderCircle' : 'RefreshCw'" :size="14" :class="{spin: fetching}"/>{{ fetching ? 'Fetching ' + fetchState.done + ' of ' + fetchState.total + '…' : 'Fetch all feeds' }}</button>
@@ -787,6 +792,7 @@ const PlaylistTab = {
           <span v-if="fetchResult(it.cam)" class="pill" :class="fetchResult(it.cam).ok ? 'ok' : 'bad'" :title="fetchResult(it.cam).msg">{{ fetchResult(it.cam).ok ? 'fetched' : 'fetch failed' }}</span>
           <span v-if="downPill(healthFor(it.cam))" class="pill bad" :title="downPill(healthFor(it.cam)).title">{{ downPill(healthFor(it.cam)).text }}</span>
           <span v-else class="pill" :class="feedPill(feedFor(cams[it.cam])).cls">{{ feedPill(feedFor(cams[it.cam])).text }}</span>
+          <button class="btn sm ghost icon-only" :title="jumpTitle(it)" :disabled="!wallUp || !saved(it.cam)" @click="webcamJump(it.cam)"><Icon name="ArrowRightToLine" :size="14"/></button>
           <button v-if="cams[it.cam]" class="btn sm icon-only" :class="cams[it.cam].full_only ? 'primary' : 'ghost'"
             :title="cams[it.cam].full_only ? 'Full width only: skipped on one side of the wall (click to allow every size)' : 'Plays at every size (click to make it full width only)'"
             @click="setFullOnly(cams[it.cam], !cams[it.cam].full_only)"><Icon name="Maximize2" :size="14"/></button>
