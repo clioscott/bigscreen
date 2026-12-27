@@ -64,9 +64,11 @@ export const Overview = {
   template: `<div class="page">
     <div class="page-head"><div class="grow"><h1>Overview</h1><p>What's on the display right now and how every data feed is doing.</p></div></div>
 
-    <div v-if="yt && yt.blocked_until" class="callout" style="font-size:13px"><Icon name="ShieldAlert" :size="16"/>
-      <span><b>YouTube is refusing the hub</b> (it asks it to confirm it is not a bot), so YouTube webcams are skipped until {{ clock(yt.blocked_until) }}.
-        {{ yt.signed_in ? 'The hub is signed in, but YouTube wants a fresh sign-in:' : 'Signing the hub in to YouTube stops this:' }}
+    <div v-if="yt && (yt.blocked_until || yt.session_ended)" class="callout" style="font-size:13px"><Icon name="ShieldAlert" :size="16"/>
+      <span><template v-if="yt.blocked_until"><b>YouTube is refusing the hub</b> (it asks it to confirm it is not a bot), so YouTube webcams are skipped until {{ clock(yt.blocked_until) }}.</template>
+        <b v-else>The hub's YouTube sign-in has ended.</b>
+        {{ yt.session_ended ? (yt.blocked_until ? 'Its YouTube sign-in has ended. Sign in again:' : 'Webcams still play, but YouTube may start refusing them. Sign in again:')
+          : yt.signed_in ? 'The hub is signed in, but YouTube wants a fresh sign-in:' : 'Signing the hub in to YouTube stops this:' }}
         on your PC, run <code>python tools/youtube_signin.py</code> in the repo folder, sign in in the window it opens, and close it.</span></div>
 
     <div class="card">
